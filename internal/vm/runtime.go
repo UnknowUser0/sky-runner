@@ -1,0 +1,423 @@
+//go:build linux
+
+package vm
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/agent"
+)
+
+// JITPort adalah port vsock tempat guest mengambil JIT config (lihat sky-guest).
+const JITPort = 7000
+
+// Config adalah konfigurasi Runtime Firecracker.
+type Config struct {
+	StateDir       string // /var/lib/sky-runner: images/, jailer/, logs/
+	FirecrackerBin string // nama file-nya menentukan path chroot jailer
+	JailerBin      string
+	UIDBase        int
+	MaxVMs         int
+	Subnet         netip.Prefix
+	Uplink         string
+	DNS            []string
+	Deny, Allow    []string
+	CgroupParent   string // relatif ke /sys/fs/cgroup, diisi oleh PrepareCgroup
+}
+
+// Firecracker mengimplementasikan agent.Runtime.
+type Firecracker struct {
+	cfg   Config
+	slots *Slots
+
+	mu    sync.Mutex
+	procs map[string]*proc
+}
+
+type proc struct {
+	cmd    *exec.Cmd
+	exited chan struct{}
+	slot   Slot
+}
+
+var _ agent.Runtime = (*Firecracker)(nil)
+
+func New(cfg Config) (*Firecracker, error) {
+	s, err := NewSlots(cfg.Subnet, cfg.UIDBase, cfg.MaxVMs)
+	if err != nil {
+		return nil, err
+	}
+	return &Firecracker{cfg: cfg, slots: s, procs: map[string]*proc{}}, nil
+}
+
+func (f *Firecracker) imagesDir() string  { return filepath.Join(f.cfg.StateDir, "images") }
+func (f *Firecracker) chrootBase() string { return filepath.Join(f.cfg.StateDir, "jailer") }
+
+// vmDir adalah <chroot_base>/<nama exec>/<id>, chroot = vmDir/root (layout jailer).
+func (f *Firecracker) vmDir(id string) string {
+	return filepath.Join(f.chrootBase(), filepath.Base(f.cfg.FirecrackerBin), id)
+}
+func (f *Firecracker) root(id string) string { return filepath.Join(f.vmDir(id), "root") }
+
+// run menjalankan perintah host dan menyertakan output saat gagal.
+func run(stdin string, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+// Prepare: firewall baru, cgroup, dan pembersihan semua sisa VM dari proses agent
+// sebelumnya (VM tidak bisa diambil alih lintas restart, lihat docs/limitations.md).
+func (f *Firecracker) Prepare(ctx context.Context) error {
+	for _, p := range []string{f.imagesDir(), f.chrootBase(), filepath.Join(f.cfg.StateDir, "logs")} {
+		if err := os.MkdirAll(p, 0o750); err != nil {
+			return err
+		}
+	}
+	for _, img := range []string{"vmlinux", "rootfs.ext4"} {
+		if _, err := os.Stat(filepath.Join(f.imagesDir(), img)); err != nil {
+			return fmt.Errorf("base image belum ada (%w); jalankan image-builder dulu", err)
+		}
+	}
+	f.cleanupOrphans()
+
+	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644); err != nil {
+		return fmt.Errorf("aktifkan ip_forward: %w", err)
+	}
+	rules, err := RenderFirewall(FirewallConfig{Uplink: f.cfg.Uplink, Subnet: f.cfg.Subnet, Deny: f.cfg.Deny, Allow: f.cfg.Allow})
+	if err != nil {
+		return err
+	}
+	if err := run(rules, "nft", "-f", "-"); err != nil {
+		return err
+	}
+	allowDockerForward()
+	return nil
+}
+
+// allowDockerForward: Docker memasang policy DROP di chain FORWARD iptables, yang
+// juga menjatuhkan trafik VM yang sudah kita izinkan. DOCKER-USER adalah tempat
+// resmi untuk pengecualian. Filter sebenarnya tetap di tabel nftables kita
+// (prioritas lebih awal). Perlu dicek ulang di setiap versi Docker.
+func allowDockerForward() {
+	if run("", "iptables", "-n", "-L", "DOCKER-USER") != nil {
+		return // tidak ada Docker/iptables di host ini
+	}
+	for _, rule := range [][]string{
+		{"-i", "srh+", "-j", "ACCEPT"},
+		{"-o", "srh+", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"},
+	} {
+		if run("", "iptables", append([]string{"-C", "DOCKER-USER"}, rule...)...) != nil {
+			_ = run("", "iptables", append([]string{"-I", "DOCKER-USER"}, rule...)...)
+		}
+	}
+}
+
+func (f *Firecracker) cleanupOrphans() {
+	ids := map[string]bool{}
+	if es, err := os.ReadDir(filepath.Dir(f.vmDir("x"))); err == nil {
+		for _, e := range es {
+			ids[e.Name()] = true
+		}
+	}
+	if es, err := os.ReadDir("/var/run/netns"); err == nil {
+		for _, e := range es {
+			ids[e.Name()] = true
+		}
+	}
+	if f.cfg.CgroupParent != "" {
+		if es, err := os.ReadDir(filepath.Join("/sys/fs/cgroup", f.cfg.CgroupParent)); err == nil {
+			for _, e := range es {
+				if e.IsDir() {
+					ids[e.Name()] = true
+				}
+			}
+		}
+	}
+	for id := range ids {
+		if ValidID(id) {
+			_ = f.Destroy(id)
+		}
+	}
+}
+
+// Start: slot -> netns + bridge + tap -> disk -> jailer -> konfigurasi -> InstanceStart.
+func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
+	if !ValidID(s.ID) {
+		return fmt.Errorf("id VM tidak valid: %q", s.ID)
+	}
+	slot, err := f.slots.Acquire(s.ID)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.procs[s.ID] = &proc{exited: make(chan struct{}), slot: slot}
+	f.mu.Unlock()
+	// Bila gagal di tengah, lifecycle memanggil Destroy yang membersihkan sebagian apa pun.
+
+	if err := f.setupNetwork(s.ID, slot); err != nil {
+		return err
+	}
+	if err := f.setupDisks(s, slot); err != nil {
+		return err
+	}
+	// Listener vsock harus ada sebelum guest boot: guest-initiated connect ke port
+	// JITPort diteruskan Firecracker ke <uds_path>_<port> di dalam chroot.
+	if err := f.startJailer(s, slot); err != nil {
+		return err
+	}
+	sock := filepath.Join(f.root(s.ID), "api.sock")
+	if err := waitFile(ctx, sock, 5*time.Second); err != nil {
+		return fmt.Errorf("API socket firecracker tidak muncul: %w", err)
+	}
+	return newFCAPI(sock).configureAndStart(ctx, bootConfig{
+		BootArgs: f.bootArgs(slot), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
+	})
+}
+
+func (f *Firecracker) bootArgs(s Slot) string {
+	dns := append(append([]string{}, f.cfg.DNS...), "", "")
+	// Format ip= kernel: client:server:gw:netmask:hostname:device:autoconf:dns0:dns1
+	ip := fmt.Sprintf("ip=%s::%s:255.255.255.252::eth0:off:%s:%s", s.GuestIP, s.HostIP, dns[0], dns[1])
+	return "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/sky-guest " + ip
+}
+
+func (f *Firecracker) setupNetwork(id string, s Slot) error {
+	ns := id
+	peer := fmt.Sprintf("srn%d", s.Index)
+	cmds := [][]string{
+		{"netns", "add", ns},
+		{"link", "add", s.HostIface, "type", "veth", "peer", "name", peer},
+		{"link", "set", peer, "netns", ns},
+		{"-n", ns, "link", "set", peer, "name", "eth0"},
+		// tap dimiliki uid jailer supaya firecracker (non-root) bisa membukanya.
+		{"-n", ns, "tuntap", "add", "tap0", "mode", "tap", "user", fmt.Sprint(s.UID), "group", fmt.Sprint(s.GID)},
+		// Bridge di dalam netns: guest dan veth host berada di L2 yang sama, tanpa
+		// routing di netns. Filter dan NAT terjadi di host (tabel sky_runner).
+		{"-n", ns, "link", "add", "br0", "type", "bridge"},
+		{"-n", ns, "link", "set", "eth0", "master", "br0"},
+		{"-n", ns, "link", "set", "tap0", "master", "br0"},
+		{"-n", ns, "link", "set", "lo", "up"},
+		{"-n", ns, "link", "set", "eth0", "up"},
+		{"-n", ns, "link", "set", "tap0", "up"},
+		{"-n", ns, "link", "set", "br0", "up"},
+		{"addr", "add", s.HostIP.String() + "/30", "dev", s.HostIface},
+		{"link", "set", s.HostIface, "up"},
+	}
+	for _, c := range cmds {
+		if err := run("", "ip", c...); err != nil {
+			return err
+		}
+	}
+	return run(addVMRule(s), "nft", "-f", "-")
+}
+
+func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
+	root := f.root(s.ID)
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return err
+	}
+	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM.
+	// Butuh images/ dan jailer/ di filesystem yang sama (keduanya di StateDir).
+	for _, name := range []string{"vmlinux", "rootfs.ext4"} {
+		if err := os.Link(filepath.Join(f.imagesDir(), name), filepath.Join(root, name)); err != nil {
+			return fmt.Errorf("hard link %s: %w", name, err)
+		}
+	}
+	scratch := filepath.Join(root, "scratch.ext4")
+	fh, err := os.OpenFile(scratch, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = fh.Truncate(int64(s.DiskGiB) << 30) // sparse: hanya blok yang ditulis yang memakai disk
+	fh.Close()
+	if err != nil {
+		return err
+	}
+	if err := run("", "mkfs.ext4", "-q", "-F", "-L", "scratch", "-E", "lazy_itable_init=1,lazy_journal_init=1", scratch); err != nil {
+		return err
+	}
+	if err := os.Chown(scratch, slot.UID, slot.GID); err != nil {
+		return err
+	}
+	return os.Chown(root, slot.UID, slot.GID)
+}
+
+func (f *Firecracker) startJailer(s agent.Spec, slot Slot) error {
+	logf, err := os.OpenFile(filepath.Join(f.cfg.StateDir, "logs", s.ID+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	// Overhead VMM di atas memori guest, supaya memory.max tidak membunuh firecracker.
+	memMax := int64(s.MemoryMiB+256) << 20
+	args := []string{
+		"--id", s.ID,
+		"--exec-file", f.cfg.FirecrackerBin,
+		"--uid", fmt.Sprint(slot.UID), "--gid", fmt.Sprint(slot.GID),
+		"--chroot-base-dir", f.chrootBase(),
+		"--netns", "/var/run/netns/" + s.ID,
+		"--cgroup-version", "2",
+		"--cgroup", fmt.Sprintf("cpu.max=%d 100000", s.VCPU*100000),
+		"--cgroup", fmt.Sprintf("memory.max=%d", memMax),
+		"--cgroup", "memory.swap.max=0",
+		"--cgroup", "pids.max=256",
+		"--resource-limit", "no-file=1024",
+		"--resource-limit", fmt.Sprintf("fsize=%d", (int64(s.DiskGiB)<<30)+(1<<30)),
+	}
+	if f.cfg.CgroupParent != "" {
+		args = append(args, "--parent-cgroup", f.cfg.CgroupParent)
+	}
+	args = append(args, "--", "--api-sock", "/api.sock")
+	cmd := exec.Command(f.cfg.JailerBin, args...)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	// Tanpa Pdeathsig: jailer mengganti uid sebelum exec firecracker, dan kernel
+	// menghapus pdeathsig saat kredensial berubah. Yang menjamin VM ikut mati saat
+	// agent berhenti adalah systemd (KillMode=control-group, cgroup VM ada di bawah
+	// cgroup service) plus pembersihan sisa di Prepare.
+	if err := cmd.Start(); err != nil {
+		logf.Close()
+		return fmt.Errorf("jailer: %w", err)
+	}
+	f.mu.Lock()
+	p := f.procs[s.ID]
+	p.cmd = cmd
+	f.mu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		logf.Close()
+		close(p.exited)
+	}()
+	return nil
+}
+
+// ServeJIT menerima tepat satu koneksi dari guest, mengirim config, lalu menutup listener.
+func (f *Firecracker) ServeJIT(ctx context.Context, id, config string) error {
+	path := filepath.Join(f.root(id), fmt.Sprintf("v.sock_%d", JITPort))
+	slot, ok := f.slots.Lookup(id)
+	if !ok {
+		return errors.New("VM tidak dikenal")
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	defer ln.Close()
+	// Firecracker (uid jailer) yang menyambung ke socket ini atas nama guest.
+	if err := os.Chown(path, slot.UID, slot.GID); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
+	conn, err := ln.Accept()
+	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("guest tidak mengambil JIT config: %w", ctx.Err())
+		}
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, err = io.WriteString(conn, config+"\n")
+	return err
+}
+
+func (f *Firecracker) Exited(id string) <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.procs[id]; ok {
+		return p.exited
+	}
+	c := make(chan struct{})
+	close(c)
+	return c
+}
+
+// Destroy idempoten: setiap langkah dijalankan walau langkah lain gagal.
+func (f *Firecracker) Destroy(id string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("id VM tidak valid: %q", id)
+	}
+	var errs []error
+	f.mu.Lock()
+	p := f.procs[id]
+	delete(f.procs, id)
+	f.mu.Unlock()
+
+	if p != nil && p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+		select {
+		case <-p.exited:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	// cgroup.kill membunuh semua proses di cgroup VM (kernel >= 5.14), lalu hapus cgroup.
+	if f.cfg.CgroupParent != "" {
+		cg := filepath.Join("/sys/fs/cgroup", f.cfg.CgroupParent, id)
+		if _, err := os.Stat(cg); err == nil {
+			_ = os.WriteFile(filepath.Join(cg, "cgroup.kill"), []byte("1"), 0o644)
+			var rmErr error
+			for range 50 {
+				if rmErr = os.Remove(cg); rmErr == nil || os.IsNotExist(rmErr) {
+					rmErr = nil
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if rmErr != nil {
+				errs = append(errs, fmt.Errorf("hapus cgroup: %w", rmErr))
+			}
+		}
+	}
+	if slot, ok := f.slots.Lookup(id); ok {
+		_ = run(delVMRule(slot), "nft", "-f", "-")
+	}
+	// Menghapus netns ikut menghapus tap, bridge, dan pasangan veth (sisi host juga).
+	if _, err := os.Stat("/var/run/netns/" + id); err == nil {
+		if err := run("", "ip", "netns", "del", id); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	// id sudah divalidasi regex, jadi path ini pasti di bawah chroot base.
+	if err := os.RemoveAll(f.vmDir(id)); err != nil {
+		errs = append(errs, err)
+	}
+	f.slots.Release(id)
+	return errors.Join(errs...)
+}
+
+func waitFile(ctx context.Context, path string, d time.Duration) error {
+	deadline := time.Now().Add(d)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return os.ErrNotExist
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}

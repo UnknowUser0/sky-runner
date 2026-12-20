@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/agent"
 	"github.com/UnknowUser0/sky-runner/internal/agentapi"
 	"github.com/UnknowUser0/sky-runner/internal/db"
 	"github.com/UnknowUser0/sky-runner/internal/github"
@@ -347,4 +348,79 @@ func TestReconcilerStopsStaleVMsAndDeadHosts(t *testing.T) {
 	if len(hb["destroy"]) != 1 || hb["destroy"][0] != vm2.ID || e.scalar(`SELECT status FROM hosts`) != "active" {
 		t.Fatalf("destroy = %v", hb["destroy"])
 	}
+}
+
+// rtStub adalah hypervisor tiruan untuk menguji kontrak HTTP agent <-> controller.
+type rtStub struct {
+	exits map[string]chan struct{}
+	jit   map[string]string
+	mu    chan struct{} // mutex sederhana
+}
+
+func (r *rtStub) lock()                         { r.mu <- struct{}{} }
+func (r *rtStub) unlock()                       { <-r.mu }
+func (r *rtStub) Prepare(context.Context) error { return nil }
+func (r *rtStub) Start(_ context.Context, s agent.Spec) error {
+	r.lock()
+	defer r.unlock()
+	r.exits[s.ID] = make(chan struct{})
+	return nil
+}
+func (r *rtStub) ServeJIT(_ context.Context, id, cfg string) error {
+	r.lock()
+	defer r.unlock()
+	r.jit[id] = cfg
+	return nil
+}
+func (r *rtStub) Exited(id string) <-chan struct{} {
+	r.lock()
+	defer r.unlock()
+	return r.exits[id]
+}
+func (r *rtStub) Destroy(string) error { return nil }
+
+// Agent asli (internal/agent, HTTPClient) melawan controller asli (API + Postgres).
+func TestRealAgentAgainstController(t *testing.T) {
+	e := setup(t)
+	rt := &rtStub{exits: map[string]chan struct{}{}, jit: map[string]string{}, mu: make(chan struct{}, 1)}
+	m := &agent.Manager{
+		Ctrl: agent.NewHTTPClient(e.srv.URL, e.token), RT: rt,
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Total: agent.Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 200}, HeartbeatEvery: 50 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+
+	e.hook("", "queued", 51, 900, true, "")
+	var vmID string
+	deadline := time.Now().Add(5 * time.Second)
+	for vmID == "" || e.scalar(`SELECT status FROM vms WHERE id = $1`, vmID) != "ready" {
+		if time.Now().After(deadline) {
+			t.Fatalf("VM tidak mencapai ready (vm=%q)", vmID)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if vmID == "" {
+			_ = e.st.Pool.QueryRow(context.Background(), `SELECT id FROM vms LIMIT 1`).Scan(&vmID)
+		}
+	}
+	rt.lock()
+	got := rt.jit[vmID]
+	rt.unlock()
+	if got != "jit-for-"+vmID {
+		t.Fatalf("JIT yang sampai ke VM = %q", got)
+	}
+	e.hook("", "in_progress", 51, 900, true, vmID)
+	e.hook("", "completed", 51, 900, true, vmID)
+	// Heartbeat berikutnya membawa perintah destroy; agent menghancurkan lalu melapor.
+	deadline = time.Now().Add(5 * time.Second)
+	for e.scalar(`SELECT status FROM vms WHERE id = $1`, vmID) != "destroyed" {
+		if time.Now().After(deadline) {
+			t.Fatalf("VM tidak dihancurkan, status %s", e.scalar(`SELECT status FROM vms WHERE id = $1`, vmID))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
 }

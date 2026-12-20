@@ -6,8 +6,16 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
-      -o /out/sky-runner ./cmd/sky-runner
+      -o /out/sky-runner ./cmd/sky-runner \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+      -o /out/sky-agent ./cmd/sky-agent
 
+# Hanya untuk mengekspor binary agent ke host (scripts/install-agent.sh):
+#   docker build --target agent-bin --output type=local,dest=./bin .
+FROM scratch AS agent-bin
+COPY --from=build /out/sky-agent /sky-agent
+
+# Target default (stage terakhir): image controller.
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/sky-runner /sky-runner

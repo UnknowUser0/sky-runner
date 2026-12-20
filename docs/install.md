@@ -113,14 +113,26 @@ docker compose logs -f controller
 
 Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`.
 
-### Host agent dan base image
+## 5b. Pasang host agent
 
-Menyusul di tahap 4 dan 5:
+Base image VM dibuat sekali (tahap 5, menyusul):
 
 ```bash
 docker compose --profile build run --rm image-builder
-sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"
 ```
+
+Lalu pasang agent sebagai systemd service. Skrip ini menjalankan preflight, mengunduh Firecracker + jailer (versi dipin, checksum diverifikasi), membangun `sky-agent` lewat `docker build` (tanpa Docker socket di container), memasang unit systemd, dan mendaftarkan host ke controller dengan token sekali pakai:
+
+```bash
+sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"
+journalctl -u sky-agent -f
+```
+
+Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`.
+
+Upgrade: `git pull && sudo ./scripts/install-agent.sh`. Rollback ke binary sebelumnya: `sudo ./scripts/install-agent.sh --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart.
+
+Host tambahan (multi-host): clone repo di host itu, jalankan `preflight.sh --role agent`, lalu `install-agent.sh --join <token> --controller https://<domain-controller>`. Token dibuat di host controller.
 
 ## 6. Nested virtualization
 
@@ -188,3 +200,7 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
+| `sky-agent` gagal start: `base image belum ada` | image-builder belum dijalankan | §5b |
+| `sky-agent`: `pindah ke cgroup leaf` | Unit tanpa `Delegate=yes` atau cgroup v1 | Pasang ulang unit dari `deploy/`; host harus cgroup v2 |
+| VM boot tetapi job tidak pernah jalan, log agent `serve_jit` timeout | Guest tidak bisa mengambil JIT lewat vsock, atau kernel guest tanpa vsock | Lihat `/var/lib/sky-runner/logs/<id>.log` (konsol guest) |
+| Job jalan tetapi tidak bisa mengunduh apa pun | Trafik VM dijatuhkan chain FORWARD Docker, atau uplink salah | `sudo iptables -L DOCKER-USER -n` harus berisi aturan `srh+`; cek `SKY_UPLINK` |

@@ -247,17 +247,23 @@ Token: controller membuat JWT App (RS256, `exp` ≤ 10 menit) dari private key, 
 
 ### 10.1 Lifecycle satu VM
 
-1. Buat netns `sr-<id>`, pasangan veth host ↔ netns, tap `tap0` di dalam netns. Alamat /30 dari pool `172.31.0.0/16` (dapat dikonfigurasi).
-2. Pasang aturan nftables (lihat §10.3).
-3. Buat scratch disk: file sparse `disk_gib` + `mkfs.ext4`, di direktori state agent.
-4. Siapkan chroot jailer, hard-link (atau copy) kernel dan rootfs base read-only ke dalamnya.
-5. Jalankan `jailer --id <id> --exec-file firecracker --uid <uid unik> --gid <gid unik> --cgroup-version 2 --cgroup cpu.max=... --cgroup memory.max=... --cgroup pids.max=... --netns /var/run/netns/sr-<id> --new-pid-ns --daemonize --resource-limit no-file=...`. Setiap VM memakai uid/gid berbeda dari pool (default 60000-64999).
-6. Konfigurasi lewat API socket: boot-source, rootfs (read-only), scratch disk (read-write), network interface (tap0), vsock (`guest_cid` unik, `uds_path` di chroot), machine-config (vCPU, RAM). Lalu `InstanceStart`.
-7. Dengarkan `<uds_path>_7000` untuk satu koneksi dari guest, kirim JIT config, tutup listener.
-8. Pantau: proses firecracker, timeout job, perintah destroy dari controller.
-9. Destroy: SIGKILL firecracker, hapus cgroup, chroot, scratch disk, netns (otomatis menghapus veth dan tap), aturan nftables, lalu verifikasi.
+Implementasi: `internal/agent` (loop dan lifecycle, diuji dengan hypervisor tiruan) dan `internal/vm` (Firecracker + jailer).
 
-Nilai flag jailer di atas diverifikasi dari [docs/jailer.md](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md). Perilaku vsock (guest-initiated ke `uds_path` + `_<port>`) dari [docs/vsock.md](https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md).
+1. **Slot**: setiap VM mendapat indeks unik yang menentukan uid/gid jailer (`SKY_UID_BASE + i`), CID vsock (`3 + i`), subnet `/30` dari `SKY_VM_SUBNET`, dan nama veth host `srh<i>`.
+2. **Jaringan**: netns bernama id VM berisi bridge `br0` yang menyatukan `tap0` (dimiliki uid jailer) dan ujung veth `eth0`. Ujung veth lain (`srh<i>`) ada di host dengan IP gateway. Netns tidak punya routing; filter dan NAT terjadi di host (§10.3). Pasangan `(srh<i>, IP guest)` didaftarkan ke set nftables untuk mencegah spoofing.
+3. **Disk**: kernel dan rootfs base di-*hard link* (mode 0444) ke chroot, plus scratch disk sparse + `mkfs.ext4` (§10.2).
+4. **Jailer**: `jailer --id <id> --exec-file firecracker --uid --gid --chroot-base-dir <state>/jailer --netns /var/run/netns/<id> --cgroup-version 2 --parent-cgroup <service>/vms --cgroup cpu.max=… memory.max=… memory.swap.max=0 pids.max=256 --resource-limit no-file=1024 fsize=… -- --api-sock /api.sock`. Output konsol guest ke `<state>/logs/<id>.log`.
+5. **Konfigurasi** lewat API socket: machine-config, boot-source, drive rootfs (read-only), drive scratch, network interface `tap0`, vsock, lalu `InstanceStart`. Lapor `booting`.
+6. **JIT**: agent meminta JIT config ke controller, lalu mendengarkan `<chroot>/v.sock_7000` untuk tepat satu koneksi dari guest, mengirim config, menutup listener. Lapor `ready`.
+7. **Selesai**: guest reboot (Firecracker keluar), controller meminta destroy lewat heartbeat, atau batas umur VM (`timeout_minutes` + 15 menit) habis.
+8. **Destroy** (idempoten): kill proses, `cgroup.kill` + hapus cgroup, hapus elemen nftables, `ip netns del` (ikut menghapus tap, bridge, dan pasangan veth), hapus chroot beserta scratch disk, lepas slot. Lapor `destroyed`.
+
+Catatan implementasi:
+- **cgroup**: unit systemd memakai `Delegate=yes`. Agent memindahkan dirinya ke `<service>/agent` (aturan "no internal processes" cgroup v2) dan menaruh VM di `<service>/vms/<id>`.
+- **Docker di host yang sama**: Docker memasang policy DROP di chain FORWARD iptables. Agent menambahkan pengecualian `srh+` di chain `DOCKER-USER`; filter sebenarnya tetap di tabel nftables `sky_runner` yang berjalan lebih dulu (prioritas `filter - 1`). **(perlu dicek ulang di host nyata)**
+- **Restart agent**: VM tidak diambil alih. Saat service berhenti, systemd menghentikan seluruh cgroup service termasuk VM. Saat start, agent menghapus semua sisa `sr-*` (netns, chroot, cgroup) dan controller menandai VM yang hilang lewat heartbeat.
+- **`--new-pid-ns` belum dipakai**: dengan opsi itu jailer melakukan fork, sehingga agent tidak lagi bisa menunggu proses VM secara langsung. Kandidat hardening tahap 7.
+- Perilaku jailer terhadap direktori chroot yang sudah dibuat agent sebelumnya: **perlu dicek ulang** pada uji e2e KVM.
 
 ### 10.2 Disk: copy-on-write tanpa fitur filesystem khusus
 
@@ -310,7 +316,7 @@ Di sisi host, agent saat start dan tiap 5 menit membandingkan sumber daya `sr-*`
 sky-runner/
 ├── cmd/
 │   ├── sky-runner/        # controller + CLI (subcommand: serve, status, jobs, hosts, tenants, doctor, logs, host)
-│   ├── sky-agent/         # host agent
+│   ├── sky-agent/         # host agent (register, run)
 │   └── sky-guest/         # init di dalam guest (statis)
 ├── internal/
 │   ├── config/            # .env + labels.yaml
@@ -321,14 +327,14 @@ sky-runner/
 │   ├── quota/
 │   ├── reconcile/
 │   ├── agentapi/          # API controller <-> agent
-│   ├── vm/                # firecracker API client + jailer (agent)
-│   ├── netns/             # netns, veth, tap, nftables (agent)
+│   ├── agent/             # loop claim/heartbeat + lifecycle VM (agent)
+│   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
 │   └── web/               # dashboard HTML (fase 3)
 ├── image/                 # Dockerfile image-builder, kernel config, packages.txt
 ├── config/labels.yaml
 ├── deploy/
 │   ├── Caddyfile
-│   ├── sky-agent.service
+│   ├── sky-agent.service, agent.env.example
 │   └── prometheus/, grafana/   # profile monitoring
 ├── scripts/
 │   ├── preflight.sh
