@@ -1,0 +1,156 @@
+# Security model sky-runner
+
+Status: **draft tahap 1**. Akan direview ulang di tahap 7 setelah uji isolasi nyata di host KVM.
+
+## 1. Asumsi dan penyerang
+
+**Penyerang utama:** siapa pun yang bisa membuat workflow berjalan di sky-runner. Ia menguasai penuh isi VM: root di guest, kernel module (kalau kernel mengizinkan), jaringan guest, Docker di guest. Ia tahu cara kerja sky-runner karena kodenya open-source.
+
+Contoh nyata: anggota tim yang nakal, akun yang dibobol, dependency yang disusupi (supply chain), atau penulis PR dari fork pada repo publik.
+
+**Penyerang sekunder:**
+
+- Pihak di internet yang mengirim request palsu ke endpoint webhook.
+- Penyerang di jaringan antara agent dan controller (multi-host).
+
+**Di luar model v1** (dicatat sebagai risiko tersisa): admin host yang jahat, GitHub yang disusupi, serangan side-channel mikroarsitektur kelas berat (dimitigasi sebagian, lihat §8).
+
+## 2. Aset
+
+| Aset | Kenapa penting |
+|---|---|
+| Private key GitHub App | Bisa membuat token untuk semua instalasi: mendaftarkan runner palsu, mengubah setting repo (izin Administration) |
+| Webhook secret | Bisa memalsukan job, memicu pemborosan kapasitas |
+| Installation access token | Berlaku 1 jam untuk satu tenant |
+| JIT config | Bisa mendaftarkan satu runner di scope tenant dan mencuri satu job beserta secret-nya |
+| Kode dan secret job tenant lain | Target utama penyerang lintas tenant |
+| Host (kernel, Docker, Postgres, controller) | Menguasai host = menguasai semua tenant |
+| Jaringan internal dan cloud metadata | Pivot ke infrastruktur lain, credential cloud |
+| Kapasitas (CPU, RAM, disk, bandwidth) | DoS terhadap tenant lain, tagihan |
+
+## 3. Trust boundary
+
+```mermaid
+flowchart TB
+  subgraph Internet
+    GH[GitHub]
+    X[Penyerang internet]
+  end
+  subgraph Host["Host bare metal (trusted)"]
+    subgraph Compose
+      CD[Caddy]
+      CT[controller<br/>memegang private key]
+      PG[(Postgres)]
+    end
+    AG[host agent<br/>root]
+    subgraph J1["Jailer A: uid 60001, netns, cgroup, chroot, seccomp"]
+      FC1[firecracker] --> G1[[Guest A - UNTRUSTED]]
+    end
+    subgraph J2["Jailer B: uid 60002 ..."]
+      FC2[firecracker] --> G2[[Guest B - UNTRUSTED]]
+    end
+  end
+  X -. HTTPS .-> CD
+  GH -- webhook --> CD
+  AG -- HTTPS + token host --> CD
+  G1 -. egress publik saja .-> Internet
+```
+
+| Boundary | Yang melintas | Kontrol |
+|---|---|---|
+| B1: Internet → Caddy/controller | Webhook, API CLI/dashboard | TLS, batas body, rate limit, HMAC, token admin |
+| B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
+| B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
+| B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |
+| B5: guest → jaringan | Paket keluar | netns per VM, nftables default-deny ke privat/host/metadata/VM lain |
+
+## 4. Kontrol utama
+
+### 4.1 Isolasi eksekusi
+
+- Satu job = satu microVM baru. Tidak ada reuse VM, tidak ada disk writable bersama. Rootfs base dipasang read-only di level block device; perubahan masuk ke scratch disk milik VM itu dan dihapus saat destroy.
+- Firecracker selalu lewat **jailer**. Setiap VM memakai uid/gid berbeda dari pool, sehingga escape dari satu proses firecracker tidak otomatis memberi akses ke file VM lain.
+- cgroup v2 per VM: `cpu.max`, `memory.max`, `pids.max`, dan batas I/O disk. Ukuran scratch disk dibatasi oleh ukuran file (sparse dengan batas tetap).
+- Timeout maksimum job dipaksakan agent dengan SIGKILL, tidak bergantung pada GitHub.
+
+### 4.2 Docker
+
+- **Tidak ada `/var/run/docker.sock` di-mount ke service mana pun**, termasuk service sky-runner sendiri. Ini diuji otomatis (`scripts/verify-isolation.sh` + test yang memeriksa `docker-compose.yml`).
+- Docker yang dipakai workflow adalah dockerd **di dalam guest**, milik VM itu. Job boleh menjadi root di guest; itu sudah diperhitungkan karena batasnya adalah hypervisor.
+- image-builder membangun rootfs lewat `docker compose build` (multi-stage), bukan lewat socket.
+
+### 4.3 Secret
+
+- Private key App, webhook secret, dan password database dibaca dari file (Compose secrets, mode `0400`, pemilik = uid container yang membacanya), tidak dari environment variable, supaya tidak bocor lewat `docker inspect` atau `/proc/<pid>/environ`. `scripts/init-secrets.sh` mengatur pemilik dan mode; controller menolak start bila file secret bisa dibaca "other".
+- Hanya controller yang memegang keduanya. Agent tidak pernah menerima installation token.
+- Logger controller memakai `log/slog` dengan tipe `Secret` yang `LogValue()`-nya `[REDACTED]`. Body webhook dan JIT config tidak pernah di-log.
+- JIT config tidak disimpan di Postgres. Ia hanya lewat memori controller → TLS → memori agent → vsock → guest.
+
+### 4.4 Webhook
+
+- HMAC-SHA256 atas body mentah, dibandingkan constant-time. Tanpa signature valid: `401`, tidak menyentuh DB.
+- Idempotency berdasarkan `X-GitHub-Delivery`.
+- Body maksimum 1 MiB (payload `workflow_job` jauh lebih kecil; batas resmi GitHub 25 MB terlalu longgar untuk endpoint publik).
+- Rate limit per IP di Caddy. **(perlu dicek ulang: rate limit Caddy membutuhkan modul pihak ketiga `caddy-ratelimit`, bukan bawaan. Alternatif: rate limit di controller dengan `golang.org/x/time/rate`.)**
+
+## 5. Pengiriman JIT config ke guest
+
+Pilihan yang dievaluasi:
+
+| Opsi | Masalah |
+|---|---|
+| Environment variable global / kernel cmdline | Terlihat di `/proc/cmdline`, log boot, dan `ps` di host (cmdline proses firecracker) |
+| MMDS (metadata service Firecracker) | Bisa dibaca terus selama VM hidup lewat HTTP 169.254.169.254 di dalam guest; harus dibersihkan manual |
+| Config drive read-only | File tetap ada selama VM hidup; perlu satu block device tambahan per VM |
+| **vsock sekali pakai** (dipilih) | Agent mendengarkan `<uds_path>_7000` di dalam chroot VM itu sendiri, mengirim config ke koneksi pertama, lalu menutup listener |
+
+Socket vsock berada di chroot jailer milik VM itu, jadi VM lain tidak bisa menyambungnya. Proses `sky-guest` mengambilnya sebelum workflow apa pun berjalan, lalu menyerahkannya ke `run.sh` lewat argumen. Job di VM itu secara teori masih bisa membaca config dari memori proses runner; itu diterima karena config hanya berlaku untuk VM yang sama dan runner sudah memakainya.
+
+## 6. Jaringan
+
+Default-deny untuk semua tujuan non-publik:
+
+- Diblok: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16` (termasuk metadata cloud `169.254.169.254`), `127.0.0.0/8`, `0.0.0.0/8`, `224.0.0.0/4`, `240.0.0.0/4`, semua alamat host, subnet VM lain.
+- Diizinkan: egress ke internet publik (dibutuhkan untuk GitHub, registry, package manager). Allowlist/denylist tambahan bisa dikonfigurasi.
+- Input dari VM ke host: drop seluruhnya. Guest tidak butuh layanan host.
+- Spoofing: aturan memastikan paket dari veth VM memakai alamat sumber milik VM itu.
+- IPv6 guest dimatikan di v1.
+
+Risiko tersisa yang jujur: egress publik terbuka berarti job bisa mengirim data keluar (exfiltrasi) atau dipakai untuk penyalahgunaan (spam, scan, crypto mining). Itu sama dengan runner GitHub-hosted. Mitigasi: kuota menit, batas bandwidth per VM via `tc` (tahap 7, opsional), dan log koneksi per VM (opsional).
+
+## 7. Kebijakan fork PR (repo publik)
+
+Default: **tolak** job yang dipicu PR dari fork untuk repo publik.
+
+Masalahnya lebih halus dari kelihatannya, dan ini harus dipahami operator:
+
+1. Payload `workflow_job` tidak langsung menyatakan "ini dari fork". Controller membaca workflow run (`GET /repos/{owner}/{repo}/actions/runs/{run_id}`) dan membandingkan `head_repository` dengan `repository` untuk event `pull_request*`. **(perlu dicek ulang: field persis dan event mana saja yang relevan, termasuk `pull_request_target` dan `workflow_run`)**
+2. Menolak provisioning untuk job fork **tidak cukup**. Runner JIT mengambil job mana pun yang cocok labelnya (architecture §3). Kalau job fork dan job tepercaya antre bersamaan, runner yang dibuat untuk job tepercaya bisa mengambil job fork.
+3. Karena itu ada lapis kedua di dalam guest: hook `ACTIONS_RUNNER_HOOK_JOB_STARTED` yang membaca `GITHUB_EVENT_PATH` dan menggagalkan job sebelum langkah pertama kalau berasal dari fork. **(perlu dicek ulang: perilaku hook job-started pada runner versi yang dipin)**
+4. Lapis ketiga, disarankan di dokumentasi: aktifkan "Require approval for all outside collaborators" di setting Actions repo publik, dan untuk org gunakan runner group yang dibatasi ke repo tertentu.
+
+Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOKEN` dan cache, bisa meracuni cache Actions, menghabiskan kuota, dan memakai egress host untuk penyalahgunaan yang tercatat atas IP operator.
+
+## 8. Ancaman dan mitigasi
+
+| Ancaman | Mitigasi | Risiko tersisa |
+|---|---|---|
+| Webhook palsu | HMAC, body limit, rate limit | Kalau webhook secret bocor, penyerang bisa memicu VM sampai batas kuota |
+| Replay webhook | Idempotency GUID | Replay dengan GUID baru butuh secret |
+| Escape guest → firecracker | Device model minimal Firecracker, seccomp bawaan Firecracker | Bug KVM/Firecracker 0-day. Mitigasi: update cepat (operations runbook) |
+| Escape firecracker → host | Jailer: chroot, uid unik, ns, cgroup | Bug kernel host. Jailer sendiri berjalan sebagai root sebelum drop privilege |
+| VM A menyerang VM B lewat jaringan | netns per VM, drop antar-subnet VM | Tidak ada |
+| VM menyerang host/LAN/metadata | nftables default-deny | Salah konfigurasi allowlist oleh operator |
+| Data tersisa antar-job | Scratch disk baru per job, rootfs read-only, file dihapus | Data di file sparse yang dihapus bisa tersisa di blok disk host; hanya terbaca oleh root host. Enkripsi disk host disarankan |
+| DoS kapasitas oleh satu tenant | Kuota paralel/harian/menit, cgroup, timeout | Bandwidth belum dibatasi di v1 |
+| Side-channel CPU (Spectre-class) | Disarankan: kernel host dengan mitigasi aktif, SMT dimatikan untuk multi-tenant tidak tepercaya (lihat [prod-host-setup Firecracker](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md)) | Mitigasi penuh mengurangi performa; keputusan operator |
+| Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |
+| Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant. Ini titik paling sensitif |
+| Fork PR | §7 | Lihat §7 |
+| Izin App terlalu luas | Hanya izin di architecture §9.1 | **Administration: write** di level repo memang luas (bisa mengubah setting repo). GitHub tidak menyediakan izin lebih sempit untuk JIT level repo. Instalasi di org lebih disarankan (izin "Self-hosted runners" saja) |
+
+## 9. Keputusan yang sengaja tidak diambil di v1
+
+- Tidak ada GPU / PCI passthrough (memperbesar permukaan serangan).
+- Tidak ada snapshot/restore VM untuk mempercepat boot (memori snapshot berbagi entropi dan state RNG antar-VM; butuh penanganan khusus).
+- Tidak ada cache bersama antar-job di host (akan menjadi jalur kebocoran antar-tenant). Cache memakai `actions/cache` milik GitHub.
