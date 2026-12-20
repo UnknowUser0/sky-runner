@@ -1,0 +1,146 @@
+# sky-runner
+
+Self-hosted **ephemeral GitHub Actions runner**: setiap job berjalan di microVM Firecracker baru yang dihapus begitu job selesai. Kamu cukup menulis:
+
+```yaml
+jobs:
+  build:
+    runs-on: sky-runner-medium
+```
+
+Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
+
+> **Status: dalam pengembangan (tahap 3 dari 7).** Controller sudah lengkap: webhook HMAC, antrean, kuota, kebijakan fork, JIT config, API agent, dan reconciler. Host agent dan guest image belum ada, jadi **belum bisa menjalankan job**. Lihat [Roadmap](#roadmap).
+
+## Cara kerja
+
+```mermaid
+flowchart LR
+  GH[GitHub] -- webhook workflow_job --> CD[Caddy TLS]
+  CD --> CT[controller Go]
+  CT <--> PG[(PostgreSQL)]
+  CT -- JIT runner config --> GH
+  AG[host agent<br/>systemd] -- claim job --> CD
+  AG -- jailer --> VM1[microVM job A]
+  AG -- jailer --> VM2[microVM job B]
+  VM1 -- runner ephemeral --> GH
+```
+
+1. GitHub mengirim webhook `workflow_job` (queued) ke sky-runner. Signature HMAC diverifikasi, delivery duplikat diabaikan.
+2. Controller memvalidasi label `sky-runner*` dan kuota tenant, lalu memasukkan permintaan ke antrean Postgres.
+3. Host agent mengambil permintaan sesuai kapasitas dan membuat microVM lewat Firecracker jailer.
+4. Controller meminta JIT runner config ke GitHub, agent mengirimkannya ke VM lewat vsock.
+5. Runner di VM mengambil satu job, lalu VM dihancurkan beserta disk, jaringan, dan cgroup-nya.
+
+Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/security-model.md](docs/security-model.md).
+
+## Prasyarat dan batasan
+
+| | |
+|---|---|
+| Mesin | **Bare metal**, atau VM dengan **nested virtualization aktif** dan `/dev/kvm` tersedia |
+| **Tidak didukung** | Container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. Tidak ada `/dev/kvm` yang layak dan isolasinya lemah. Preflight akan menolak |
+| OS host | Debian 12 (kernel 6.1, divalidasi Firecracker) atau Ubuntu 24.04 LTS (kernel 6.8, best effort) |
+| Arsitektur | x86_64 |
+| Software | Docker Engine + Compose plugin, systemd, nftables, iproute2, e2fsprogs |
+| Jaringan | Domain publik yang mengarah ke host, port 80 dan 443 terbuka (TLS otomatis dan webhook GitHub) |
+| Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
+
+Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU.
+
+## Quickstart
+
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Langkah 5 dan 6 baru tersedia setelah tahap 4 dan 5 selesai.
+
+```bash
+git clone <repo> sky-runner && cd sky-runner
+sudo ./scripts/preflight.sh                                  # 1. cek mesin: semua harus PASS
+sudo ./scripts/init-secrets.sh ~/Downloads/app.private-key.pem   # 2. secret (mode 0400)
+cp .env.example .env && nano .env                            # 3. domain, email ACME, GitHub App ID
+docker compose up -d                                         # 4. Caddy + controller + Postgres
+docker compose --profile build run --rm image-builder        # 5. base image VM, sekali saja
+sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"  # 6. host agent
+```
+
+Panduan lengkap (GitHub App, DNS/TLS, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
+
+## Label
+
+Label didefinisikan di [`config/labels.yaml`](config/labels.yaml) dan bisa diubah, ditambah, atau dihapus tanpa rebuild.
+
+| Label | vCPU | RAM | Disk scratch |
+|---|---|---|---|
+| `sky-runner-small` | 2 | 4 GiB | 20 GiB |
+| `sky-runner-medium` | 4 | 8 GiB | 40 GiB |
+| `sky-runner-large` | 8 | 16 GiB | 80 GiB |
+
+Contoh workflow:
+
+```yaml
+name: ci
+on: [push]
+jobs:
+  test:
+    runs-on: sky-runner-medium
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t app .   # Docker berjalan di dalam VM, bukan di host
+      - run: docker run --rm app make test
+```
+
+## Keamanan singkat
+
+- Satu job = satu microVM baru; batas isolasi adalah hypervisor, bukan container.
+- Tidak ada service yang me-mount `docker.sock`. Docker di workflow memakai dockerd milik VM.
+- VM tidak bisa menjangkau host, VM lain, jaringan privat, atau metadata cloud (`169.254.169.254`).
+- Secret GitHub App hanya ada di controller, disimpan sebagai file mode 0400.
+- Job dari fork PR di repo publik ditolak secara default.
+
+Laporkan kerentanan lewat `SECURITY.md` (tahap 7), bukan issue publik.
+
+## Pengembangan
+
+```bash
+go test ./...                     # unit test + cek statis docker-compose.yml
+go test -race ./internal/...
+# integration test dengan Postgres nyata (database kosong):
+SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disable' go test -p 1 ./...
+shellcheck scripts/*.sh
+```
+
+Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
+
+## Roadmap
+
+| Tahap | Isi | Status |
+|---|---|---|
+| 1 | Desain, security model, ADR | selesai |
+| 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
+| 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
+| 4 | Host agent + lifecycle microVM | berikutnya |
+| 5 | Guest image + image builder | |
+| 6 | CLI, dashboard minimal, observability | |
+| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | |
+
+## FAQ
+
+**Kenapa tidak bisa di LXC/Proxmox CT?** Firecracker butuh `/dev/kvm`. Di container sistem, `/dev/kvm` biasanya tidak ada atau hanya di-passthrough dari host, dan container itu sendiri berbagi kernel dengan host. Isolasi multi-tenant jadi bergantung pada container, padahal tujuan sky-runner adalah isolasi hypervisor.
+
+**Bisa di VM cloud?** Bisa bila provider mendukung nested virtualization dan `/dev/kvm` muncul di dalam VM. Ada penalti performa (boot dan I/O lebih lambat). Panduan per platform ada di [docs/install.md](docs/install.md#6-nested-virtualization).
+
+**Kenapa host agent tidak di Docker Compose?** Agent harus root, menulis cgroup host, membuat netns dan aturan nftables. Di container, hasilnya praktis tetap privileged dan lebih sulit diaudit. Lihat [ADR-0003](docs/adr/0003-agent-systemd-not-container.md).
+
+**Apakah job yang ditolak kuota dibatalkan di GitHub?** Tidak. sky-runner tidak menyediakan runner untuknya, jadi job tetap `queued` di GitHub sampai GitHub membatalkannya. Alasannya terlihat di log controller dan `sky-runner jobs`.
+
+## Dokumentasi
+
+- [Arsitektur](docs/architecture.md)
+- [Security model](docs/security-model.md)
+- ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md)
+- [Instalasi](docs/install.md)
+- `docs/operations.md`, `docs/limitations.md`: menyusul
+
+## Lisensi
+
+Apache-2.0 (rencana, lihat [ADR-0004](docs/adr/0004-license-apache-2.md)); file `LICENSE` ditambahkan di tahap 7.

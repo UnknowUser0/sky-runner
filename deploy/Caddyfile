@@ -1,0 +1,19 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$SKY_DOMAIN} {
+	# Payload workflow_job jauh di bawah 1 MB; batas kecil menutup DoS body besar.
+	request_body {
+		max_size 1MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	# /healthz dan /readyz hanya untuk healthcheck internal.
+	@internal path /healthz /readyz /metrics
+	respond @internal 404
+	reverse_proxy controller:8080
+}

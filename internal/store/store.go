@@ -1,0 +1,560 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/UnknowUser0/sky-runner/internal/labels"
+)
+
+var (
+	ErrNotFound     = errors.New("tidak ditemukan")
+	ErrInvalidToken = errors.New("token tidak valid")
+	ErrConflict     = errors.New("state tidak sesuai")
+)
+
+// Store membungkus pool Postgres. Semua perubahan state lewat sini.
+type Store struct{ Pool *pgxpool.Pool }
+
+func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
+
+// ---------------------------------------------------------------------------
+// Webhook workflow_job
+// ---------------------------------------------------------------------------
+
+// JobEvent adalah bagian payload workflow_job yang dipakai controller.
+type JobEvent struct {
+	DeliveryGUID   string
+	Action         string // queued | in_progress | completed | waiting
+	InstallationID int64
+	OwnerLogin     string
+	OwnerType      string // User | Organization
+	RepoFullName   string
+	RepoPrivate    bool
+	JobID          int64
+	RunID          int64
+	RunAttempt     int
+	WorkflowName   string
+	JobName        string
+	RunnerName     string
+	Conclusion     string
+}
+
+// Outcome menjelaskan apa yang terjadi pada satu delivery (untuk log dan test).
+type Outcome string
+
+const (
+	OutDuplicate Outcome = "duplicate"
+	OutIgnored   Outcome = "ignored"
+	OutQueued    Outcome = "queued"
+	OutRejected  Outcome = "rejected"
+	OutUpdated   Outcome = "updated"
+)
+
+// ApplyWorkflowJob mencatat delivery (idempotency) dan efeknya dalam SATU transaksi,
+// sehingga redelivery GitHub tidak pernah menggandakan job atau VM.
+func (s *Store) ApplyWorkflowJob(ctx context.Context, ev JobEvent, d labels.Decision) (out Outcome, reason string, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (guid, event) VALUES ($1, 'workflow_job') ON CONFLICT DO NOTHING`, ev.DeliveryGUID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			out = OutDuplicate
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tenants (installation_id, account_login, account_type) VALUES ($1, $2, $3)
+			ON CONFLICT (installation_id) DO UPDATE
+			SET account_login = EXCLUDED.account_login, account_type = EXCLUDED.account_type, updated_at = now()
+			WHERE tenants.account_login <> EXCLUDED.account_login OR tenants.account_type <> EXCLUDED.account_type`,
+			ev.InstallationID, ev.OwnerLogin, ev.OwnerType); err != nil {
+			return err
+		}
+		switch ev.Action {
+		case "queued":
+			out, reason, err = queueJob(ctx, tx, ev, d)
+		case "in_progress":
+			out, reason, err = startJob(ctx, tx, ev, d)
+		case "completed":
+			out, err = completeJob(ctx, tx, ev)
+		default:
+			out = OutIgnored
+		}
+		return err
+	})
+	return out, reason, err
+}
+
+func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (Outcome, string, error) {
+	var t struct {
+		suspended                    bool
+		maxJobs, maxMinutes, timeout int
+		allowFork                    bool
+		jobsToday                    int
+		minutesToday                 float64
+	}
+	// Kuota harian dihitung per hari UTC. Lock baris tenant supaya dua webhook
+	// bersamaan tidak sama-sama lolos batas terakhir.
+	err := tx.QueryRow(ctx, `
+		SELECT t.suspended, t.max_jobs_per_day, t.max_minutes_per_day, t.max_job_timeout_minutes, t.allow_fork_jobs,
+		  (SELECT count(*) FROM jobs j WHERE j.installation_id = t.installation_id
+		     AND j.status <> 'rejected' AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+		  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0) FROM vms v
+		     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
+		     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+		FROM tenants t WHERE t.installation_id = $1 FOR UPDATE OF t`, ev.InstallationID).
+		Scan(&t.suspended, &t.maxJobs, &t.maxMinutes, &t.timeout, &t.allowFork, &t.jobsToday, &t.minutesToday)
+	if err != nil {
+		return "", "", err
+	}
+
+	reason := d.Reject
+	switch {
+	case reason != "":
+	case t.suspended:
+		reason = "tenant ditangguhkan"
+	case t.jobsToday >= t.maxJobs:
+		reason = fmt.Sprintf("kuota harian %d job tercapai", t.maxJobs)
+	case t.minutesToday >= float64(t.maxMinutes):
+		reason = fmt.Sprintf("kuota harian %d menit tercapai", t.maxMinutes)
+	}
+
+	status := "queued"
+	var rejectReason *string
+	if reason != "" {
+		status, rejectReason = "rejected", &reason
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, reject_reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO NOTHING`,
+		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
+		d.Label, status, rejectReason)
+	if err != nil {
+		return "", "", err
+	}
+	if tag.RowsAffected() == 0 { // job sudah dikenal lewat delivery lain
+		return OutIgnored, "", nil
+	}
+	if reason != "" {
+		return OutRejected, reason, nil
+	}
+	// Repo publik dengan fork dilarang: tahan sampai admission worker mengecek run.
+	admitted := ev.RepoPrivate || t.allowFork
+	_, err = tx.Exec(ctx, `
+		INSERT INTO vm_requests (installation_id, job_id, label, vcpu, memory_mib, disk_gib, timeout_minutes, admitted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		ev.InstallationID, ev.JobID, d.Label, d.Size.VCPU, d.Size.MemoryMiB, d.Size.DiskGiB, t.timeout, admitted)
+	return OutQueued, "", err
+}
+
+func startJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (Outcome, string, error) {
+	var prev string
+	err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1 FOR UPDATE`, ev.JobID).Scan(&prev)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", err
+	}
+	note := ""
+	if prev == "rejected" && strings.HasPrefix(ev.RunnerName, "sr-") {
+		// Runner JIT mengambil job mana pun dengan label cocok di scope tenant
+		// (architecture §3), termasuk job yang kita tolak. Dicatat supaya terlihat;
+		// lapis kedua untuk fork ada di hook job-started di guest.
+		note = "job yang ditolak tetap diambil runner sky-runner"
+	}
+	// Webhook bisa datang tidak berurutan: in_progress sebelum queued diproses.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, runner_name, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now())
+		ON CONFLICT (id) DO UPDATE SET status = 'running', runner_name = EXCLUDED.runner_name, reject_reason = NULL,
+		  started_at = coalesce(jobs.started_at, now()), updated_at = now()
+		WHERE jobs.status IN ('queued', 'running', 'rejected', 'orphaned')`,
+		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
+		d.Label, ev.RunnerName); err != nil {
+		return "", "", err
+	}
+	if !strings.HasPrefix(ev.RunnerName, "sr-") {
+		return OutUpdated, note, nil
+	}
+	// Tautkan VM ke job yang benar-benar diambil runner (architecture §3).
+	_, err = tx.Exec(ctx, `
+		UPDATE vms SET status = 'running', job_id = $2, started_at = coalesce(started_at, now()), updated_at = now()
+		WHERE id = $1 AND status IN ('booting', 'ready')`, ev.RunnerName, ev.JobID)
+	return OutUpdated, note, err
+}
+
+func completeJob(ctx context.Context, tx pgx.Tx, ev JobEvent) (Outcome, error) {
+	if _, err := tx.Exec(ctx, `
+		UPDATE jobs SET status = 'completed', conclusion = $2, completed_at = now(), updated_at = now()
+		WHERE id = $1 AND status IN ('queued', 'running', 'orphaned')`, ev.JobID, ev.Conclusion); err != nil {
+		return "", err
+	}
+	// Job dibatalkan sebelum ada VM: batalkan request yang masih pending saja.
+	// Request yang sudah punya VM dibiarkan; VM itu bisa mengambil job lain atau idle timeout.
+	if _, err := tx.Exec(ctx, `
+		UPDATE vm_requests SET status = 'cancelled', updated_at = now()
+		WHERE job_id = $1 AND status = 'pending'`, ev.JobID); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(ev.RunnerName, "sr-") {
+		if _, err := tx.Exec(ctx, `
+			UPDATE vms SET status = 'stopping', stopped_at = coalesce(stopped_at, now()), updated_at = now()
+			WHERE id = $1 AND status IN ('booting', 'ready', 'running')`, ev.RunnerName); err != nil {
+			return "", err
+		}
+	}
+	return OutUpdated, nil
+}
+
+// SetTenantSuspended dipakai event installation (deleted/suspend/unsuspend).
+func (s *Store) SetTenantSuspended(ctx context.Context, deliveryGUID string, installationID int64, suspended bool) (dup bool, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (guid, event) VALUES ($1, 'installation') ON CONFLICT DO NOTHING`, deliveryGUID)
+		if err != nil {
+			return err
+		}
+		if dup = tag.RowsAffected() == 0; dup {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE tenants SET suspended = $2, updated_at = now() WHERE installation_id = $1`, installationID, suspended)
+		return err
+	})
+	return dup, err
+}
+
+// ---------------------------------------------------------------------------
+// Host dan token
+// ---------------------------------------------------------------------------
+
+func newToken(prefix string) (token string, hash []byte) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand tidak gagal di Linux modern
+	}
+	token = prefix + base64.RawURLEncoding.EncodeToString(b)
+	return token, hashToken(token)
+}
+
+func hashToken(t string) []byte { s := sha256.Sum256([]byte(t)); return s[:] }
+
+func newID(prefix string) string {
+	b := make([]byte, 10)
+	_, _ = rand.Read(b)
+	return prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}
+
+// CreateJoinToken membuat token sekali pakai untuk mendaftarkan host baru.
+func (s *Store) CreateJoinToken(ctx context.Context, ttl time.Duration) (string, error) {
+	tok, h := newToken("srj_")
+	_, err := s.Pool.Exec(ctx, `INSERT INTO host_join_tokens (token_hash, expires_at) VALUES ($1, now() + $2::interval)`,
+		h, fmt.Sprintf("%d seconds", int(ttl.Seconds())))
+	return tok, err
+}
+
+// HostInfo adalah data registrasi dari agent.
+type HostInfo struct {
+	Name           string `json:"name"`
+	VCPUTotal      int    `json:"vcpu_total"`
+	MemoryMiBTotal int    `json:"memory_mib_total"`
+	DiskGiBTotal   int    `json:"disk_gib_total"`
+	AgentVersion   string `json:"agent_version"`
+}
+
+// RegisterHost menukar join token dengan identitas host + token host jangka panjang.
+func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) (hostID, hostToken string, err error) {
+	hostID = newID("h-")
+	hostToken, th := newToken("srh_")
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT used_at IS NULL AND expires_at > now() FROM host_join_tokens WHERE token_hash = $1 FOR UPDATE`,
+			hashToken(joinToken)).Scan(&ok); err != nil || !ok {
+			return ErrInvalidToken
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO hosts (id, name, token_hash, vcpu_total, memory_mib_total, disk_gib_total, agent_version, last_heartbeat_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
+			hostID, h.Name, th, h.VCPUTotal, h.MemoryMiBTotal, h.DiskGiBTotal, h.AgentVersion); err != nil {
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "23505" {
+				return fmt.Errorf("%w: nama host %q sudah dipakai", ErrConflict, h.Name)
+			}
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE host_join_tokens SET used_at = now(), used_by_host = $2 WHERE token_hash = $1`, hashToken(joinToken), hostID)
+		return err
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return hostID, hostToken, nil
+}
+
+// HostByToken mengautentikasi agent.
+func (s *Store) HostByToken(ctx context.Context, token string) (string, error) {
+	var id string
+	err := s.Pool.QueryRow(ctx, `SELECT id FROM hosts WHERE token_hash = $1 AND status <> 'revoked'`, hashToken(token)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrInvalidToken
+	}
+	return id, err
+}
+
+// ---------------------------------------------------------------------------
+// Antrean: claim
+// ---------------------------------------------------------------------------
+
+// Capacity adalah sumber daya bebas yang dilaporkan agent.
+type Capacity struct {
+	VCPU      int `json:"vcpu"`
+	MemoryMiB int `json:"memory_mib"`
+	DiskGiB   int `json:"disk_gib"`
+}
+
+// ClaimedVM adalah pekerjaan untuk agent.
+type ClaimedVM struct {
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	VCPU           int    `json:"vcpu"`
+	MemoryMiB      int    `json:"memory_mib"`
+	DiskGiB        int    `json:"disk_gib"`
+	TimeoutMinutes int    `json:"timeout_minutes"`
+}
+
+// LeaseDuration: agent wajib melaporkan "booting" sebelum lease habis.
+const LeaseDuration = 90 * time.Second
+
+// Claim mengambil satu request yang muat di kapasitas host, menghormati
+// max_parallel tenant, lalu membuat baris VM berstatus provisioning.
+// Mengembalikan nil, nil bila tidak ada pekerjaan.
+func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*ClaimedVM, error) {
+	var out *ClaimedVM
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// ponytail: FIFO global + kandidat maksimal 10 per claim -> bila tenant besar
+		// memonopoli antrean, ganti ORDER BY dengan round-robin per tenant.
+		rows, err := tx.Query(ctx, `
+			SELECT r.id, r.installation_id, r.label, r.vcpu, r.memory_mib, r.disk_gib, r.timeout_minutes
+			FROM vm_requests r
+			WHERE r.status = 'pending' AND r.admitted
+			  AND r.vcpu <= $1 AND r.memory_mib <= $2 AND r.disk_gib <= $3
+			ORDER BY r.created_at
+			LIMIT 10
+			FOR UPDATE SKIP LOCKED`, free.VCPU, free.MemoryMiB, free.DiskGiB)
+		if err != nil {
+			return err
+		}
+		type cand struct {
+			id, inst int64
+			vm       ClaimedVM
+		}
+		var cands []cand
+		for rows.Next() {
+			var c cand
+			if err := rows.Scan(&c.id, &c.inst, &c.vm.Label, &c.vm.VCPU, &c.vm.MemoryMiB, &c.vm.DiskGiB, &c.vm.TimeoutMinutes); err != nil {
+				return err
+			}
+			cands = append(cands, c)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, c := range cands {
+			// Lock baris tenant: dua host yang claim bersamaan untuk tenant sama
+			// tidak bisa sama-sama melewati max_parallel.
+			var allowed bool
+			if err := tx.QueryRow(ctx, `
+				SELECT NOT t.suspended AND (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id
+				         AND v.status NOT IN ('destroyed', 'failed')) < t.max_parallel
+				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				continue
+			}
+			c.vm.ID = newID("sr-")
+			if _, err := tx.Exec(ctx, `
+				UPDATE vm_requests SET status = 'claimed', claimed_by_host = $2, attempts = attempts + 1,
+				  lease_expires_at = now() + $3::interval, updated_at = now() WHERE id = $1`,
+				c.id, hostID, fmt.Sprintf("%d seconds", int(LeaseDuration.Seconds()))); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO vms (id, request_id, host_id, installation_id, label, vcpu, memory_mib, disk_gib)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				c.vm.ID, c.id, hostID, c.inst, c.vm.Label, c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB); err != nil {
+				return err
+			}
+			vm := c.vm
+			out = &vm
+			return nil
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ---------------------------------------------------------------------------
+// Laporan VM dari agent
+// ---------------------------------------------------------------------------
+
+// MaxAttempts: request yang VM-nya gagal sebelum boot diantrekan ulang sampai batas ini.
+const MaxAttempts = 3
+
+// ReportVM menerapkan laporan status dari agent pemilik VM.
+func (s *Store) ReportVM(ctx context.Context, hostID, vmID, status, reason string) error {
+	if !AgentMayReport(status) {
+		return fmt.Errorf("%w: agent tidak boleh melaporkan %q", ErrConflict, status)
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var cur string
+		var reqID int64
+		err := tx.QueryRow(ctx, `SELECT status, request_id FROM vms WHERE id = $1 AND host_id = $2 FOR UPDATE`, vmID, hostID).Scan(&cur, &reqID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if cur == status {
+			return nil // laporan ulang (retry agent) aman
+		}
+		if !CanTransition(cur, status) {
+			return fmt.Errorf("%w: %s -> %s", ErrConflict, cur, status)
+		}
+		var reasonArg *string
+		if reason != "" {
+			r := truncate(reason, 500)
+			reasonArg = &r
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE vms SET status = $2, updated_at = now(),
+			  failure_reason = coalesce($3, failure_reason),
+			  booted_at    = CASE WHEN $2 = 'ready' THEN now() ELSE booted_at END,
+			  stopped_at   = CASE WHEN $2 IN ('failed', 'destroyed') THEN coalesce(stopped_at, now()) ELSE stopped_at END,
+			  destroyed_at = CASE WHEN $2 = 'destroyed' THEN now() ELSE destroyed_at END
+			WHERE id = $1`, vmID, status, reasonArg); err != nil {
+			return err
+		}
+		switch {
+		case status == VMBooting:
+			_, err = tx.Exec(ctx, `UPDATE vm_requests SET status = 'fulfilled', lease_expires_at = NULL, updated_at = now() WHERE id = $1 AND status = 'claimed'`, reqID)
+		case cur == VMProvisioning && (status == VMFailed || status == VMDestroyed):
+			// Gagal sebelum boot: belum ada runner, job masih butuh VM.
+			err = requeue(ctx, tx, reqID)
+		}
+		return err
+	})
+}
+
+func requeue(ctx context.Context, tx pgx.Tx, reqID int64) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE vm_requests SET claimed_by_host = NULL, lease_expires_at = NULL, updated_at = now(),
+		  status = CASE WHEN attempts >= $2 THEN 'expired' ELSE 'pending' END
+		WHERE id = $1 AND status = 'claimed'`, reqID, MaxAttempts)
+	return err
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// JITTarget berisi semua yang dibutuhkan untuk generate-jitconfig satu VM.
+type JITTarget struct {
+	InstallationID int64
+	AccountLogin   string
+	AccountType    string
+	RunnerGroupID  int64
+	RepoFullName   string
+	Label          string
+}
+
+// ReserveJIT memastikan VM milik host ini, sedang booting, dan belum pernah
+// menerima JIT config. Satu VM = satu registrasi runner.
+func (s *Store) ReserveJIT(ctx context.Context, hostID, vmID string) (*JITTarget, error) {
+	var t JITTarget
+	var status string
+	var runnerID *int64
+	err := s.Pool.QueryRow(ctx, `
+		SELECT v.status, v.github_runner_id, t.installation_id, t.account_login, t.account_type, t.runner_group_id, j.repo_full_name, v.label
+		FROM vms v
+		JOIN tenants t ON t.installation_id = v.installation_id
+		JOIN vm_requests r ON r.id = v.request_id
+		JOIN jobs j ON j.id = r.job_id
+		WHERE v.id = $1 AND v.host_id = $2`, vmID, hostID).
+		Scan(&status, &runnerID, &t.InstallationID, &t.AccountLogin, &t.AccountType, &t.RunnerGroupID, &t.RepoFullName, &t.Label)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status != VMBooting || runnerID != nil {
+		return nil, fmt.Errorf("%w: VM %s status %s, runner sudah ada: %v", ErrConflict, vmID, status, runnerID != nil)
+	}
+	return &t, nil
+}
+
+// SetRunnerID mencatat runner GitHub untuk VM. Gagal bila sudah ada (balapan).
+func (s *Store) SetRunnerID(ctx context.Context, vmID string, runnerID int64) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE vms SET github_runner_id = $2, updated_at = now() WHERE id = $1 AND github_runner_id IS NULL`, vmID, runnerID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Heartbeat
+// ---------------------------------------------------------------------------
+
+// Heartbeat memperbarui host dan mengembalikan VM yang harus dihancurkan agent:
+// VM yang controller minta berhenti, dan VM yang tidak (lagi) dikenal controller.
+// running = id VM yang masih hidup di host menurut agent.
+func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string) ([]string, error) {
+	var destroy []string
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE hosts SET last_heartbeat_at = now(), agent_version = $2,
+			  status = CASE WHEN status = 'unhealthy' THEN 'active' ELSE status END
+			WHERE id = $1`, hostID, agentVersion); err != nil {
+			return err
+		}
+		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.
+		rows, err := tx.Query(ctx, `
+			SELECT r.id FROM unnest($2::text[]) AS r(id)
+			LEFT JOIN vms v ON v.id = r.id AND v.host_id = $1
+			WHERE v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')`, hostID, running)
+		if err != nil {
+			return err
+		}
+		destroy, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		// 2) VM yang controller kira masih hidup tetapi tidak dilaporkan agent.
+		//    stopping/failed: agent sudah membersihkannya -> destroyed.
+		//    lainnya (lebih tua dari lease): hilang dari host -> failed lalu destroyed.
+		_, err = tx.Exec(ctx, `
+			UPDATE vms SET updated_at = now(), stopped_at = coalesce(stopped_at, now()), destroyed_at = now(),
+			  failure_reason = CASE WHEN status IN ('stopping', 'failed') THEN failure_reason ELSE 'hilang dari host' END,
+			  status = 'destroyed'
+			WHERE host_id = $1 AND NOT (id = ANY($2::text[]))
+			  AND (status IN ('stopping', 'failed')
+			       OR (status IN ('booting', 'ready', 'running') AND created_at < now() - $3::interval))`,
+			hostID, running, fmt.Sprintf("%d seconds", int(LeaseDuration.Seconds())))
+		return err
+	})
+	return destroy, err
+}

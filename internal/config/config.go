@@ -1,0 +1,101 @@
+// Package config membaca konfigurasi controller dari environment dan secret file.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Secret menyimpan nilai rahasia. LogValue/String sengaja tidak pernah
+// mengembalikan isinya, supaya secret tidak bocor lewat log atau %v.
+type Secret struct{ v string }
+
+func (s Secret) Reveal() string { return s.v }
+func (Secret) String() string   { return "[REDACTED]" }
+func (Secret) GoString() string { return "[REDACTED]" }
+
+// Controller adalah konfigurasi proses `sky-runner serve`.
+type Controller struct {
+	ListenAddr  string
+	DatabaseURL Secret // berisi password, jadi diperlakukan sebagai secret
+	LabelsFile  string
+	LogLevel    string
+
+	GitHubAppID      int64
+	GitHubAPIURL     string
+	GitHubAPIVersion string
+	WebhookSecret    Secret
+	AppPrivateKey    Secret // PEM
+}
+
+// LoadController membaca env. Secret dibaca dari file (*_FILE), bukan env,
+// supaya tidak terlihat di `docker inspect` atau /proc/<pid>/environ.
+func LoadController() (*Controller, error) {
+	var errs []error
+	c := &Controller{
+		ListenAddr:       env("SKY_LISTEN_ADDR", ":8080"),
+		LabelsFile:       env("SKY_LABELS_FILE", "/etc/sky-runner/labels.yaml"),
+		LogLevel:         env("SKY_LOG_LEVEL", "info"),
+		GitHubAPIURL:     strings.TrimRight(env("GITHUB_API_URL", "https://api.github.com"), "/"),
+		GitHubAPIVersion: env("GITHUB_API_VERSION", "2026-03-10"), // perlu dicek ulang tiap rilis
+	}
+
+	id, err := strconv.ParseInt(os.Getenv("GITHUB_APP_ID"), 10, 64)
+	if err != nil || id <= 0 {
+		errs = append(errs, errors.New("GITHUB_APP_ID wajib berupa angka positif"))
+	}
+	c.GitHubAppID = id
+
+	dbPass, err := ReadSecretFile(env("SKY_DB_PASSWORD_FILE", "/run/secrets/controller_db_password"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(env("POSTGRES_USER", "skyrunner"), dbPass.Reveal()),
+		Host:     env("SKY_DB_HOST", "postgres:5432"),
+		Path:     "/" + env("POSTGRES_DB", "skyrunner"),
+		RawQuery: "sslmode=" + env("SKY_DB_SSLMODE", "disable"), // jaringan internal Compose
+	}
+	c.DatabaseURL = Secret{u.String()}
+
+	if c.WebhookSecret, err = ReadSecretFile(env("SKY_WEBHOOK_SECRET_FILE", "/run/secrets/webhook_secret")); err != nil {
+		errs = append(errs, err)
+	}
+	if c.AppPrivateKey, err = ReadSecretFile(env("SKY_APP_PRIVATE_KEY_FILE", "/run/secrets/github_app_private_key")); err != nil {
+		errs = append(errs, err)
+	}
+	return c, errors.Join(errs...)
+}
+
+// ReadSecretFile membaca secret dan menolak file yang bisa dibaca "other"
+// (mode xx4/xx6/xx7). Secret yang world-readable dianggap salah konfigurasi.
+func ReadSecretFile(path string) (Secret, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return Secret{}, fmt.Errorf("secret %s: %w", path, err)
+	}
+	if fi.Mode().Perm()&0o007 != 0 {
+		return Secret{}, fmt.Errorf("secret %s: mode %04o terlalu terbuka, gunakan 0400 atau 0440", path, fi.Mode().Perm())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Secret{}, fmt.Errorf("secret %s: %w", path, err)
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return Secret{}, fmt.Errorf("secret %s kosong", path)
+	}
+	return Secret{v}, nil
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

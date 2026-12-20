@@ -1,0 +1,350 @@
+package agentapi_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/agentapi"
+	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/reconcile"
+	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/webhook"
+)
+
+// fakeGitHub meniru API GitHub yang dipakai controller.
+type fakeGitHub struct {
+	nextRunner atomic.Int64
+	deleted    []int64
+	fork       map[int64]bool // run_id -> dari fork
+}
+
+func (f *fakeGitHub) GenerateJITConfig(_ context.Context, s github.Scope, r github.JITRequest) (*github.JITConfig, error) {
+	if s.Org != "acme" || len(r.Labels) != 1 {
+		return nil, fmt.Errorf("scope/label salah: %+v %+v", s, r)
+	}
+	c := &github.JITConfig{EncodedJITConfig: "jit-for-" + r.Name}
+	c.Runner.ID = 100 + f.nextRunner.Add(1)
+	return c, nil
+}
+func (f *fakeGitHub) DeleteRunner(_ context.Context, _ github.Scope, id int64) error {
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+func (f *fakeGitHub) GetWorkflowRun(_ context.Context, _ int64, repo string, runID int64) (*github.WorkflowRun, error) {
+	var w github.WorkflowRun
+	w.Repository.FullName = repo
+	head := repo
+	if f.fork[runID] {
+		head = "evil/" + strings.Split(repo, "/")[1]
+	}
+	w.HeadRepository = &struct {
+		FullName string `json:"full_name"`
+		Fork     bool   `json:"fork"`
+	}{FullName: head}
+	return &w, nil
+}
+
+type env struct {
+	t     *testing.T
+	srv   *httptest.Server
+	st    *store.Store
+	gh    *fakeGitHub
+	rec   *reconcile.Reconciler
+	token string
+	seq   int
+}
+
+const secret = "whsec-test"
+
+func setup(t *testing.T) *env {
+	url := os.Getenv("SKY_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("SKY_TEST_DATABASE_URL tidak diset")
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := db.Migrate(ctx, pool, log); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := labels.Load("../../config/labels.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(pool)
+	gh := &fakeGitHub{fork: map[int64]bool{}}
+	mux := http.NewServeMux()
+	mux.Handle("POST /webhook", &webhook.Handler{Secret: []byte(secret), Labels: labels.NewHolder(ls), Store: st, Log: log})
+	(&agentapi.API{Store: st, JIT: gh, Log: log, PollInterval: 10 * time.Millisecond}).Register(mux, func(h http.Handler) http.Handler { return h })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	e := &env{t: t, srv: srv, st: st, gh: gh,
+		rec: &reconcile.Reconciler{Store: st, GitHub: gh, Log: log, HeartbeatTimeout: time.Minute, BootTimeout: time.Minute, IdleTimeout: time.Minute}}
+
+	join, err := st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reg struct {
+		HostToken string `json:"host_token"`
+	}
+	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
+		"host": map[string]any{"name": "host-1", "vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 500}}, 201, &reg)
+	e.token = reg.HostToken
+	// Join token sekali pakai.
+	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
+		"host": map[string]any{"name": "host-2", "vcpu_total": 1, "memory_mib_total": 1, "disk_gib_total": 1}}, 401, nil)
+	return e
+}
+
+func (e *env) call(method, path, token string, body any, want int, out any) {
+	e.t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, e.srv.URL+path, bytes.NewReader(b))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		e.t.Fatalf("%s %s = %d (want %d): %s", method, path, resp.StatusCode, want, raw)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+// hook mengirim webhook workflow_job bertanda tangan. guid kosong = buat baru.
+func (e *env) hook(guid, action string, jobID, runID int64, private bool, runner string) string {
+	e.t.Helper()
+	if guid == "" {
+		e.seq++
+		guid = fmt.Sprintf("00000000-0000-0000-0000-%012d", e.seq)
+	}
+	rn := "null"
+	if runner != "" {
+		rn = `"` + runner + `"`
+	}
+	body := fmt.Sprintf(`{"action":%q,"workflow_job":{"id":%d,"run_id":%d,"run_attempt":1,"workflow_name":"ci","name":"build",
+		"labels":["sky-runner-small"],"runner_name":%s,"conclusion":"success"},
+		"repository":{"full_name":"acme/app","private":%v,"owner":{"login":"acme","type":"Organization"}},
+		"installation":{"id":77}}`, action, jobID, runID, rn, private)
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(body))
+	req, _ := http.NewRequest("POST", e.srv.URL+"/webhook", strings.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "workflow_job")
+	req.Header.Set("X-GitHub-Delivery", guid)
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(m.Sum(nil)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 202 {
+		e.t.Fatalf("webhook %s = %d", action, resp.StatusCode)
+	}
+	return guid
+}
+
+func (e *env) claim() *store.ClaimedVM {
+	e.t.Helper()
+	req, _ := json.Marshal(map[string]any{"free": map[string]int{"vcpu": 30, "memory_mib": 60000, "disk_gib": 400}, "wait_seconds": 0})
+	r, _ := http.NewRequest("POST", e.srv.URL+"/agent/v1/claim", bytes.NewReader(req))
+	r.Header.Set("Authorization", "Bearer "+e.token)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 204 {
+		return nil
+	}
+	var vm store.ClaimedVM
+	if err := json.NewDecoder(resp.Body).Decode(&vm); err != nil || resp.StatusCode != 200 {
+		e.t.Fatalf("claim %d %v", resp.StatusCode, err)
+	}
+	return &vm
+}
+
+func (e *env) scalar(sql string, args ...any) string {
+	e.t.Helper()
+	var s string
+	if err := e.st.Pool.QueryRow(context.Background(), sql, args...).Scan(&s); err != nil {
+		e.t.Fatalf("%s: %v", sql, err)
+	}
+	return s
+}
+
+func TestEndToEndHappyPath(t *testing.T) {
+	e := setup(t)
+	auth := e.token
+
+	guid := e.hook("", "queued", 11, 501, true, "")
+	e.hook(guid, "queued", 11, 501, true, "") // redelivery GUID sama
+	if n := e.scalar(`SELECT count(*)::text FROM vm_requests`); n != "1" {
+		t.Fatalf("redelivery menggandakan request: %s", n)
+	}
+
+	vm := e.claim()
+	if vm == nil || vm.Label != "sky-runner-small" || vm.VCPU != 2 || !strings.HasPrefix(vm.ID, "sr-") {
+		t.Fatalf("claim = %+v", vm)
+	}
+	if e.claim() != nil {
+		t.Fatal("request yang sama tidak boleh di-claim dua kali")
+	}
+
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/jitconfig", auth, nil, 409, nil) // belum booting
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", auth, map[string]string{"status": "running"}, 409, nil)
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", auth, map[string]string{"status": "booting"}, 204, nil)
+	var jit map[string]string
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/jitconfig", auth, nil, 200, &jit)
+	if jit["encoded_jit_config"] != "jit-for-"+vm.ID {
+		t.Fatalf("jit = %v", jit)
+	}
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/jitconfig", auth, nil, 409, nil) // sekali saja
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", auth, map[string]string{"status": "ready"}, 204, nil)
+	e.call("POST", "/agent/v1/vms/sr-bukanmilikku/status", auth, map[string]string{"status": "ready"}, 404, nil)
+	e.call("POST", "/agent/v1/heartbeat", "srh_palsu", map[string]any{"vms": []string{}}, 401, nil)
+
+	e.hook("", "in_progress", 11, 501, true, vm.ID)
+	if s := e.scalar(`SELECT status || ':' || job_id FROM vms WHERE id = $1`, vm.ID); s != "running:11" {
+		t.Fatalf("vm = %s", s)
+	}
+	e.hook("", "completed", 11, 501, true, vm.ID)
+
+	var hb map[string][]string
+	e.call("POST", "/agent/v1/heartbeat", auth, map[string]any{"agent_version": "t", "vms": []string{vm.ID, "sr-yatim"}}, 200, &hb)
+	if strings.Join(hb["destroy"], ",") != vm.ID+",sr-yatim" && strings.Join(hb["destroy"], ",") != "sr-yatim,"+vm.ID {
+		t.Fatalf("destroy = %v", hb["destroy"])
+	}
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", auth, map[string]string{"status": "destroyed"}, 204, nil)
+	e.call("POST", "/agent/v1/heartbeat", auth, map[string]any{"vms": []string{}}, 200, &hb)
+	if len(hb["destroy"]) != 0 {
+		t.Fatalf("destroy = %v", hb["destroy"])
+	}
+
+	e.rec.Once(context.Background())
+	if len(e.gh.deleted) != 1 || e.scalar(`SELECT runner_cleaned::text FROM vms WHERE id = $1`, vm.ID) != "true" {
+		t.Fatalf("runner tidak dibersihkan: %v", e.gh.deleted)
+	}
+	if s := e.scalar(`SELECT status || ':' || conclusion FROM jobs WHERE id = 11`); s != "completed:success" {
+		t.Fatalf("job = %s", s)
+	}
+}
+
+func TestQuotaForkAndLease(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+
+	// max_parallel = 1: job kedua menunggu sampai VM pertama selesai.
+	e.hook("", "queued", 21, 600, true, "")
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET max_parallel = 1, max_jobs_per_day = 3`); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 22, 600, true, "")
+	first := e.claim()
+	if first == nil || e.claim() != nil {
+		t.Fatal("max_parallel tidak dihormati")
+	}
+
+	// Kuota harian: job ke-4 hari ini ditolak dengan alasan tercatat.
+	e.hook("", "queued", 23, 600, true, "")
+	e.hook("", "queued", 24, 600, true, "")
+	if s := e.scalar(`SELECT status || ':' || reject_reason FROM jobs WHERE id = 24`); !strings.HasPrefix(s, "rejected:kuota harian 3 job") {
+		t.Fatalf("job 24 = %s", s)
+	}
+
+	// Lease habis: VM provisioning gagal, request kembali ke antrean.
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE vm_requests SET lease_expires_at = now() - interval '1 second' WHERE status = 'claimed'`); err != nil {
+		t.Fatal(err)
+	}
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT status FROM vms WHERE id = $1`, first.ID); s != "failed" {
+		t.Fatalf("vm setelah lease habis = %s", s)
+	}
+	if again := e.claim(); again == nil || again.ID == first.ID {
+		t.Fatal("request harus di-claim ulang dengan VM baru")
+	}
+
+	// Repo publik: job dari fork ditolak, job dari repo sendiri diterima.
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET max_parallel = 10, max_jobs_per_day = 100`); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.fork[700] = true
+	e.hook("", "queued", 31, 700, false, "") // fork
+	e.hook("", "queued", 32, 701, false, "") // bukan fork
+	if s := e.scalar(`SELECT count(*)::text FROM vm_requests WHERE NOT admitted`); s != "2" {
+		t.Fatalf("job repo publik harus menunggu admission: %s", s)
+	}
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT status FROM jobs WHERE id = 31`); s != "rejected" {
+		t.Fatalf("job fork = %s", s)
+	}
+	if s := e.scalar(`SELECT r.status || ':' || r.admitted FROM vm_requests r WHERE job_id = 32`); s != "pending:true" {
+		t.Fatalf("job non-fork = %s", s)
+	}
+}
+
+func TestReconcilerStopsStaleVMsAndDeadHosts(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.hook("", "queued", 41, 800, true, "")
+	vm := e.claim()
+	for _, s := range []string{"booting", "ready"} {
+		e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", e.token, map[string]string{"status": s}, 204, nil)
+	}
+	// VM siap tetapi tidak ada job yang diambil melewati idle timeout.
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE vms SET booted_at = now() - interval '2 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT status || ':' || failure_reason FROM vms WHERE id = $1`, vm.ID); !strings.HasPrefix(s, "stopping:idle timeout") {
+		t.Fatalf("vm = %s", s)
+	}
+	// Host berhenti mengirim heartbeat.
+	e.hook("", "queued", 42, 801, true, "")
+	vm2 := e.claim()
+	e.call("POST", "/agent/v1/vms/"+vm2.ID+"/status", e.token, map[string]string{"status": "booting"}, 204, nil)
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() - interval '5 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT h.status || ':' || v.status FROM vms v JOIN hosts h ON h.id = v.host_id WHERE v.id = $1`, vm2.ID); s != "unhealthy:failed" {
+		t.Fatalf("host:vm = %s", s)
+	}
+	// Agent kembali: VM failed masuk daftar destroy, host aktif lagi.
+	var hb map[string][]string
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{vm2.ID}}, 200, &hb)
+	if len(hb["destroy"]) != 1 || hb["destroy"][0] != vm2.ID || e.scalar(`SELECT status FROM hosts`) != "active" {
+		t.Fatalf("destroy = %v", hb["destroy"])
+	}
+}

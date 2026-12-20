@@ -1,0 +1,251 @@
+// Command sky-runner adalah controller (subcommand serve) sekaligus CLI admin.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/UnknowUser0/sky-runner/internal/agentapi"
+	"github.com/UnknowUser0/sky-runner/internal/config"
+	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/httpx"
+	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/reconcile"
+	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/webhook"
+)
+
+var version = "dev" // diisi -ldflags saat build
+
+const usage = `sky-runner: self-hosted ephemeral GitHub Actions runner
+
+Pemakaian:
+  sky-runner serve         jalankan controller (migrasi otomatis saat start)
+  sky-runner migrate       jalankan migrasi lalu keluar
+  sky-runner healthcheck   cek /readyz lokal (dipakai healthcheck Docker)
+  sky-runner host join-token [--ttl 1h]
+                           buat token sekali pakai untuk mendaftarkan host agent
+  sky-runner version
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "serve":
+		err = serve()
+	case "migrate":
+		err = migrateOnly()
+	case "healthcheck":
+		err = healthcheck()
+	case "host":
+		err = hostCmd(os.Args[2:])
+	case "version":
+		fmt.Println(version)
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(level)); err != nil {
+		l = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
+}
+
+func migrateOnly() error {
+	cfg, err := config.LoadController()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, cfg.DatabaseURL.Reveal())
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return db.Migrate(ctx, pool, newLogger(cfg.LogLevel))
+}
+
+func serve() error {
+	cfg, err := config.LoadController()
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.LogLevel)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Postgres bisa belum siap sesaat setelah `compose up`; coba ulang sebentar.
+	var pool *pgxpool.Pool
+	for attempt := 1; ; attempt++ {
+		p, err := db.Connect(ctx, cfg.DatabaseURL.Reveal())
+		if err == nil {
+			if err = db.Migrate(ctx, p, log); err != nil {
+				p.Close()
+				return err
+			}
+			pool = p
+			break
+		}
+		if attempt == 10 || ctx.Err() != nil {
+			return err
+		}
+		log.Warn("database belum siap, mencoba lagi", "attempt", attempt, "err", err)
+		time.Sleep(time.Duration(attempt) * time.Second)
+	}
+	defer pool.Close()
+
+	ls, err := labels.Load(cfg.LabelsFile)
+	if err != nil {
+		return err
+	}
+	lh := labels.NewHolder(ls)
+	gh, err := github.New(cfg.GitHubAppID, []byte(cfg.AppPrivateKey.Reveal()), cfg.GitHubAPIURL, cfg.GitHubAPIVersion)
+	if err != nil {
+		return err
+	}
+	st := store.New(pool)
+	go reloadLabelsOnHUP(ctx, cfg.LabelsFile, lh, log)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(c); err != nil {
+			http.Error(w, "database tidak siap", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
+	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
+	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
+	(&agentapi.API{Store: st, JIT: gh, Log: log}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+
+	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
+		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
+	go rec.Run(ctx, 30*time.Second)
+
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second, // long-poll agent (tahap 3) dibatasi 25 detik
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	log.Info("controller berjalan", "addr", cfg.ListenAddr, "version", version, "app_id", cfg.GitHubAppID, "labels", ls.Names())
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	log.Info("controller berhenti")
+	return nil
+}
+
+// healthcheck dipakai Docker karena image scratch tidak punya curl/wget.
+func healthcheck() error {
+	addr := os.Getenv("SKY_LISTEN_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://" + addr + "/readyz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("readyz: %s", resp.Status)
+	}
+	return nil
+}
+
+// reloadLabelsOnHUP memuat ulang labels.yaml saat SIGHUP. File yang tidak valid
+// ditolak dan konfigurasi lama tetap dipakai.
+func reloadLabelsOnHUP(ctx context.Context, path string, h *labels.Holder, log *slog.Logger) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	defer signal.Stop(ch)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+			ls, err := labels.Load(path)
+			if err != nil {
+				log.Error("reload labels gagal, konfigurasi lama tetap dipakai", "err", err)
+				continue
+			}
+			h.Set(ls)
+			log.Info("labels dimuat ulang", "labels", ls.Names())
+		}
+	}
+}
+
+// hostCmd: `sky-runner host join-token [--ttl 1h]`. Dijalankan di container
+// controller (docker compose exec), memakai koneksi database yang sama.
+func hostCmd(args []string) error {
+	if len(args) == 0 || args[0] != "join-token" {
+		return errors.New("pemakaian: sky-runner host join-token [--ttl 1h]")
+	}
+	fs := flag.NewFlagSet("join-token", flag.ContinueOnError)
+	ttl := fs.Duration("ttl", time.Hour, "masa berlaku token")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	cfg, err := config.LoadController()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, cfg.DatabaseURL.Reveal())
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	tok, err := store.New(pool).CreateJoinToken(ctx, *ttl)
+	if err != nil {
+		return err
+	}
+	fmt.Println(tok) // satu baris saja, supaya bisa dipakai di $(...)
+	return nil
+}

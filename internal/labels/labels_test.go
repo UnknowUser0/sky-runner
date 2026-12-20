@@ -1,0 +1,60 @@
+package labels
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestRepoLabelsFileIsValid(t *testing.T) {
+	s, err := Load("../../config/labels.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.Names(), ","); got != "sky-runner-large,sky-runner-medium,sky-runner-small" {
+		t.Fatalf("names = %s", got)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	for name, body := range map[string]string{
+		"kosong":           "labels: {}",
+		"prefix salah":     "labels: {gpu: {vcpu: 2, memory_mib: 4096, disk_gib: 20}}",
+		"vcpu nol":         "labels: {sky-runner-x: {vcpu: 0, memory_mib: 4096, disk_gib: 20}}",
+		"field typo":       "labels: {sky-runner-x: {vcpu: 2, memory_gib: 4, disk_gib: 20}}",
+		"yaml rusak":       "labels: [",
+		"memori kekecilan": "labels: {sky-runner-x: {vcpu: 2, memory_mib: 128, disk_gib: 20}}",
+	} {
+		if _, err := Parse([]byte(body)); err == nil {
+			t.Errorf("%s: seharusnya error", name)
+		}
+	}
+}
+
+func TestMatch(t *testing.T) {
+	b, _ := os.ReadFile("../../config/labels.yaml")
+	s, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		labels     []string
+		ours       bool
+		label      string
+		vcpu       int
+		rejectPart string
+	}{
+		{[]string{"ubuntu-latest"}, false, "", 0, ""},
+		{[]string{"sky-runner-medium"}, true, "sky-runner-medium", 4, ""},
+		{[]string{"self-hosted", "Linux", "X64", "Sky-Runner-Small"}, true, "sky-runner-small", 2, ""},
+		{[]string{"sky-runner-xl"}, true, "sky-runner-xl", 0, "tidak dikenal"},
+		{[]string{"sky-runner-small", "gpu"}, true, "sky-runner-small", 0, "tidak didukung"},
+		{[]string{"sky-runner-small", "sky-runner-large"}, true, "sky-runner-small", 0, "lebih dari satu"},
+	}
+	for _, tc := range cases {
+		d := s.Match(tc.labels)
+		if d.Ours != tc.ours || d.Label != tc.label || d.Size.VCPU != tc.vcpu || !strings.Contains(d.Reject, tc.rejectPart) || (tc.rejectPart == "" && d.Reject != "") {
+			t.Errorf("Match(%v) = %+v", tc.labels, d)
+		}
+	}
+}

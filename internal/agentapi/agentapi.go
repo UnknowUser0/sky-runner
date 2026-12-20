@@ -1,0 +1,240 @@
+// Package agentapi adalah API HTTP antara host agent dan controller.
+// Agent selalu memulai koneksi (pull); controller tidak pernah menghubungi host.
+package agentapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/store"
+)
+
+// JITIssuer menerbitkan dan menghapus runner (github.Client, atau fake di test).
+type JITIssuer interface {
+	GenerateJITConfig(ctx context.Context, s github.Scope, r github.JITRequest) (*github.JITConfig, error)
+	DeleteRunner(ctx context.Context, s github.Scope, runnerID int64) error
+}
+
+// API memasang handler /agent/v1/*.
+type API struct {
+	Store *store.Store
+	JIT   JITIssuer
+	Log   *slog.Logger
+	// PollInterval: jeda antar percobaan claim saat long-poll.
+	// ponytail: polling 1 detik per agent -> bila host banyak, ganti dengan LISTEN/NOTIFY.
+	PollInterval time.Duration
+}
+
+type ctxKey struct{}
+
+func hostID(r *http.Request) string { return r.Context().Value(ctxKey{}).(string) }
+
+// Register memasang route ke mux. register dibungkus rate limiter oleh pemanggil.
+func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.Handler) {
+	mux.Handle("POST /agent/v1/register", wrapRegister(http.HandlerFunc(a.register)))
+	mux.Handle("POST /agent/v1/heartbeat", a.auth(a.heartbeat))
+	mux.Handle("POST /agent/v1/claim", a.auth(a.claim))
+	mux.Handle("POST /agent/v1/vms/{id}/status", a.auth(a.status))
+	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
+}
+
+func (a *API) auth(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !strings.HasPrefix(tok, "srh_") {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		id, err := a.Store.HostByToken(r.Context(), tok)
+		if err != nil {
+			if !errors.Is(err, store.ErrInvalidToken) {
+				a.Log.Error("auth host", "err", err)
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
+	})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		http.Error(w, "json tidak valid: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (a *API) storeError(w http.ResponseWriter, op string, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, store.ErrConflict):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, store.ErrInvalidToken):
+		http.Error(w, "token tidak valid", http.StatusUnauthorized)
+	default:
+		a.Log.Error(op, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}
+}
+
+type registerReq struct {
+	JoinToken string         `json:"join_token"`
+	Host      store.HostInfo `json:"host"`
+}
+
+func (a *API) register(w http.ResponseWriter, r *http.Request) {
+	var req registerReq
+	if !decode(w, r, &req) {
+		return
+	}
+	h := req.Host
+	if h.Name == "" || len(h.Name) > 63 || h.VCPUTotal < 1 || h.MemoryMiBTotal < 1 || h.DiskGiBTotal < 1 {
+		http.Error(w, "data host tidak valid", http.StatusBadRequest)
+		return
+	}
+	id, tok, err := a.Store.RegisterHost(r.Context(), req.JoinToken, h)
+	if err != nil {
+		a.storeError(w, "register host", err)
+		return
+	}
+	a.Log.Info("host terdaftar", "host", id, "name", h.Name, "vcpu", h.VCPUTotal, "memory_mib", h.MemoryMiBTotal)
+	writeJSON(w, http.StatusCreated, map[string]string{"host_id": id, "host_token": tok})
+}
+
+type heartbeatReq struct {
+	AgentVersion string   `json:"agent_version"`
+	VMs          []string `json:"vms"` // id VM yang masih hidup di host
+}
+
+func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
+	var req heartbeatReq
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.VMs == nil {
+		req.VMs = []string{}
+	}
+	destroy, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs)
+	if err != nil {
+		a.storeError(w, "heartbeat", err)
+		return
+	}
+	if destroy == nil {
+		destroy = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"destroy": destroy})
+}
+
+type claimReq struct {
+	Free        store.Capacity `json:"free"`
+	WaitSeconds int            `json:"wait_seconds"`
+}
+
+// claim adalah long-poll: tunggu sampai ada pekerjaan atau batas waktu (maks 25 detik,
+// di bawah WriteTimeout server 30 detik).
+func (a *API) claim(w http.ResponseWriter, r *http.Request) {
+	var req claimReq
+	if !decode(w, r, &req) {
+		return
+	}
+	wait := time.Duration(min(max(req.WaitSeconds, 0), 25)) * time.Second
+	deadline := time.Now().Add(wait)
+	poll := a.PollInterval
+	if poll <= 0 {
+		poll = time.Second
+	}
+	for {
+		vm, err := a.Store.Claim(r.Context(), hostID(r), req.Free)
+		if err != nil {
+			a.storeError(w, "claim", err)
+			return
+		}
+		if vm != nil {
+			a.Log.Info("VM di-claim", "host", hostID(r), "vm", vm.ID, "label", vm.Label)
+			writeJSON(w, http.StatusOK, vm)
+			return
+		}
+		if time.Now().Add(poll).After(deadline) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(poll):
+		}
+	}
+}
+
+type statusReq struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+func (a *API) status(w http.ResponseWriter, r *http.Request) {
+	var req statusReq
+	if !decode(w, r, &req) {
+		return
+	}
+	vmID := r.PathValue("id")
+	if err := a.Store.ReportVM(r.Context(), hostID(r), vmID, req.Status, req.Reason); err != nil {
+		a.storeError(w, "laporan VM", err)
+		return
+	}
+	a.Log.Info("status VM", "host", hostID(r), "vm", vmID, "status", req.Status, "reason", req.Reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// jitconfig menerbitkan JIT config untuk VM yang sedang booting. Config tidak
+// disimpan dan tidak di-log; hanya diteruskan ke agent pemilik VM.
+func (a *API) jitconfig(w http.ResponseWriter, r *http.Request) {
+	vmID := r.PathValue("id")
+	t, err := a.Store.ReserveJIT(r.Context(), hostID(r), vmID)
+	if err != nil {
+		a.storeError(w, "jitconfig", err)
+		return
+	}
+	scope := github.Scope{InstallationID: t.InstallationID}
+	if t.AccountType == "Organization" {
+		scope.Org = t.AccountLogin
+	} else {
+		scope.Repo = t.RepoFullName // akun user tidak punya runner level akun
+	}
+	jit, err := a.JIT.GenerateJITConfig(r.Context(), scope, github.JITRequest{
+		Name: vmID, RunnerGroupID: t.RunnerGroupID, Labels: []string{t.Label},
+	})
+	if err != nil {
+		a.Log.Error("generate-jitconfig gagal", "vm", vmID, "installation", t.InstallationID, "err", err)
+		http.Error(w, "GitHub menolak permintaan runner", http.StatusBadGateway)
+		return
+	}
+	if err := a.Store.SetRunnerID(r.Context(), vmID, jit.Runner.ID); err != nil {
+		// Balapan dua permintaan untuk VM yang sama: runner kedua tidak tercatat di DB,
+		// jadi reconciler tidak akan menemukannya. Hapus sekarang supaya tidak yatim.
+		a.Log.Error("runner ganda untuk VM", "vm", vmID, "err", err)
+		if derr := a.JIT.DeleteRunner(context.WithoutCancel(r.Context()), scope, jit.Runner.ID); derr != nil {
+			a.Log.Error("gagal menghapus runner ganda", "vm", vmID, "runner_id", jit.Runner.ID, "err", derr)
+		}
+		a.storeError(w, "jitconfig", err)
+		return
+	}
+	a.Log.Info("JIT config diterbitkan", "vm", vmID, "runner_id", jit.Runner.ID) // tanpa isi config
+	writeJSON(w, http.StatusOK, map[string]string{"encoded_jit_config": jit.EncodedJITConfig})
+}

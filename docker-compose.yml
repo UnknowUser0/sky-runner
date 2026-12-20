@@ -1,0 +1,113 @@
+# sky-runner: control plane (Caddy + controller + Postgres).
+# Host agent TIDAK ada di sini; ia berjalan sebagai systemd service di host
+# (scripts/install-agent.sh, ADR-0003). Profile "build" (image-builder) dan
+# "monitoring" (Prometheus + Grafana) ditambahkan di tahap 5 dan 6.
+#
+# Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
+
+name: sky-runner
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
+      POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      # Image Postgres 18 menyimpan data di /var/lib/postgresql/18/docker,
+      # jadi volume dipasang di /var/lib/postgresql (bukan .../data seperti versi lama).
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  controller:
+    build:
+      context: .
+      args:
+        VERSION: ${SKY_VERSION:-dev}
+    image: sky-runner/controller:${SKY_VERSION:-dev}
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?isi GITHUB_APP_ID di .env}
+      GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
+      GITHUB_API_VERSION: ${GITHUB_API_VERSION:-2026-03-10}
+      POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
+      POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
+      SKY_DB_HOST: postgres:5432
+      SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
+    secrets: [controller_db_password, webhook_secret, github_app_private_key]
+    volumes:
+      - ./config/labels.yaml:/etc/sky-runner/labels.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # backend: ke Postgres (internal). frontend: ke Caddy dan egress ke API GitHub.
+    networks: [backend, frontend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/sky-runner", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    environment:
+      SKY_DOMAIN: ${SKY_DOMAIN:?isi SKY_DOMAIN di .env}
+      ACME_EMAIL: ${ACME_EMAIL:?isi ACME_EMAIL di .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      controller:
+        condition: service_healthy
+    networks: [frontend]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # API admin Caddy hanya listen di localhost container.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  # Dibuat oleh scripts/init-secrets.sh dengan pemilik uid container masing-masing, mode 0400.
+  postgres_password:
+    file: ./secrets/postgres_password
+  controller_db_password:
+    file: ./secrets/controller_db_password
+  webhook_secret:
+    file: ./secrets/webhook_secret
+  github_app_private_key:
+    file: ./secrets/github_app_private_key
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  backend:
+    internal: true # Postgres tidak punya jalur keluar/masuk selain dari controller
+  frontend:
