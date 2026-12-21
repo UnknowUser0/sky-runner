@@ -29,7 +29,10 @@
     }
     loaded = true
   }
-  $effect(() => live(['users'], load, 60000))
+  $effect(() => {
+    load()
+    return live(['users'], load, 60000)
+  })
 
   const admins = $derived(users.filter((u) => u.role === 'admin'))
   const people = $derived(users.filter((u) => u.role !== 'admin'))

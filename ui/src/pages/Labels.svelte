@@ -17,7 +17,10 @@
       err = e.message
     }
   }
-  $effect(() => live(['labels'], load, 60000))
+  $effect(() => {
+    load()
+    return live(['labels'], load, 60000)
+  })
 
   const add = () => ((formErr = ''), (f = { old: '', name: 'sky-runner-', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }))
   const edit = (r) => ((formErr = ''), (f = { old: r.name, ...r }))

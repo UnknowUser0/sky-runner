@@ -13,7 +13,7 @@ import (
 
 // PBKDF2-HMAC-SHA256 dari standard library (tanpa dependency baru).
 // Format: pbkdf2-sha256$<iterasi>$<salt b64>$<hash b64>
-const pbkdf2Iter = 600_000
+var pbkdf2Iter = 600_000 // var: test menurunkannya agar suite cepat (lihat main_test.go)
 
 // HashPassword memberi hash PBKDF2 untuk disimpan di tabel users.
 func HashPassword(pw string) (string, error) {
