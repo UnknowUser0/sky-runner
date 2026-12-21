@@ -1,0 +1,144 @@
+// Package agent berisi logika host agent: bicara dengan controller dan mengatur
+// siklus hidup microVM lewat Runtime.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Capacity dan Job mencerminkan tipe JSON API controller (internal/store).
+type Capacity struct {
+	VCPU      int `json:"vcpu"`
+	MemoryMiB int `json:"memory_mib"`
+	DiskGiB   int `json:"disk_gib"`
+}
+
+type Job struct {
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	VCPU           int    `json:"vcpu"`
+	MemoryMiB      int    `json:"memory_mib"`
+	DiskGiB        int    `json:"disk_gib"`
+	TimeoutMinutes int    `json:"timeout_minutes"`
+}
+
+// Controller adalah API controller yang dipakai Manager (diganti fake di test).
+type Controller interface {
+	Heartbeat(ctx context.Context, version string, vms []string) (destroy []string, err error)
+	Claim(ctx context.Context, free Capacity, waitSeconds int) (*Job, error)
+	Report(ctx context.Context, vmID, status, reason string) error
+	JITConfig(ctx context.Context, vmID string) (string, error)
+}
+
+// HTTPClient memanggil /agent/v1/* dengan token host.
+type HTTPClient struct {
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+}
+
+func NewHTTPClient(baseURL, token string) *HTTPClient {
+	return &HTTPClient{
+		BaseURL: strings.TrimRight(baseURL, "/"),
+		Token:   token,
+		HTTP:    &http.Client{Timeout: 40 * time.Second}, // > long-poll claim 25 detik
+	}
+}
+
+// StatusError membawa kode HTTP dari controller.
+type StatusError struct {
+	Code int
+	Body string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("controller: %d %s", e.Code, e.Body) }
+
+func (c *HTTPClient) post(ctx context.Context, path string, in, out any) (int, error) {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return resp.StatusCode, &StatusError{resp.StatusCode, strings.TrimSpace(string(raw))}
+	}
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return resp.StatusCode, err
+		}
+	}
+	return resp.StatusCode, nil
+}
+
+// Register menukar join token dengan identitas host (dipakai `sky-agent register`).
+func (c *HTTPClient) Register(ctx context.Context, joinToken, name string, total Capacity, version string) (hostID, hostToken string, err error) {
+	var out struct {
+		HostID    string `json:"host_id"`
+		HostToken string `json:"host_token"`
+	}
+	_, err = c.post(ctx, "/agent/v1/register", map[string]any{
+		"join_token": joinToken,
+		"host": map[string]any{"name": name, "vcpu_total": total.VCPU, "memory_mib_total": total.MemoryMiB,
+			"disk_gib_total": total.DiskGiB, "agent_version": version},
+	}, &out)
+	return out.HostID, out.HostToken, err
+}
+
+func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string) ([]string, error) {
+	var out struct {
+		Destroy []string `json:"destroy"`
+	}
+	if vms == nil {
+		vms = []string{}
+	}
+	_, err := c.post(ctx, "/agent/v1/heartbeat", map[string]any{"agent_version": version, "vms": vms}, &out)
+	return out.Destroy, err
+}
+
+func (c *HTTPClient) Claim(ctx context.Context, free Capacity, wait int) (*Job, error) {
+	var j Job
+	code, err := c.post(ctx, "/agent/v1/claim", map[string]any{"free": free, "wait_seconds": wait}, &j)
+	if err != nil || code == http.StatusNoContent {
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (c *HTTPClient) Report(ctx context.Context, vmID, status, reason string) error {
+	_, err := c.post(ctx, "/agent/v1/vms/"+vmID+"/status", map[string]string{"status": status, "reason": reason}, nil)
+	return err
+}
+
+func (c *HTTPClient) JITConfig(ctx context.Context, vmID string) (string, error) {
+	var out struct {
+		Config string `json:"encoded_jit_config"`
+	}
+	if _, err := c.post(ctx, "/agent/v1/vms/"+vmID+"/jitconfig", struct{}{}, &out); err != nil {
+		return "", err
+	}
+	if out.Config == "" {
+		return "", errors.New("controller: JIT config kosong")
+	}
+	return out.Config, nil
+}

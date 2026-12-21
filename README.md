@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: dalam pengembangan (tahap 3 dari 7).** Controller sudah lengkap: webhook HMAC, antrean, kuota, kebijakan fork, JIT config, API agent, dan reconciler. Host agent dan guest image belum ada, jadi **belum bisa menjalankan job**. Lihat [Roadmap](#roadmap).
+> **Status: dalam pengembangan (tahap 4 dari 7).** Controller dan host agent sudah ada. Guest image (tahap 5) belum ada, jadi **belum bisa menjalankan job**, dan agent belum diuji di mesin KVM nyata. Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -50,7 +50,7 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU.
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Langkah 5 dan 6 baru tersedia setelah tahap 4 dan 5 selesai.
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Langkah 5 baru tersedia setelah tahap 5 selesai.
 
 ```bash
 git clone <repo> sky-runner && cd sky-runner
@@ -118,8 +118,8 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 | 1 | Desain, security model, ADR | selesai |
 | 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
-| 4 | Host agent + lifecycle microVM | berikutnya |
-| 5 | Guest image + image builder | |
+| 4 | Host agent + lifecycle microVM | kode selesai, uji KVM menunggu tahap 5 |
+| 5 | Guest image + image builder | berikutnya |
 | 6 | CLI, dashboard minimal, observability | |
 | 7 | Hardening, uji isolasi, dokumentasi final, release checklist | |
 

@@ -1,0 +1,32 @@
+[Unit]
+Description=sky-runner host agent (Firecracker microVM)
+Documentation=https://github.com/UnknowUser0/sky-runner
+After=network-online.target nftables.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/sky-runner/agent.env
+ExecStart=/usr/local/bin/sky-agent run
+Restart=on-failure
+RestartSec=5
+
+# Agent mengatur cgroup VM di bawah cgroup service ini (cgroup v2).
+Delegate=yes
+# Saat service berhenti, semua proses termasuk VM di sub-cgroup ikut dihentikan.
+KillMode=control-group
+TimeoutStopSec=60
+
+# Hardening yang masih kompatibel dengan jailer (root, mknod, mount ns, setuid).
+# NoNewPrivileges tidak dipakai: jailer perlu mengganti uid. Lihat ADR-0003.
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/var/lib/sky-runner /run/netns /sys/fs/cgroup
+ProtectKernelModules=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

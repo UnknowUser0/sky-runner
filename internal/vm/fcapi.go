@@ -1,0 +1,83 @@
+package vm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// fcAPI adalah client minimal REST API Firecracker lewat unix socket.
+// Path di body (kernel, drive, vsock) relatif terhadap chroot jailer.
+type fcAPI struct{ c *http.Client }
+
+func newFCAPI(socketPath string) *fcAPI {
+	return &fcAPI{c: &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		}},
+	}}
+}
+
+func (a *fcAPI) put(ctx context.Context, path string, body any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://localhost"+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := a.c.Do(req)
+	if err != nil {
+		return fmt.Errorf("firecracker PUT %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("firecracker PUT %s: %d %s", path, resp.StatusCode, raw)
+	}
+	return nil
+}
+
+// bootConfig adalah semua yang dikirim ke Firecracker sebelum InstanceStart.
+type bootConfig struct {
+	BootArgs  string
+	VCPU      int
+	MemoryMiB int
+	CID       uint32
+	MAC       string
+}
+
+// configureAndStart mengirim konfigurasi lalu InstanceStart.
+// Endpoint dan field sesuai API Firecracker (docs/api_requests); perlu dicek ulang
+// tiap upgrade versi Firecracker.
+func (a *fcAPI) configureAndStart(ctx context.Context, c bootConfig) error {
+	steps := []struct {
+		path string
+		body any
+	}{
+		{"/machine-config", map[string]any{"vcpu_count": c.VCPU, "mem_size_mib": c.MemoryMiB, "smt": false}},
+		{"/boot-source", map[string]any{"kernel_image_path": "/vmlinux", "boot_args": c.BootArgs}},
+		// Rootfs base read-only di level hypervisor: guest tidak bisa mengubah image bersama.
+		{"/drives/rootfs", map[string]any{"drive_id": "rootfs", "path_on_host": "/rootfs.ext4", "is_root_device": true, "is_read_only": true}},
+		{"/drives/scratch", map[string]any{"drive_id": "scratch", "path_on_host": "/scratch.ext4", "is_root_device": false, "is_read_only": false}},
+		{"/network-interfaces/eth0", map[string]any{"iface_id": "eth0", "guest_mac": c.MAC, "host_dev_name": "tap0"}},
+		{"/vsock", map[string]any{"guest_cid": c.CID, "uds_path": "/v.sock"}},
+		{"/actions", map[string]any{"action_type": "InstanceStart"}},
+	}
+	for _, s := range steps {
+		if err := a.put(ctx, s.path, s.body); err != nil {
+			return err
+		}
+	}
+	return nil
+}

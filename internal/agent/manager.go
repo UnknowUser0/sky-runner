@@ -1,0 +1,259 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// Spec adalah ukuran satu microVM.
+type Spec struct {
+	ID        string
+	VCPU      int
+	MemoryMiB int
+	DiskGiB   int
+}
+
+// Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
+type Runtime interface {
+	// Prepare menyiapkan host (nftables, cgroup) dan membersihkan sisa VM lama.
+	Prepare(ctx context.Context) error
+	// Start membuat jaringan, disk, dan proses VM, lalu mem-boot-nya.
+	Start(ctx context.Context, s Spec) error
+	// ServeJIT menunggu guest mengambil JIT config lewat vsock (sekali saja).
+	ServeJIT(ctx context.Context, id, config string) error
+	// Exited ditutup saat proses VM berhenti (guest poweroff/reboot atau crash).
+	Exited(id string) <-chan struct{}
+	// Destroy menghapus proses, disk, jaringan, dan cgroup VM. Idempoten.
+	Destroy(id string) error
+}
+
+// Manager menjalankan loop claim dan heartbeat, dan satu goroutine per VM.
+type Manager struct {
+	Ctrl    Controller
+	RT      Runtime
+	Log     *slog.Logger
+	Total   Capacity // kapasitas host untuk VM (sudah dikurangi cadangan host)
+	Version string
+
+	HeartbeatEvery time.Duration // default 10 detik
+	BootTimeout    time.Duration // boot sampai guest mengambil JIT, default 5 menit
+	// Grace di atas timeout job: idle timeout VM ready ditangani controller (10 menit).
+	LifetimeGrace time.Duration // default 15 menit
+
+	mu  sync.Mutex
+	vms map[string]*vmState
+	wg  sync.WaitGroup
+}
+
+type vmState struct {
+	spec   Spec
+	cancel context.CancelFunc
+}
+
+func (m *Manager) defaults() {
+	if m.HeartbeatEvery == 0 {
+		m.HeartbeatEvery = 10 * time.Second
+	}
+	if m.BootTimeout == 0 {
+		m.BootTimeout = 5 * time.Minute
+	}
+	if m.LifetimeGrace == 0 {
+		m.LifetimeGrace = 15 * time.Minute
+	}
+	if m.vms == nil {
+		m.vms = map[string]*vmState{}
+	}
+}
+
+// Run berjalan sampai ctx selesai, lalu menghancurkan semua VM yang masih hidup.
+func (m *Manager) Run(ctx context.Context) error {
+	m.defaults()
+	if err := m.RT.Prepare(ctx); err != nil {
+		return err
+	}
+	go m.heartbeatLoop(ctx)
+	m.claimLoop(ctx)
+
+	m.mu.Lock()
+	for _, v := range m.vms {
+		v.cancel()
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
+	return nil
+}
+
+// Free adalah kapasitas tersisa setelah VM yang berjalan.
+func (m *Manager) Free() Capacity {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f := m.Total
+	for _, v := range m.vms {
+		f.VCPU -= v.spec.VCPU
+		f.MemoryMiB -= v.spec.MemoryMiB
+		f.DiskGiB -= v.spec.DiskGiB
+	}
+	return f
+}
+
+// Running mengembalikan id VM yang dikelola agent ini.
+func (m *Manager) Running() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.vms))
+	for id := range m.vms {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (m *Manager) claimLoop(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		free := m.Free()
+		if free.VCPU < 1 || free.MemoryMiB < 512 {
+			sleep(ctx, 2*time.Second) // penuh: tunggu VM selesai
+			continue
+		}
+		job, err := m.Ctrl.Claim(ctx, free, 25)
+		if err != nil {
+			if ctx.Err() == nil {
+				m.Log.Warn("claim gagal", "err", err, "retry_in", backoff)
+				sleep(ctx, backoff)
+				backoff = min(backoff*2, 30*time.Second)
+			}
+			continue
+		}
+		backoff = time.Second
+		if job != nil {
+			m.start(ctx, *job)
+		}
+	}
+}
+
+func (m *Manager) start(parent context.Context, j Job) {
+	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB}
+	m.mu.Lock()
+	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
+	m.mu.Unlock()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer cancel()
+		// Saat agent berhenti, VM juga dihentikan (proses VM anak dari service agent).
+		stop := context.AfterFunc(parent, cancel)
+		defer stop()
+		m.lifecycle(ctx, spec)
+		m.mu.Lock()
+		delete(m.vms, spec.ID)
+		m.mu.Unlock()
+	}()
+}
+
+// lifecycle: provisioning -> booting -> (JIT) -> ready -> jalan -> destroyed.
+// Status running/stopping diputuskan controller dari webhook GitHub.
+func (m *Manager) lifecycle(ctx context.Context, s Spec) {
+	log := m.Log.With("vm", s.ID)
+	report := func(status, reason string) {
+		// Laporan dikirim walau ctx VM sudah habis, supaya controller tahu hasil akhirnya.
+		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for i := range 5 {
+			err := m.Ctrl.Report(rctx, s.ID, status, reason)
+			var se *StatusError
+			if err == nil || (errors.As(err, &se) && se.Code < 500) {
+				if err != nil {
+					log.Warn("laporan ditolak controller", "status", status, "err", err)
+				}
+				return
+			}
+			sleep(rctx, time.Duration(i+1)*time.Second)
+		}
+		log.Error("laporan gagal terkirim", "status", status)
+	}
+	destroy := func() {
+		if err := m.RT.Destroy(s.ID); err != nil {
+			// Sisa sumber daya dibersihkan lagi oleh Prepare saat agent restart.
+			log.Error("destroy tidak bersih", "err", err)
+		}
+		report("destroyed", "")
+		log.Info("VM dihancurkan")
+	}
+	fail := func(stage string, err error) {
+		log.Error("VM gagal", "stage", stage, "err", err)
+		report("failed", stage+": "+err.Error())
+		destroy()
+	}
+
+	log.Info("membuat VM", "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB)
+	if err := m.RT.Start(ctx, s); err != nil {
+		fail("start", err)
+		return
+	}
+	report("booting", "")
+
+	bootCtx, cancelBoot := context.WithTimeout(ctx, m.BootTimeout)
+	defer cancelBoot()
+	cfg, err := m.Ctrl.JITConfig(bootCtx, s.ID)
+	if err != nil {
+		fail("jitconfig", err)
+		return
+	}
+	err = m.RT.ServeJIT(bootCtx, s.ID, cfg)
+	cfg = "" // jangan simpan credential lebih lama dari perlu
+	if err != nil {
+		fail("serve_jit", err)
+		return
+	}
+	report("ready", "")
+	log.Info("runner siap di VM")
+
+	select {
+	case <-m.RT.Exited(s.ID):
+		log.Info("VM berhenti sendiri")
+	case <-ctx.Done():
+		log.Info("VM dihentikan", "reason", context.Cause(ctx))
+	}
+	destroy()
+}
+
+func (m *Manager) heartbeatLoop(ctx context.Context) {
+	t := time.NewTicker(m.HeartbeatEvery)
+	defer t.Stop()
+	for {
+		destroy, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running())
+		if err != nil && ctx.Err() == nil {
+			m.Log.Warn("heartbeat gagal", "err", err)
+		}
+		for _, id := range destroy {
+			m.mu.Lock()
+			v, ok := m.vms[id]
+			m.mu.Unlock()
+			if ok {
+				v.cancel() // lifecycle akan destroy + lapor
+				continue
+			}
+			// Tidak dikenal agent ini: sisa dari proses agent sebelumnya.
+			if err := m.RT.Destroy(id); err != nil {
+				m.Log.Warn("destroy VM yatim gagal", "vm", id, "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
