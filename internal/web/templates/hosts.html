@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-head">
   <h1>Host agent</h1>
-  <form method="post" action="/hosts/new"><button class="btn primary" type="submit">+ Tambah host</button></form>
+  <form method="post" action="/hosts/new" data-join="join-dialog"><button class="btn primary" type="submit">+ Tambah host</button></form>
 </div>
 <div class="cards">
 {{range .Data}}
@@ -25,4 +25,21 @@
   </section>
 {{end}}
 </div>
+
+{{/* Diisi app.js setelah POST /hosts/new. Tanpa JavaScript, tombol membuka halaman host_new. */}}
+<dialog id="join-dialog" class="modal" aria-labelledby="join-title">
+  <div class="modal-head">
+    <h2 id="join-title">Tambah host agent</h2>
+    <form method="dialog"><button class="btn ghost sm" type="submit">Tutup</button></form>
+  </div>
+  <p>Jalankan perintah ini di mesin ber-KVM (Debian atau Ubuntu, x86_64). Skrip memasang paket yang dibutuhkan, Firecracker, dan sky-agent, lalu menyambungkan mesin itu ke control plane ini. Docker tidak dibutuhkan di sana.</p>
+  <div class="cmd"><pre id="join-cmd" class="wrap">Membuat token…</pre><button class="btn sm" type="button" data-copy="join-cmd">Salin</button></div>
+  <p class="warn-text small">Token di perintah ini sekali pakai, berlaku 1 jam, dan tidak bisa ditampilkan lagi setelah modal ditutup.</p>
+  <ol class="steps" id="join-steps">
+    <li data-step="waiting">Menunggu perintah dijalankan di mesin agent</li>
+    <li data-step="registered">Host terdaftar, agent mengunduh base image VM (bisa beberapa menit)</li>
+    <li data-step="online">Agent online dan siap mengambil job</li>
+  </ol>
+  <p id="join-status" class="small" role="status" aria-live="polite"></p>
+</dialog>
 {{end}}

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Memasang control plane sky-runner (Caddy + controller + Postgres) di mesin ini.
-# Mesin ini TIDAK butuh KVM. Host agent dipasang terpisah di mesin ber-KVM
-# dengan scripts/install-agent.sh.
+# Memasang control plane sky-runner (controller + Postgres) di mesin ini dengan
+# Docker Compose. Mesin ini TIDAK butuh KVM. TLS dan domain diurus reverse proxy
+# milikmu (nginx, Caddy, Traefik); controller mendengar di 127.0.0.1:8080.
+# Memakai Dokploy? Lihat docs/install.md bagian Dokploy (skrip ini tidak dipakai).
+# Host agent dipasang dari konsol web (Host > Tambah host).
 #
 #   sudo ./scripts/install-controller.sh /path/ke/github-app.private-key.pem
 #   sudo ./scripts/install-controller.sh               # jalankan ulang / upgrade
@@ -10,8 +12,9 @@
 #
 # Yang dilakukan:
 #   1. memasang Docker Engine + Compose plugin dari repo resmi Docker (bila belum ada)
-#   2. preflight --role controller
-#   3. membuat .env dari .env.example bila belum ada, lalu memeriksa isinya
+#   2. membuat .env dari .env.example bila belum ada, lalu memeriksa isinya
+#      (wajib: SKY_VERSION, SKY_PUBLIC_URL, GITHUB_APP_ID)
+#   3. preflight --role controller
 #   4. membuat secret (scripts/init-secrets.sh)
 #   5. pull image controller dari GHCR (versi SKY_VERSION) lalu docker compose up
 #
@@ -25,7 +28,7 @@ PEM=; BUILD_CONTROLLER=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --build) BUILD_CONTROLLER=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     -*) echo "argumen tidak dikenal: $1" >&2; exit 2 ;;
     *) PEM=$1; shift ;;
   esac
@@ -69,55 +72,67 @@ else
   install_docker
 fi
 
-# --- 2. preflight ------------------------------------------------------------
-echo "== preflight (controller)"
-bash "$REPO/scripts/preflight.sh" --role controller
-
-# --- 3. .env -----------------------------------------------------------------
+# --- 2. .env -----------------------------------------------------------------
 if [[ ! -f .env ]]; then
   install -m 0600 .env.example .env
   echo "File .env dibuat dari .env.example."
 fi
+envget() { sed -n "s/^$1=//p" .env | tail -1 | tr -d '"'; }
 missing=()
-for k in SKY_DOMAIN ACME_EMAIL GITHUB_APP_ID; do
-  v=$(sed -n "s/^$k=//p" .env | tail -1 | tr -d '"')
-  [[ -n $v ]] || missing+=("$k")
+for k in SKY_VERSION SKY_PUBLIC_URL GITHUB_APP_ID; do
+  [[ -n $(envget "$k") ]] || missing+=("$k")
 done
 if (( ${#missing[@]} > 0 )); then
   echo "Isi dulu di $REPO/.env: ${missing[*]} (lihat docs/install.md), lalu jalankan ulang skrip ini." >&2
   exit 1
 fi
+PUBLIC_URL=$(envget SKY_PUBLIC_URL); PUBLIC_URL=${PUBLIC_URL%/}
+case "$PUBLIC_URL" in
+  https://*) ;;
+  *) echo "SKY_PUBLIC_URL harus https://... (GitHub dan host agent mengirim secret lewat alamat ini)" >&2; exit 1 ;;
+esac
+PORT=$(envget SKY_HTTP_PORT); PORT=${PORT:-8080}
+BIND=$(envget SKY_HTTP_BIND); BIND=${BIND:-127.0.0.1}
+SECRETS_DIR=$(envget SKY_SECRETS_DIR); SECRETS_DIR=${SECRETS_DIR:-$REPO/secrets}
+
+# --- 3. preflight ------------------------------------------------------------
+echo "== preflight (controller)"
+SKY_HTTP_PORT=$PORT bash "$REPO/scripts/preflight.sh" --role controller
 
 # --- 4. secret ---------------------------------------------------------------
 if [[ -n $PEM ]]; then
-  bash "$REPO/scripts/init-secrets.sh" "$PEM"
+  SKY_SECRETS_DIR=$SECRETS_DIR bash "$REPO/scripts/init-secrets.sh" "$PEM"
 else
-  bash "$REPO/scripts/init-secrets.sh"
+  SKY_SECRETS_DIR=$SECRETS_DIR bash "$REPO/scripts/init-secrets.sh"
 fi
 
 # --- 5. control plane --------------------------------------------------------
-VERSION=$(sed -n 's/^SKY_VERSION=//p' .env | tail -1 | tr -d '"')
+VERSION=$(envget SKY_VERSION)
+BUILD=(docker compose -f docker-compose.yml -f docker-compose.build.yml)
 echo "== image controller ($VERSION)"
-if [[ $BUILD_CONTROLLER -eq 1 || -z $VERSION || $VERSION == *dev* ]]; then
-  docker compose build controller
+if [[ $BUILD_CONTROLLER -eq 1 || $VERSION == *dev* ]]; then
+  "${BUILD[@]}" build controller
 elif ! docker compose pull controller; then
   echo "Image controller $VERSION belum ada di registry; membangun di mesin ini."
-  docker compose build controller
+  "${BUILD[@]}" build controller
 fi
-docker compose up -d --wait
+docker compose up -d --wait --remove-orphans # --remove-orphans: membuang container caddy dari versi lama
 docker compose ps
 docker compose exec -T controller /sky-runner doctor || true # FAIL "host agent" wajar sebelum agent dipasang
+if curl -fsS -o /dev/null "http://$BIND:$PORT/healthz" 2>/dev/null; then
+  echo "== controller menjawab di http://$BIND:$PORT"
+else
+  echo "PERINGATAN: http://$BIND:$PORT/healthz tidak menjawab dari host ini." >&2
+fi
 
-domain=$(sed -n 's/^SKY_DOMAIN=//p' .env | tail -1 | tr -d '"')
 cat <<EOF
 
-Control plane siap di https://$domain
-Webhook GitHub App: https://$domain/webhook
-Konsol web:         https://$domain/ (password: sudo cat $REPO/secrets/dashboard_password)
+Control plane berjalan di http://$BIND:$PORT (tanpa TLS).
 
-Pasang host agent di mesin ber-KVM: buka konsol web > Host > Tambah host, atau
-  docker compose exec controller /sky-runner host join-token   # sekali pakai, 1 jam
-  # di mesin agent:
-  git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-  sudo ./scripts/install-agent.sh --controller https://$domain --join <token>
+Langkah berikutnya:
+  1. Arahkan reverse proxy (dengan TLS) untuk $PUBLIC_URL ke http://$BIND:$PORT.
+     Contoh nginx dan Caddy ada di docs/install.md.
+  2. Webhook GitHub App: $PUBLIC_URL/webhook
+  3. Buka konsol web $PUBLIC_URL/ (password: sudo cat $SECRETS_DIR/dashboard_password),
+     lalu Host > Tambah host untuk mendapat perintah pemasangan agent sekali jalan.
 EOF

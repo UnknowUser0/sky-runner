@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -272,6 +273,61 @@ func (s *Store) JoinTokenValid(ctx context.Context, joinToken string) (bool, err
 		return false, nil
 	}
 	return ok, err
+}
+
+// JoinTokenID: id publik join token (hex sha256), dipakai konsol untuk menanyakan
+// statusnya tanpa menyimpan atau mengirim ulang token aslinya.
+func JoinTokenID(joinToken string) string { return hex.EncodeToString(hashToken(joinToken)) }
+
+// JoinStatus adalah kemajuan pemasangan host dari satu join token.
+type JoinStatus struct {
+	State    string `json:"state"` // waiting | expired | registered | online | revoked
+	HostID   string `json:"host_id,omitempty"`
+	HostName string `json:"host_name,omitempty"`
+}
+
+// JoinTokenStatus: "online" berarti agent sudah mengirim heartbeat setelah
+// mendaftar (heartbeat dimulai setelah base image siap) dalam 60 detik terakhir.
+func (s *Store) JoinTokenStatus(ctx context.Context, id string) (JoinStatus, error) {
+	h, err := hex.DecodeString(id)
+	if err != nil || len(h) != sha256.Size {
+		return JoinStatus{}, ErrNotFound
+	}
+	var (
+		st                  JoinStatus
+		used, expired, live bool
+		hostID, name, hst   *string
+	)
+	err = s.Pool.QueryRow(ctx, `
+		SELECT t.used_at IS NOT NULL, t.expires_at < now(), h.id, h.name, h.status,
+		       coalesce(h.last_heartbeat_at > h.created_at AND h.last_heartbeat_at > now() - interval '60 seconds', false)
+		FROM host_join_tokens t LEFT JOIN hosts h ON h.id = t.used_by_host
+		WHERE t.token_hash = $1`, h).Scan(&used, &expired, &hostID, &name, &hst, &live)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return JoinStatus{}, ErrNotFound
+	}
+	if err != nil {
+		return JoinStatus{}, err
+	}
+	switch {
+	case !used && expired:
+		st.State = "expired"
+	case !used:
+		st.State = "waiting"
+	case hostID == nil:
+		st.State = "revoked" // host sudah dihapus
+	default:
+		st.HostID, st.HostName = *hostID, *name
+		switch {
+		case *hst == "revoked":
+			st.State = "revoked"
+		case live:
+			st.State = "online"
+		default:
+			st.State = "registered"
+		}
+	}
+	return st, nil
 }
 
 // HostInfo adalah data registrasi dari agent.

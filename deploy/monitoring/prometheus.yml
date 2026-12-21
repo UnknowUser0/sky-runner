@@ -3,7 +3,7 @@ global:
   evaluation_interval: 30s
 
 scrape_configs:
-  # /metrics controller tidak diekspos Caddy; diambil lewat jaringan Compose.
+  # /metrics controller ada di listener terpisah (9100) yang tidak dipublikasikan.
   - job_name: sky-runner
     static_configs:
-      - targets: ["controller:8080"]
+      - targets: ["controller:9100"]

@@ -37,8 +37,8 @@ flowchart TB
     X[Penyerang internet]
   end
   subgraph Host["Host bare metal (trusted)"]
+    CD[reverse proxy TLS<br/>milik operator]
     subgraph Compose
-      CD[Caddy]
       CT[controller<br/>memegang private key]
       PG[(Postgres)]
     end
@@ -58,7 +58,7 @@ flowchart TB
 
 | Boundary | Yang melintas | Kontrol |
 |---|---|---|
-| B1: Internet → Caddy/controller | Webhook, API agent, dashboard | TLS, batas body, rate limit, HMAC (webhook), token host (agent), konsol web: password admin, cookie sesi HttpOnly + SameSite=Strict + HMAC, cek Origin untuk POST (CSRF), CSP `self` tanpa aset eksternal, rate limit login. `/metrics`, `/healthz`, `/readyz` diblokir Caddy. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
+| B1: Internet → reverse proxy → controller | Webhook, API agent, konsol web, skrip pemasang agent | TLS di reverse proxy milik operator (controller sendiri hanya HTTP, dipublikasikan ke 127.0.0.1 atau jaringan Docker), batas body (proxy + `MaxBytesReader`), rate limit per IP di controller (`X-Forwarded-For` hanya dipercaya dari CIDR `SKY_TRUSTED_PROXIES`, default loopback + jaringan privat), HMAC (webhook), token host (agent), konsol web: password admin, cookie sesi HttpOnly + Secure + SameSite=Strict + HMAC, cek Origin untuk POST (CSRF, terhadap Host atau `SKY_PUBLIC_URL`), CSP `self` tanpa aset eksternal, rate limit login. `/metrics` di listener `:9100` yang tidak dipublikasikan. `/install/*` publik dan berisi skrip yang sama dengan di repo, tanpa token. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
 | B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
 | B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
 | B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |
@@ -91,7 +91,7 @@ flowchart TB
 - HMAC-SHA256 atas body mentah, dibandingkan constant-time. Tanpa signature valid: `401`, tidak menyentuh DB.
 - Idempotency berdasarkan `X-GitHub-Delivery`.
 - Body maksimum 1 MiB (payload `workflow_job` jauh lebih kecil; batas resmi GitHub 25 MB terlalu longgar untuk endpoint publik).
-- Rate limit per IP di Caddy. **(perlu dicek ulang: rate limit Caddy membutuhkan modul pihak ketiga `caddy-ratelimit`, bukan bawaan. Alternatif: rate limit di controller dengan `golang.org/x/time/rate`.)**
+- Rate limit per IP di controller (fixed window di memori: webhook 1200/menit, register dan manifest artefak 10/menit, login 10/menit). IP klien diambil dari `X-Forwarded-For` hanya bila koneksi datang dari proxy tepercaya, dibaca dari kanan, jadi entri yang dipalsukan klien diabaikan.
 
 ## 5. Pengiriman JIT config ke guest
 
@@ -149,6 +149,8 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Base image dipalsukan | Agent hanya mengunduh lewat HTTPS dari URL yang ditetapkan control plane dan memverifikasi setiap file terhadap `SHA256SUMS` rilis; rilis dibangun CI dengan attestation asal-usul (`gh attestation verify`) | `SHA256SUMS` diambil dari lokasi yang sama dengan file, jadi agent mempercayai GitHub dan TLS (sama seperti unduhan Firecracker). Verifikasi attestation di agent sendiri belum ada |
 | Cek pembaruan dimanipulasi | Controller hanya membaca `GET /repos/<repo>/releases/latest` (tanpa token, tanpa data tenant), tidak mengunduh atau memasang apa pun; catatan rilis di-escape seluruhnya (tanpa tautan/HTML dari sumber); tautan rilis dipaksa ke github.com | Pemberitahuan palsu hanya bisa mengajak admin upgrade; perintah upgrade tetap dijalankan admin sendiri dari tag git. Bisa dimatikan dengan `SKY_UPDATE_CHECK=off` |
 | Artefak agent dipalsukan atau dicuri | Unduhan hanya lewat HTTPS dengan join token yang masih berlaku atau token host; installer memverifikasi sha256 dari manifest controller; nama file allowlist | Artefak tidak berisi secret, jadi pencurian berdampak kecil. Bila controller disusupi, ia bisa menyajikan agent palsu; ini sama dengan risiko "controller disusupi" |
+| Join token di perintah pemasangan bocor | Token sekali pakai, berlaku 1 jam, hanya ditampilkan sekali di konsol (disimpan sebagai hash). Modal menunjukkan begitu token dipakai, jadi pendaftaran oleh pihak lain langsung terlihat | Token ada di argumen `bash` selama pemasangan (terlihat di `ps` mesin agent) dan di riwayat shell. Penyerang yang memakainya lebih dulu bisa mendaftarkan host palsu yang menerima JIT config job; cabut host asing di konsol. Mesin agent sebaiknya hanya bisa diakses admin |
+| Skrip pemasang (`curl ... \| sudo bash`) diubah di jalan | Skrip diambil dari control plane sendiri lewat HTTPS (installer menolak `http://` kecuali `--allow-http` untuk uji lokal); isi skrip dibungkus fungsi sehingga unduhan yang terputus tidak dijalankan setengah | Kepercayaan sama dengan TLS dan reverse proxy milik operator. Yang ingin memeriksa dulu bisa mengunduh, membaca, lalu menjalankan file itu, atau memakai `scripts/install-agent.sh` dari tag rilis |
 | Penyalahgunaan setelah host dicabut | `sky hosts revoke` menolak token host, menandai VM-nya gagal, dan mengantrekan ulang request yang belum mulai | VM yang sudah berjalan di host itu tetap hidup sampai agent dihentikan; hentikan service di host tersebut |
 | Side-channel CPU (Spectre-class) | Disarankan: kernel host dengan mitigasi aktif, SMT dimatikan untuk multi-tenant tidak tepercaya (lihat [prod-host-setup Firecracker](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md)) | Mitigasi penuh mengurangi performa; keputusan operator |
 | Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |

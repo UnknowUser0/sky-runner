@@ -174,9 +174,20 @@ label.check input { width: auto; }
 .cmd { position: relative; margin: 14px 0; }
 .cmd pre { background: var(--bg); border: 1px solid var(--border-2); border-radius: 10px; padding: 14px 16px; padding-right: 84px; overflow-x: auto; margin: 0; white-space: pre; }
 .cmd .btn { position: absolute; top: 10px; right: 10px; }
+.cmd pre.wrap { white-space: pre-wrap; word-break: break-all; }
+.steps { list-style: none; padding: 0; margin: 16px 0 8px; display: grid; gap: 8px; }
+.steps li { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.steps li::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--border-2); background: var(--surface-2); }
+.steps li.active { color: var(--text); }
+.steps li.active::before { background: var(--wait); border-color: var(--wait); animation: pulse 1.4s ease-in-out infinite; }
+.steps li.done { color: var(--text); }
+.steps li.done::before { background: var(--ok); border-color: var(--ok); }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .steps li.active::before { animation: none; } }
 .notice { background: rgba(63, 207, 142, 0.1); border: 1px solid rgba(63, 207, 142, 0.35); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
 .error { color: var(--bad); }
 .warn-text { color: var(--wait); }
+.ok-text { color: var(--ok); }
 .danger-zone { border-color: rgba(242, 100, 110, 0.45); max-width: 680px; }
 
 /* Pembaruan */

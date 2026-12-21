@@ -54,4 +54,4 @@ Ringkasan; detail di [security-model.md](security-model.md).
 ## Belum teruji (per tahap 7)
 
 - Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
-- `docker build` image-builder, `docker compose up`, Caddy, Postgres 18, Prometheus, dan Grafana belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Integration test memakai Postgres 16; CI memakai Postgres 18.
+- `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image sudah dibangun CI rilis v0.1.0. Integration test memakai Postgres 16; CI memakai Postgres 18.

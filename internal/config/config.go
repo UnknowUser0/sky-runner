@@ -21,6 +21,16 @@ func (Secret) GoString() string { return "[REDACTED]" }
 // Controller adalah konfigurasi proses `sky-runner serve`.
 type Controller struct {
 	ListenAddr string
+	// MetricsAddr: listener terpisah untuk /metrics, hanya untuk jaringan internal
+	// (tidak dipublikasikan ke host dan tidak lewat reverse proxy).
+	MetricsAddr string
+	// PublicURL: alamat https control plane seperti dilihat GitHub dan host agent,
+	// mis. https://runner.contoh.com. Dipakai untuk perintah pemasangan agent dan
+	// cek Origin. Kosong = diturunkan dari header request (Host, X-Forwarded-Proto).
+	PublicURL string
+	// TrustedProxies: CIDR reverse proxy yang X-Forwarded-For-nya dipercaya.
+	// Kosong = loopback + jaringan privat (httpx.DefaultTrustedProxies); "none" = tidak ada.
+	TrustedProxies string
 	// sky-agent yang diunduh installer host agent (lihat agentapi.Artifacts).
 	AgentBinary string
 	// Base image VM yang diunduh setiap host agent sendiri. Versi kosong = ikut
@@ -49,6 +59,8 @@ func LoadController() (*Controller, error) {
 	var errs []error
 	c := &Controller{
 		ListenAddr:       env("SKY_LISTEN_ADDR", ":8080"),
+		MetricsAddr:      env("SKY_METRICS_ADDR", ":9100"),
+		TrustedProxies:   os.Getenv("SKY_TRUSTED_PROXIES"),
 		LabelsFile:       env("SKY_LABELS_FILE", "/etc/sky-runner/labels.yaml"),
 		AgentBinary:      env("SKY_AGENT_BINARY", "/sky-agent"),
 		BaseImageVersion: os.Getenv("SKY_BASE_IMAGE_VERSION"),
@@ -58,6 +70,15 @@ func LoadController() (*Controller, error) {
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
 		GitHubAPIURL:     strings.TrimRight(env("GITHUB_API_URL", "https://api.github.com"), "/"),
 		GitHubAPIVersion: env("GITHUB_API_VERSION", "2026-03-10"), // perlu dicek ulang tiap rilis
+	}
+
+	if pu := strings.TrimRight(os.Getenv("SKY_PUBLIC_URL"), "/"); pu != "" {
+		u, err := url.Parse(pu)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+			errs = append(errs, fmt.Errorf("SKY_PUBLIC_URL %q harus berbentuk https://domain tanpa path", pu))
+		} else {
+			c.PublicURL = pu
+		}
 	}
 
 	id, err := strconv.ParseInt(os.Getenv("GITHUB_APP_ID"), 10, 64)

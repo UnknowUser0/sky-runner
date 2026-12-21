@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+{{if .Refresh}}<noscript><meta http-equiv="refresh" content="{{.Refresh}}"></noscript><meta name="sky-refresh" content="{{.Refresh}}">{{end}}
 <title>{{.Title}} · sky-runner</title>
 <link rel="stylesheet" href="/assets/app.css">
 <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
@@ -76,10 +76,11 @@
 <p><a href="{{.Latest.URL}}" rel="noopener noreferrer" target="_blank">Buka halaman rilis di GitHub</a></p>
 {{if .Available}}
 <h3 class="notes-title">Cara memperbarui</h3>
+<p class="muted small">Backup database dulu (docs/operations.md §2). Docker Compose, di folder repo:</p>
 <div class="cmd"><pre id="upgrade-cmd">git fetch --tags &amp;&amp; git checkout {{.Latest.Version}}
 # ubah SKY_VERSION di .env menjadi versi baru (tanpa "v")
 sudo ./scripts/install-controller.sh</pre><button class="btn sm" type="button" data-copy="upgrade-cmd">Salin</button></div>
-<p class="muted small">Backup database dulu (docs/operations.md §2). Host agent mengunduh base image versi baru sendiri dalam 10 menit; perbarui binary agent dengan <code>sudo ./scripts/install-agent.sh</code> di tiap host.</p>
+<p class="muted small">Dokploy: ubah <code>SKY_VERSION</code> di tab Environment, lalu Deploy. Host agent mengunduh base image versi baru sendiri dalam 10 menit; perbarui binary agent dengan perintah upgrade di tiap host (docs/operations.md §3.2).</p>
 {{end}}
 {{end}}
 {{if .Err}}<p class="warn-text small">Pemeriksaan terakhir gagal: {{.Err}}</p>{{end}}

@@ -26,7 +26,7 @@ Hasilnya secara praktis setara `privileged: true` (CAP_SYS_ADMIN + host network 
 ### B. Agent sebagai systemd service di host (`scripts/install-agent.sh`)
 
 - Binary statis + unit `sky-agent.service` dengan hardening systemd yang masih memungkinkan (`ProtectHome`, `ProtectSystem=strict` + `ReadWritePaths`, `PrivateTmp`, `NoNewPrivileges` **tidak bisa** dipakai karena jailer perlu ganti uid; dicatat).
-- Controller, Postgres, Caddy tetap di Compose.
+- Controller dan Postgres tetap di Compose (reverse proxy/TLS diurus operator, ADR-0005).
 - Agent mendaftar ke controller dengan join token.
 
 ## Keputusan

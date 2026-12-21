@@ -138,16 +138,18 @@ if want_controller; then
     fail "Docker Compose plugin tidak ada (paket docker-compose-plugin)"
   fi
 
+  # TLS diurus reverse proxy milikmu; controller hanya butuh satu port lokal.
+  port=${SKY_HTTP_PORT:-8080}
   if has ss; then
-    for p in 80 443; do
-      if [[ -n $(ss -Hltn "sport = :$p" 2>/dev/null) ]]; then
-        fail "port $p sudah dipakai proses lain (dibutuhkan Caddy untuk TLS dan webhook)"
-      else
-        pass "port $p bebas"
-      fi
-    done
+    ours=
+    has docker && ours=$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null)
+    if [[ -n $(ss -Hltn "sport = :$port" 2>/dev/null) && $ours != *controller* ]]; then
+      fail "port $port sudah dipakai proses lain (ubah SKY_HTTP_PORT di .env)"
+    else
+      pass "port $port untuk controller"
+    fi
   else
-    warn "ss tidak ada; port 80/443 tidak dicek"
+    warn "ss tidak ada; port $port tidak dicek"
   fi
 fi
 

@@ -21,13 +21,29 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
-	r := httptest.NewRequest("POST", "/", nil)
-	r.RemoteAddr = "172.20.0.5:4444"
-	if ClientIP(r) != "172.20.0.5" {
-		t.Fatal(ClientIP(r))
+	cases := []struct {
+		remote, xff, want string
+	}{
+		{"172.20.0.5:4444", "", "172.20.0.5"},
+		// Dari proxy tepercaya: entri paling kanan yang bukan proxy, bukan yang dipalsukan klien.
+		{"172.20.0.5:4444", "6.6.6.6, 203.0.113.9", "203.0.113.9"},
+		{"127.0.0.1:1", "203.0.113.9, 10.0.0.7", "203.0.113.9"},
+		// Koneksi langsung dari internet: header diabaikan.
+		{"198.51.100.4:1", "1.2.3.4", "198.51.100.4"},
+		// Semua entri privat (jaringan internal): pakai yang paling kiri.
+		{"10.0.0.2:1", "192.168.1.9, 10.0.0.3", "192.168.1.9"},
 	}
-	r.Header.Set("X-Forwarded-For", "6.6.6.6, 203.0.113.9")
-	if ClientIP(r) != "203.0.113.9" {
-		t.Fatal("harus mengambil entri terakhir (ditambahkan Caddy), bukan yang dipalsukan klien")
+	for _, c := range cases {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = c.remote
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := ClientIP(r); got != c.want {
+			t.Errorf("remote %s xff %q: dapat %s, mau %s", c.remote, c.xff, got, c.want)
+		}
+	}
+	if err := SetTrustedProxies("bukan-cidr"); err == nil {
+		t.Fatal("CIDR salah harus ditolak")
 	}
 }

@@ -80,3 +80,35 @@ func TestDashboardPasswordOptional(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicURL(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Setenv("GITHUB_APP_ID", "1")
+	t.Setenv("SKY_DB_PASSWORD_FILE", put("db"))
+	t.Setenv("SKY_WEBHOOK_SECRET_FILE", put("wh"))
+	t.Setenv("SKY_APP_PRIVATE_KEY_FILE", put("key"))
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"", "", true},
+		{"https://runner.contoh.com/", "https://runner.contoh.com", true},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080", true},
+		{"runner.contoh.com", "", false},
+		{"https://runner.contoh.com/sub", "", false},
+		{"ftp://x", "", false},
+	} {
+		t.Setenv("SKY_PUBLIC_URL", tc.in)
+		c, err := LoadController()
+		if (err == nil) != tc.ok || (err == nil && c.PublicURL != tc.want) {
+			t.Errorf("%q: PublicURL %q, err %v", tc.in, c.PublicURL, err)
+		}
+	}
+}

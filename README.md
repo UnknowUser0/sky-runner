@@ -16,7 +16,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 ```mermaid
 flowchart LR
-  GH[GitHub] -- webhook workflow_job --> CD[Caddy TLS]
+  GH[GitHub] -- webhook workflow_job --> CD[reverse proxy TLS<br/>milikmu / Dokploy]
   CD --> CT[controller Go]
   CT <--> PG[(PostgreSQL)]
   CT -- JIT runner config --> GH
@@ -42,8 +42,8 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | **Tidak didukung** | Container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. Tidak ada `/dev/kvm` yang layak dan isolasinya lemah. Preflight akan menolak |
 | OS host | Debian 12 (kernel 6.1, divalidasi Firecracker) atau Ubuntu 24.04 LTS (kernel 6.8, best effort) |
 | Arsitektur | x86_64 |
-| Software | Docker Engine + Compose plugin, systemd, nftables, iproute2, e2fsprogs |
-| Jaringan | Domain publik yang mengarah ke host, port 80 dan 443 terbuka (TLS otomatis dan webhook GitHub) |
+| Software | Control plane: Docker Compose atau Dokploy. Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang skrip, tanpa Docker) |
+| Jaringan | Domain publik dengan reverse proxy ber-TLS milikmu (nginx, Caddy, Traefik, Dokploy) ke controller `:8080` |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
 Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
@@ -53,18 +53,21 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh 
 > Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
 
 ```bash
-# Mesin control plane (tanpa KVM):
+# 1. Mesin control plane (tanpa KVM):
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-cp .env.example .env && nano .env                                    # 1. domain, email ACME, GitHub App ID
-sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # 2. Docker, secret, control plane
-# 3. buka https://<domain>/ → Host → Tambah host, salin perintahnya
+cp .env.example .env && nano .env                                    # SKY_PUBLIC_URL, GITHUB_APP_ID
+sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # Docker, secret, control plane di 127.0.0.1:8080
 
-# Mesin agent (ber-KVM, tanpa Docker):
-git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-sudo ./scripts/install-agent.sh --controller https://<domain> --join <token>   # 4. paket, Firecracker, agent; agent lalu mengunduh base image VM
+# 2. Arahkan reverse proxy ber-TLS milikmu (https://runner.contoh.com) ke 127.0.0.1:8080.
+
+# 3. Buka https://runner.contoh.com → Host → Tambah host. Modal menampilkan satu perintah
+#    untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online:
+curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
 ```
 
-Panduan lengkap (GitHub App, DNS/TLS, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
+Memakai **Dokploy**: deploy `docker-compose.yml` repo ini sebagai service Compose, tambahkan domain ke service `controller` port 8080. Langkahnya di [docs/install.md §5c](docs/install.md#5c-control-plane-di-dokploy).
+
+Panduan lengkap (GitHub App, reverse proxy, Dokploy, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
 
 ## Label
 
@@ -106,9 +109,9 @@ sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
 sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
-- **Konsol web:** `https://<SKY_DOMAIN>/`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah/cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal, JavaScript hanya untuk tombol salin.
+- **Konsol web:** alamat `SKY_PUBLIC_URL`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal; tetap bisa dipakai tanpa JavaScript.
 - **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap 6 jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis. Matikan dengan `SKY_UPDATE_CHECK=off`.
-- **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
+- **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).
 - **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
 
 ## Keamanan singkat
@@ -159,7 +162,7 @@ Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: memba
 
 - [Arsitektur](docs/architecture.md)
 - [Security model](docs/security-model.md)
-- ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md)
+- ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md), [tanpa reverse proxy bawaan](docs/adr/0005-no-bundled-reverse-proxy.md)
 - [Instalasi](docs/install.md)
 - [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
 - [Uji e2e](test/e2e/README.md)
