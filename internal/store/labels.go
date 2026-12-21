@@ -16,6 +16,7 @@ type LabelRow struct {
 	VCPU      int    `json:"vcpu"`
 	MemoryMiB int    `json:"memory_mib"`
 	DiskGiB   int    `json:"disk_gib"`
+	Enabled   bool   `json:"enabled"`
 }
 
 func (r LabelRow) size() labels.Size {
@@ -23,7 +24,7 @@ func (r LabelRow) size() labels.Size {
 }
 
 func (s *Store) Labels(ctx context.Context) ([]LabelRow, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT name, vcpu, memory_mib, disk_gib FROM labels ORDER BY vcpu, memory_mib, name`)
+	rows, err := s.Pool.Query(ctx, `SELECT name, vcpu, memory_mib, disk_gib, enabled FROM labels ORDER BY vcpu, memory_mib, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +43,9 @@ func (s *Store) LabelSet(ctx context.Context) (*labels.Set, error) {
 	}
 	m := make(map[string]labels.Size, len(rows))
 	for _, r := range rows {
+		if !r.Enabled {
+			continue // label nonaktif tidak dilayani
+		}
 		m[r.Name] = r.size()
 	}
 	return labels.New(m)
@@ -78,7 +82,7 @@ func (s *Store) CreateLabel(ctx context.Context, r LabelRow) error {
 	if err := labels.Validate(r.Name, r.size()); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidValue, err)
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib) VALUES ($1, $2, $3, $4)`, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib, enabled) VALUES ($1, $2, $3, $4, $5)`, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled)
 	return labelErr(err, r.Name)
 }
 
@@ -87,12 +91,34 @@ func (s *Store) UpdateLabel(ctx context.Context, old string, r LabelRow) error {
 	if err := labels.Validate(r.Name, r.size()); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidValue, err)
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE labels SET name = $2, vcpu = $3, memory_mib = $4, disk_gib = $5 WHERE name = $1`, old, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB)
-	if err != nil {
-		return labelErr(err, r.Name)
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE labels IN EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		if !r.Enabled {
+			if err := otherEnabled(ctx, tx, old); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE labels SET name = $2, vcpu = $3, memory_mib = $4, disk_gib = $5, enabled = $6 WHERE name = $1`, old, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled)
+		if err != nil {
+			return labelErr(err, r.Name)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// otherEnabled menolak perubahan yang meninggalkan sistem tanpa label aktif selain name.
+func otherEnabled(ctx context.Context, tx pgx.Tx, name string) error {
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM labels WHERE enabled AND name <> $1`, name).Scan(&n); err != nil {
+		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if n == 0 {
+		return fmt.Errorf("%w: harus tersisa minimal satu label aktif", ErrConflict)
 	}
 	return nil
 }
@@ -103,12 +129,8 @@ func (s *Store) DeleteLabel(ctx context.Context, name string) error {
 		if _, err := tx.Exec(ctx, `LOCK TABLE labels IN EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM labels`).Scan(&n); err != nil {
+		if err := otherEnabled(ctx, tx, name); err != nil {
 			return err
-		}
-		if n <= 1 {
-			return fmt.Errorf("%w: harus tersisa minimal satu label", ErrConflict)
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM labels WHERE name = $1`, name)
 		if err == nil && tag.RowsAffected() == 0 {

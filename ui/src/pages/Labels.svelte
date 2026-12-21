@@ -5,7 +5,7 @@
 
   let rows = $state(null)
   let err = $state('')
-  let f = $state(null) // null = tertutup; { old, name, vcpu, memory_mib, disk_gib }
+  let f = $state(null) // null = tertutup; { old, name, vcpu, memory_mib, disk_gib, enabled }
   let busy = $state(false)
   let formErr = $state('')
 
@@ -18,7 +18,7 @@
   }
   load()
 
-  const add = () => ((formErr = ''), (f = { old: '', name: 'sky-runner-', vcpu: 2, memory_mib: 4096, disk_gib: 20 }))
+  const add = () => ((formErr = ''), (f = { old: '', name: 'sky-runner-', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }))
   const edit = (r) => ((formErr = ''), (f = { old: r.name, ...r }))
   const gib = (m) => (m % 1024 ? m + ' MiB' : m / 1024 + ' GiB')
 
@@ -26,7 +26,7 @@
     e.preventDefault()
     formErr = ''
     busy = true
-    const body = { name: f.name.trim(), vcpu: +f.vcpu, memory_mib: +f.memory_mib, disk_gib: +f.disk_gib }
+    const body = { name: f.name.trim(), vcpu: +f.vcpu, memory_mib: +f.memory_mib, disk_gib: +f.disk_gib, enabled: f.enabled }
     try {
       await (f.old ? api('PUT', '/labels/' + encodeURIComponent(f.old), body) : api('POST', '/labels', body))
       f = null
@@ -35,6 +35,16 @@
       formErr = x.message
     } finally {
       busy = false
+    }
+  }
+
+  async function toggle(r) {
+    err = ''
+    try {
+      await api('PUT', '/labels/' + encodeURIComponent(r.name), { ...r, enabled: !r.enabled })
+      await load()
+    } catch (x) {
+      err = x.message
     }
   }
 
@@ -63,10 +73,11 @@
 {#if rows}
   <div class="rows">
     {#each rows as r (r.name)}
-      <div class="row">
-        <code class="nm">{r.name}</code>
+      <div class="row" class:off={!r.enabled}>
+        <code class="nm">{r.name}{#if !r.enabled} <span class="tag">nonaktif</span>{/if}</code>
         <span class="soft spec">{r.vcpu} vCPU · {gib(r.memory_mib)} RAM · {r.disk_gib} GiB disk</span>
         <span class="acts">
+          <button class="btn quiet" onclick={() => toggle(r)}>{r.enabled ? 'Nonaktifkan' : 'Aktifkan'}</button>
           <button class="btn quiet" onclick={() => edit(r)}>Ubah</button>
           <button class="btn quiet danger" onclick={() => remove(r)}>Hapus</button>
         </span>
@@ -97,6 +108,8 @@
 <style>
   .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--rule); }
   .nm { overflow-wrap: anywhere; }
+  .off .nm, .off .spec { opacity: 0.55; }
+  .tag { font-size: 12px; color: var(--soft); border: 1px solid var(--rule); padding: 1px 6px; margin-left: 6px; }
   .acts { display: flex; gap: 4px; }
   .form { display: grid; gap: 16px; }
   .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

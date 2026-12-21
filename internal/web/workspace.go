@@ -341,7 +341,21 @@ func (c *Console) labelResult(ctx context.Context, w http.ResponseWriter, err er
 // labelSave: POST membuat label baru; PUT /labels/{name} mengubah ukuran dan/atau namanya.
 func (c *Console) labelSave(pathName string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var in store.LabelRow
+		in := store.LabelRow{Enabled: true} // tanpa field enabled: baru = aktif, ubah = tetap seperti sebelumnya
+		if pathName != "" {
+			ctx, cancel := timeout(r)
+			cur, err := c.A.Labels(ctx)
+			cancel()
+			if err != nil {
+				c.fail(w, err)
+				return
+			}
+			for _, l := range cur {
+				if l.Name == r.PathValue("name") {
+					in.Enabled = l.Enabled
+				}
+			}
+		}
 		if !readJSON(w, r, &in) {
 			return
 		}

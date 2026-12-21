@@ -40,7 +40,7 @@ const tenants = [
 const L = (en, v) => ({ enabled: en, value: v })
 const glob = { max_parallel: L(true, 4), max_jobs_per_day: L(true, 200), max_minutes_per_day: L(true, 600), max_job_timeout_minutes: L(true, 360), max_vcpu: L(false, 8), max_memory_mib: L(false, 16384), max_disk_gib: L(false, 100) }
 const eff = (t) => ({ ...glob, ...t.overrides })
-const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20 }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40 }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80 }]
+const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80, enabled: true }]
 const sync = (t) => { t.limits = eff(t); t.max_parallel = t.limits.max_parallel.enabled ? t.limits.max_parallel.value : 0; t.max_jobs = t.limits.max_jobs_per_day.enabled ? t.limits.max_jobs_per_day.value : 0; t.max_minutes = t.limits.max_minutes_per_day.enabled ? t.limits.max_minutes_per_day.value : 0; t.max_timeout = t.limits.max_job_timeout_minutes.enabled ? t.limits.max_job_timeout_minutes.value : 0 }
 tenants[0].overrides = { max_parallel: L(true, 16), max_jobs_per_day: L(true, 500) }
 tenants[1].overrides = { max_minutes_per_day: L(false, 0) }

@@ -234,6 +234,24 @@ func TestLabelsCRUD(t *testing.T) {
 	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-nope", map[string]any{"vcpu": 2, "memory_mib": 4096, "disk_gib": 20}); code != 404 {
 		t.Fatalf("ubah yang tak ada = %d, mau 404", code)
 	}
+	// Nonaktifkan: tidak dilayani, tetap terdaftar, bisa diaktifkan lagi; label aktif terakhir tidak boleh dimatikan.
+	off := map[string]any{"name": "sky-runner-huge", "vcpu": 32, "memory_mib": 65536, "disk_gib": 200, "enabled": false}
+	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-huge", off); code != 200 {
+		t.Fatalf("nonaktifkan = %d", code)
+	}
+	if set, _ := st.LabelSet(t.Context()); set.Match([]string{"sky-runner-huge"}).Reject == "" {
+		t.Fatal("label nonaktif masih dilayani")
+	}
+	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-small", map[string]any{"vcpu": 2, "memory_mib": 4096, "disk_gib": 20, "enabled": false}); code != 409 {
+		t.Fatalf("matikan label aktif terakhir = %d, mau 409", code)
+	}
+	// Ubah ukuran tanpa field enabled tidak menyalakan lagi label yang mati.
+	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-huge", map[string]any{"vcpu": 16, "memory_mib": 65536, "disk_gib": 200}); code != 200 {
+		t.Fatalf("ubah label nonaktif = %d", code)
+	}
+	if set, _ := st.LabelSet(t.Context()); set.Match([]string{"sky-runner-huge"}).Reject == "" {
+		t.Fatal("ubah ukuran menyalakan label nonaktif")
+	}
 	if code, _, _ := admin.do("DELETE", "/api/v1/labels/sky-runner-huge", nil); code != 200 {
 		t.Fatalf("hapus = %d", code)
 	}

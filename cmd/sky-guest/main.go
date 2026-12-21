@@ -113,6 +113,8 @@ func stage2() {
 	mount("cgroup2", "/sys/fs/cgroup", "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
 	_ = os.Symlink("/proc/self/fd", "/dev/fd")
 	_ = unix.Sethostname([]byte("sky-runner"))
+	// Nama host harus resolve, kalau tidak setiap sudo menunggu dan mengeluh.
+	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost sky-runner\n::1 localhost\n"), 0o644)
 
 	r := newReaper()
 	go r.loop()
@@ -121,13 +123,20 @@ func stage2() {
 	allowFork := cmdlineFlag("sky.allow_fork=1")
 
 	dockerd := exec.Command("/usr/bin/dockerd")
+	// PID 1 tidak punya PATH; dockerd mencari docker-proxy dan iptables lewat PATH.
+	dockerd.Env = append(os.Environ(), "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	if lf := logFile("/var/log/dockerd.log"); lf != nil {
 		dockerd.Stdout, dockerd.Stderr = lf, lf
 	}
-	if _, err := r.start(dockerd); err != nil {
+	if dexit, err := r.start(dockerd); err != nil {
 		logf("dockerd tidak bisa dijalankan: %v (job tanpa Docker tetap jalan)", err)
-	} else if !waitFile("/var/run/docker.sock", 60*time.Second) {
-		logf("docker.sock tidak muncul dalam 60 detik")
+	} else if !waitDocker(dexit, 20*time.Second) {
+		// Jangan menahan runner: job tanpa Docker tetap jalan. Log dockerd ke konsol untuk diagnosis.
+		b, _ := os.ReadFile("/var/log/dockerd.log")
+		if len(b) > 1500 {
+			b = b[len(b)-1500:]
+		}
+		logf("docker tidak siap; log dockerd:\n%s", b)
 	}
 	_ = os.Chown("/var/run/docker.sock", 0, dockerGID())
 
@@ -239,13 +248,18 @@ func readVsock() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-func waitFile(p string, d time.Duration) bool {
+// waitDocker menunggu docker.sock; berhenti lebih awal bila dockerd sudah mati.
+func waitDocker(exited <-chan unix.WaitStatus, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Stat("/var/run/docker.sock"); err == nil {
 			return true
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-exited:
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
 	return false
 }
