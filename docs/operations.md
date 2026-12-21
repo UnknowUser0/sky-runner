@@ -95,7 +95,7 @@ Data yang hilang di antara backup dan restore tidak fatal: job yang sedang berja
 
 ## 3. Upgrade
 
-Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu. Base image ikut berganti dengan sendirinya.
+Konsol web memberi tahu bila ada rilis baru (widget "Update tersedia" di bilah atas, atau halaman `/updates`), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu. Base image ikut berganti dengan sendirinya.
 
 ### 3.1 Control plane
 

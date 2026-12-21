@@ -107,6 +107,7 @@ sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
 - **Konsol web:** `https://<SKY_DOMAIN>/`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah/cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal, JavaScript hanya untuk tombol salin.
+- **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap 6 jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis. Matikan dengan `SKY_UPDATE_CHECK=off`.
 - **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
 - **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
 

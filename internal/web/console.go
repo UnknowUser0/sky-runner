@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/update"
 )
 
 // Admin adalah operasi yang dipakai konsol web (Store asli, atau fake di test).
@@ -77,6 +78,46 @@ var funcs = template.FuncMap{
 	"tone":   tone,
 	"clock":  func(t *time.Time) string { return clock(t) },
 	"clockv": func(t time.Time) string { return clock(&t) },
+	"notes":  renderNotes,
+}
+
+// renderNotes mengubah catatan rilis (markdown dari GitHub) menjadi HTML
+// sederhana: judul, daftar, dan paragraf. Semua teks di-escape dulu; tidak ada
+// tautan atau HTML dari sumber yang diteruskan, jadi aman ditampilkan.
+func renderNotes(md string) template.HTML {
+	if len(md) > 20000 {
+		md = md[:20000] + "\n…"
+	}
+	var b strings.Builder
+	inList := false
+	closeList := func() {
+		if inList {
+			b.WriteString("</ul>")
+			inList = false
+		}
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		t = strings.ReplaceAll(t, "**", "")
+		switch {
+		case t == "":
+			closeList()
+		case strings.HasPrefix(t, "#"):
+			closeList()
+			b.WriteString("<h4>" + template.HTMLEscapeString(strings.TrimSpace(strings.TrimLeft(t, "#"))) + "</h4>")
+		case strings.HasPrefix(t, "- "), strings.HasPrefix(t, "* "):
+			if !inList {
+				b.WriteString("<ul>")
+				inList = true
+			}
+			b.WriteString("<li>" + template.HTMLEscapeString(t[2:]) + "</li>")
+		default:
+			closeList()
+			b.WriteString("<p>" + template.HTMLEscapeString(t) + "</p>")
+		}
+	}
+	closeList()
+	return template.HTML(b.String()) // aman: semua isi sudah di-escape di atas
 }
 
 // tone memetakan status ke warna pill.
@@ -113,7 +154,7 @@ func humanDur(d time.Duration) string {
 
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, p := range []string{"login", "overview", "jobs", "job", "hosts", "host_new", "host_revoke", "tenants"} {
+	for _, p := range []string{"login", "overview", "jobs", "job", "hosts", "host_new", "host_revoke", "tenants", "updates"} {
 		m[p] = template.Must(template.New(p).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+p+".html"))
 	}
 	return m
@@ -134,7 +175,9 @@ type Console struct {
 	Log      *slog.Logger
 	// LoginLimit membungkus POST /login (rate limit per IP); nil = tanpa batas.
 	LoginLimit func(http.Handler) http.Handler
-	now        func() time.Time
+	// Updates memberi status pemeriksaan rilis terbaru; nil = cek update mati.
+	Updates func() update.Status
+	now     func() time.Time
 }
 
 // Register memasang semua route konsol di mux.
@@ -156,6 +199,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("GET /hosts/{id}/revoke", c.page(c.hostRevokeConfirm))
 	mux.Handle("POST /hosts/{id}/revoke", c.action(c.hostRevoke))
 	mux.Handle("GET /tenants", c.page(c.tenants))
+	mux.Handle("GET /updates", c.page(c.updates))
 	mux.Handle("POST /tenants/{id}", c.action(c.tenantUpdate))
 	mux.Handle("GET /dashboard", http.RedirectHandler("/", http.StatusMovedPermanently)) // alamat lama
 }
@@ -290,6 +334,9 @@ type view struct {
 	Next    string
 	Refresh int
 	Data    any
+	Update  update.Status
+	// UpdateOn: pemeriksaan update aktif (halaman /updates menampilkan status).
+	UpdateOn bool
 }
 
 type pageFunc func(ctx context.Context, r *http.Request) (string, view, error)
@@ -345,6 +392,9 @@ func noticeText(code string) string {
 
 func (c *Console) render(w http.ResponseWriter, name string, v view) {
 	v.Version = c.Version
+	if c.Updates != nil {
+		v.Update, v.UpdateOn = c.Updates(), true
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -516,4 +566,8 @@ func (c *Console) tenantUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Log.Info("tenant diperbarui lewat konsol", "tenant", id)
 	http.Redirect(w, r, "/tenants?ok=tenant#t"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func (c *Console) updates(ctx context.Context, r *http.Request) (string, view, error) {
+	return "updates", view{Title: "Pembaruan", Nav: "updates"}, nil
 }

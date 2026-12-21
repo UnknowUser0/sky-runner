@@ -1,0 +1,12 @@
+{{define "content"}}
+<div class="page-head"><h1>Versi dan pembaruan</h1></div>
+{{if .UpdateOn}}
+<section class="card update-card">
+  {{if .Update.Available}}<p class="update-banner">Versi {{.Update.Latest.Version}} tersedia.</p>{{else if .Update.Latest}}<p class="muted">Kamu sudah memakai versi terbaru.</p>{{end}}
+  {{template "updatebody" .Update}}
+</section>
+<p class="muted small">Control plane mengecek rilis terbaru di GitHub tiap 6 jam. Matikan dengan <code>SKY_UPDATE_CHECK=off</code> di <code>.env</code>.</p>
+{{else}}
+<section class="card"><p>Pemeriksaan pembaruan dimatikan (<code>SKY_UPDATE_CHECK=off</code>). Versi terpasang: <code>{{.Version}}</code>.</p></section>
+{{end}}
+{{end}}

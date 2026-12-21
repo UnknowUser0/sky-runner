@@ -178,3 +178,23 @@ label.check input { width: auto; }
 .error { color: var(--bad); }
 .warn-text { color: var(--wait); }
 .danger-zone { border-color: rgba(242, 100, 110, 0.45); max-width: 680px; }
+
+/* Pembaruan */
+.update-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 500; color: #fff;
+  background: linear-gradient(90deg, var(--accent), #6d4fe0); border-radius: 999px; padding: 4px 12px; }
+.update-pill:hover { text-decoration: none; filter: brightness(1.1); }
+.update-pill i { width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); }
+a.ver { color: var(--muted); }
+a.ver:hover { color: var(--text); text-decoration: none; border-color: var(--muted); }
+.modal { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-2); border-radius: var(--radius); padding: 20px 22px; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6); }
+.modal::backdrop { background: rgba(5, 4, 9, 0.7); backdrop-filter: blur(2px); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.modal-head h2 { margin: 0; font-size: 17px; }
+.notes-title { font-size: 14px; margin: 18px 0 6px; }
+.notes { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; max-height: 320px; overflow: auto; }
+.notes h4 { margin: 10px 0 4px; font-size: 13px; }
+.notes ul { margin: 4px 0; padding-left: 18px; }
+.notes p { margin: 4px 0; }
+.update-banner { color: var(--accent-hi); font-weight: 600; margin-top: 0; }
+.update-card { max-width: 760px; }

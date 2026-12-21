@@ -1,5 +1,14 @@
-// Satu-satunya JavaScript konsol: tombol salin dan submit otomatis filter.
+// JavaScript konsol: tombol salin, modal pembaruan, dan submit otomatis filter.
 // Halaman tetap bisa dipakai tanpa JavaScript.
+// Widget pembaruan membuka modal; tanpa JavaScript tautannya ke halaman /updates.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-dialog]");
+  const d = a && document.getElementById(a.dataset.dialog);
+  if (d && d.showModal) {
+    e.preventDefault();
+    d.showModal();
+  }
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-copy]");
   if (!b) return;

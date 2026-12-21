@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/update"
 )
 
 type fakeReader struct{}
@@ -218,5 +219,52 @@ func TestConsoleSessionAndDisabled(t *testing.T) {
 		if w := c.do("GET", p, nil, nil); w.Code != 404 {
 			t.Errorf("konsol mati, %s = %d", p, w.Code)
 		}
+	}
+}
+
+func TestConsoleUpdateWidget(t *testing.T) {
+	a := &fakeAdmin{}
+	mux := http.NewServeMux()
+	st := update.Status{Current: "v0.2.0", Available: true, CheckedAt: time.Now(), Latest: &update.Release{
+		Version: "v0.3.0", Name: "sky-runner v0.3.0", URL: "https://github.com/o/r/releases/tag/v0.3.0",
+		Notes: "## Yang baru\n- konsol <script>alert(1)</script>\n- **agent** lebih cepat\nTerima kasih",
+	}}
+	(&Console{A: a, Password: "p", Version: "v0.2.0", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Updates: func() update.Status { return st }}).Register(mux)
+	c := &client{t: t, h: mux}
+	c.do("POST", "/login", url.Values{"password": {"p"}}, nil)
+
+	body := c.do("GET", "/", nil, nil).Body.String()
+	for _, want := range []string{"Update tersedia · v0.3.0", `<dialog id="update-dialog"`, "<h4>Yang baru</h4>", "<li>agent lebih cepat</li>", "git checkout v0.3.0"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ringkasan tidak memuat %q", want)
+		}
+	}
+	if strings.Contains(body, "<script>alert") {
+		t.Fatal("catatan rilis tidak di-escape")
+	}
+	if b := c.do("GET", "/updates", nil, nil).Body.String(); !strings.Contains(b, "Versi v0.3.0 tersedia") {
+		t.Error("halaman /updates tidak menampilkan versi baru")
+	}
+
+	st.Available = false
+	if b := c.do("GET", "/", nil, nil).Body.String(); strings.Contains(b, "Update tersedia") || strings.Contains(b, "update-dialog") {
+		t.Error("widget muncul padahal tidak ada pembaruan")
+	}
+
+	off, _ := newConsole(t, "p")
+	off.do("POST", "/login", url.Values{"password": {"p"}}, nil)
+	if b := off.do("GET", "/updates", nil, nil).Body.String(); !strings.Contains(b, "dimatikan") {
+		t.Error("tanpa checker, /updates harus bilang dimatikan")
+	}
+}
+
+func TestMetricsUpdateGauge(t *testing.T) {
+	w := httptest.NewRecorder()
+	m := &Metrics{R: fakeReader{}, Version: "v1", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Update: func() update.Status { return update.Status{Available: true} }}
+	m.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(w.Body.String(), "sky_runner_update_available 1") {
+		t.Fatal("gauge pembaruan hilang")
 	}
 }

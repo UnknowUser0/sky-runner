@@ -27,9 +27,12 @@ type Controller struct {
 	// versi rilis controller; URL boleh memuat {version}.
 	BaseImageVersion string
 	BaseImageURL     string
-	DatabaseURL      Secret // berisi password, jadi diperlakukan sebagai secret
-	LabelsFile       string
-	LogLevel         string
+	// Cek rilis terbaru di GitHub untuk pemberitahuan di konsol (SKY_UPDATE_CHECK=off mematikan).
+	UpdateCheck bool
+	UpdateRepo  string
+	DatabaseURL Secret // berisi password, jadi diperlakukan sebagai secret
+	LabelsFile  string
+	LogLevel    string
 
 	GitHubAppID      int64
 	GitHubAPIURL     string
@@ -49,6 +52,8 @@ func LoadController() (*Controller, error) {
 		LabelsFile:       env("SKY_LABELS_FILE", "/etc/sky-runner/labels.yaml"),
 		AgentBinary:      env("SKY_AGENT_BINARY", "/sky-agent"),
 		BaseImageVersion: os.Getenv("SKY_BASE_IMAGE_VERSION"),
+		UpdateCheck:      !strings.EqualFold(os.Getenv("SKY_UPDATE_CHECK"), "off"),
+		UpdateRepo:       env("SKY_UPDATE_REPO", "UnknowUser0/sky-runner"),
 		BaseImageURL:     env("SKY_BASE_IMAGE_URL", "https://github.com/UnknowUser0/sky-runner/releases/download/{version}"),
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
 		GitHubAPIURL:     strings.TrimRight(env("GITHUB_API_URL", "https://api.github.com"), "/"),

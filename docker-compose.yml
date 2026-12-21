@@ -41,6 +41,8 @@ services:
     environment:
       # Base image VM yang diunduh setiap host agent; kosong = ikut versi rilis controller.
       SKY_BASE_IMAGE_VERSION: ${SKY_BASE_IMAGE_VERSION:-}
+      # Cek rilis terbaru di GitHub tiap 6 jam untuk pemberitahuan di konsol; "off" mematikan.
+      SKY_UPDATE_CHECK: ${SKY_UPDATE_CHECK:-on}
       SKY_BASE_IMAGE_URL: ${SKY_BASE_IMAGE_URL:-https://github.com/UnknowUser0/sky-runner/releases/download/{version}}
       GITHUB_APP_ID: ${GITHUB_APP_ID:?isi GITHUB_APP_ID di .env}
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
