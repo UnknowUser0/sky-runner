@@ -35,7 +35,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 ## Operasional
 
 - **Restart agent menghentikan semua VM di host itu.** VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
-- **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru.
+- **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru. Host agent butuh akses keluar ke lokasi base image (default github.com).
 - **Satu controller.** Rate limit dan long-poll berada di memori satu proses (ditandai `ponytail:` di kode). Multi-replika controller belum didukung.
 - **Log konsol VM** dibatasi 16 MiB per VM dan dihapus setelah 7 hari; output job yang sebenarnya ada di GitHub.
 - **Ubuntu 24.04 (kernel 6.8)** bukan host kernel yang divalidasi Firecracker. Debian 12 (6.1) disarankan untuk produksi.

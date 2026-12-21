@@ -50,18 +50,18 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh 
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Build base image pertama (langkah 2) mengompilasi kernel dan butuh waktu.
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
 
 ```bash
 # Mesin control plane (tanpa KVM):
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
 cp .env.example .env && nano .env                                    # 1. domain, email ACME, GitHub App ID
-sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # 2. Docker, secret, control plane, base image VM
+sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # 2. Docker, secret, control plane
 # 3. buka https://<domain>/ → Host → Tambah host, salin perintahnya
 
 # Mesin agent (ber-KVM, tanpa Docker):
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-sudo ./scripts/install-agent.sh --controller https://<domain> --join <token>   # 4. paket, Firecracker, agent
+sudo ./scripts/install-agent.sh --controller https://<domain> --join <token>   # 4. paket, Firecracker, agent; agent lalu mengunduh base image VM
 ```
 
 Panduan lengkap (GitHub App, DNS/TLS, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
@@ -107,6 +107,7 @@ sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
 - **Konsol web:** `https://<SKY_DOMAIN>/`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah/cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal, JavaScript hanya untuk tombol salin.
+- **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap 6 jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis. Matikan dengan `SKY_UPDATE_CHECK=off`.
 - **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
 - **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
 
@@ -130,7 +131,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, run lama dibatalkan, timeout 15 menit, tanpa build image guest. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
+Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: membangun image controller ke GHCR serta `sky-agent` dan base image VM sebagai aset GitHub Release, lengkap dengan checksum dan attestation. CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, run lama dibatalkan, timeout 15 menit, tanpa build image guest. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 

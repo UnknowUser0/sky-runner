@@ -7,19 +7,17 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Artifacts menyajikan binary sky-agent dan base image VM ke host agent, supaya
-// host agent tidak butuh Docker atau toolchain build. Control plane yang
-// membangun semuanya (image controller memuat sky-agent; image-builder menulis
-// kernel + rootfs ke direktori yang di-mount read-only ke controller).
+// Artifacts menyajikan binary sky-agent ke installer host agent, supaya host
+// agent tidak butuh Docker atau toolchain build, dan versi agent selalu sama
+// dengan controller. Base image VM TIDAK lewat sini: setiap agent mengunduhnya
+// sendiri dari rilis (lihat BaseImage).
 type Artifacts struct {
 	AgentBinary string // path sky-agent di dalam image controller
-	ImagesDir   string // berisi vmlinux, rootfs.ext4, software-list.txt
 
 	mu    sync.Mutex
 	cache map[string]fileSum
@@ -39,24 +37,16 @@ type ArtifactInfo struct {
 }
 
 // Nama yang boleh diunduh; allowlist sekaligus mencegah path traversal.
-var artifactNames = []string{"sky-agent", "vmlinux", "rootfs.ext4", "software-list.txt"}
+var artifactNames = []string{"sky-agent"}
 
 func (a *Artifacts) path(name string) string {
 	if name == "sky-agent" {
 		return a.AgentBinary
 	}
-	for _, n := range artifactNames[1:] {
-		if n == name {
-			return filepath.Join(a.ImagesDir, name)
-		}
-	}
 	return ""
 }
 
 // sum menghitung sha256 sekali per versi file (ukuran + mtime).
-// ponytail: hash dihitung di bawah satu mutex; rootfs beberapa GB butuh
-// beberapa detik pada request pertama setelah rebuild -> hitung di image-builder
-// dan simpan sebagai file .sha256 bila ini terasa lambat.
 func (a *Artifacts) sum(name string) (ArtifactInfo, error) {
 	p := a.path(name)
 	if p == "" {
@@ -118,7 +108,7 @@ func (a *API) artifactManifest(w http.ResponseWriter, r *http.Request) {
 	for _, n := range artifactNames {
 		info, err := a.Artifacts.sum(n)
 		if errors.Is(err, os.ErrNotExist) {
-			continue // mis. base image belum dibangun
+			continue
 		}
 		if err != nil {
 			a.Log.Error("manifest artefak", "name", n, "err", err)
@@ -148,11 +138,23 @@ func (a *API) artifactFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	// Rootfs berukuran GB: longgarkan write timeout server khusus untuk unduhan ini.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Hour))
+	// Longgarkan write timeout server untuk unduhan biner (puluhan MB, link lambat).
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Sky-SHA256", info.SHA256)
 	w.Header().Set("Cache-Control", "no-store")
 	fi, _ := f.Stat()
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// BaseImage adalah versi base image VM yang harus dipakai semua host agent.
+type BaseImage struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+}
+
+// baseImage memberi tahu agent versi base image dan lokasi unduhannya. Agent
+// mengunduh sendiri dan menyimpannya; unduhan hanya terjadi bila versi berubah.
+func (a *API) baseImage(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.Base)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/update"
 )
 
 // Reader adalah query baca yang dibutuhkan (diganti fake di test).
@@ -29,6 +30,7 @@ type Metrics struct {
 	R       Reader
 	Version string
 	Log     *slog.Logger
+	Update  func() update.Status // nil = cek pembaruan mati
 }
 
 func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +50,13 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	writeMetrics(w, m.Version, o, tenants)
+	if m.Update != nil {
+		v := 0
+		if m.Update().Available {
+			v = 1
+		}
+		fmt.Fprintf(w, "# HELP sky_runner_update_available 1 bila ada rilis sky-runner yang lebih baru.\n# TYPE sky_runner_update_available gauge\nsky_runner_update_available %d\n", v)
+	}
 }
 
 func writeMetrics(w io.Writer, version string, o *store.Overview, tenants []store.TenantRow) {

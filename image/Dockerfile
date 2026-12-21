@@ -102,9 +102,14 @@ RUN rc=0; e2fsck -fy /rootfs.ext4 >/dev/null || rc=$?; [ "$rc" -le 1 ]
 RUN resize2fs -M /rootfs.ext4 >/dev/null && chmod 0444 /rootfs.ext4
 
 # --- target yang dijalankan compose ----------------------------------------
+# Artefak saja, untuk diekspor CI rilis:
+#   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
+FROM scratch AS artifacts
+COPY --from=kernel /build/vmlinux /vmlinux
+COPY --from=ext4 /rootfs.ext4 /rootfs.ext4
+COPY --from=rootfs /etc/sky-runner/software-list.txt /software-list.txt
+
 FROM busybox:1.38.0 AS image-builder
-COPY --from=kernel /build/vmlinux /artifacts/vmlinux
-COPY --from=ext4 /rootfs.ext4 /artifacts/rootfs.ext4
-COPY --from=rootfs /etc/sky-runner/software-list.txt /artifacts/software-list.txt
+COPY --from=artifacts / /artifacts/
 COPY image/install-artifacts.sh /install-artifacts.sh
 ENTRYPOINT ["/bin/sh", "/install-artifacts.sh"]

@@ -24,6 +24,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/update"
 	"github.com/UnknowUser0/sky-runner/internal/web"
 	"github.com/UnknowUser0/sky-runner/internal/webhook"
 )
@@ -172,13 +173,23 @@ func serve() error {
 	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
 	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
-	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary, ImagesDir: cfg.ArtifactsDir}
-	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
+	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version)
+	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
+	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
+	var updates func() update.Status
+	if cfg.UpdateCheck {
+		chk := &update.Checker{Repo: cfg.UpdateRepo, Current: version, HTTP: &http.Client{Timeout: 30 * time.Second},
+			Interval: 6 * time.Hour, Log: log}
+		go chk.Run(ctx)
+		updates = chk.Status
+	}
 	// /metrics hanya untuk Prometheus di jaringan Compose (Caddy memblokirnya dari luar).
-	mux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log})
+	mux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// Konsol web control plane (login password admin); mati bila secret password kosong.
 	(&web.Console{A: st, Password: cfg.DashboardPassword.Reveal(), Version: version, Log: log,
-		LoginLimit: httpx.NewLimiter(10, time.Minute).Wrap}).Register(mux)
+		LoginLimit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates}).Register(mux)
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
@@ -278,4 +289,21 @@ func hostCmd(args []string) error {
 	}
 	fmt.Println(tok) // satu baris saja, supaya bisa dipakai di $(...)
 	return nil
+}
+
+// baseImage menentukan versi base image yang diminta dari agent: SKY_BASE_IMAGE_VERSION
+// bila diisi, selain itu versi rilis controller ini (tag vX.Y.Z). Build dev tanpa
+// versi eksplisit tidak mengatur base image (agent memakai image lokal).
+func baseImage(explicit, urlTmpl, controllerVersion string) agentapi.BaseImage {
+	v := explicit
+	if v == "" && controllerVersion != "" && !strings.Contains(controllerVersion, "dev") {
+		v = controllerVersion
+		if c := v[0]; c >= '0' && c <= '9' {
+			v = "v" + v // SKY_VERSION ditulis tanpa "v", tag rilis memakai "v"
+		}
+	}
+	if v == "" {
+		return agentapi.BaseImage{}
+	}
+	return agentapi.BaseImage{Version: v, URL: strings.ReplaceAll(urlTmpl, "{version}", v)}
 }

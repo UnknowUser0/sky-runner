@@ -6,24 +6,25 @@
 #   sudo ./scripts/install-controller.sh /path/ke/github-app.private-key.pem
 #   sudo ./scripts/install-controller.sh               # jalankan ulang / upgrade
 #
-# Opsi: --no-image   jangan bangun base image VM (kernel + rootfs) sekarang
+# Opsi: --build   bangun image controller di mesin ini, bukan pull dari GHCR
 #
 # Yang dilakukan:
 #   1. memasang Docker Engine + Compose plugin dari repo resmi Docker (bila belum ada)
 #   2. preflight --role controller
 #   3. membuat .env dari .env.example bila belum ada, lalu memeriksa isinya
 #   4. membuat secret (scripts/init-secrets.sh)
-#   5. docker compose up (menunggu semua service healthy)
-#   6. membangun base image VM untuk diunduh host agent (lama: kompilasi kernel)
+#   5. pull image controller dari GHCR (versi SKY_VERSION) lalu docker compose up
+#
+# Base image VM tidak disimpan di sini: setiap host agent mengunduhnya sendiri.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 REPO=$PWD
 
-PEM=; BUILD_IMAGE=1
+PEM=; BUILD_CONTROLLER=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --no-image) BUILD_IMAGE=0; shift ;;
+    --build) BUILD_CONTROLLER=1; shift ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     -*) echo "argumen tidak dikenal: $1" >&2; exit 2 ;;
     *) PEM=$1; shift ;;
@@ -95,30 +96,27 @@ else
 fi
 
 # --- 5. control plane --------------------------------------------------------
-echo "== docker compose up"
-docker compose up -d --build --wait
+VERSION=$(sed -n 's/^SKY_VERSION=//p' .env | tail -1 | tr -d '"')
+echo "== image controller ($VERSION)"
+if [[ $BUILD_CONTROLLER -eq 1 || -z $VERSION || $VERSION == *dev* ]]; then
+  docker compose build controller
+elif ! docker compose pull controller; then
+  echo "Image controller $VERSION belum ada di registry; membangun di mesin ini."
+  docker compose build controller
+fi
+docker compose up -d --wait
 docker compose ps
 docker compose exec -T controller /sky-runner doctor || true # FAIL "host agent" wajar sebelum agent dipasang
-
-# --- 6. base image VM --------------------------------------------------------
-if [[ $BUILD_IMAGE -eq 1 ]]; then
-  echo "== base image VM (kernel + rootfs); build pertama mengompilasi kernel dan butuh waktu"
-  docker compose --profile build build image-builder
-  docker compose --profile build run --rm image-builder
-else
-  echo "Base image dilewati (--no-image). Host agent butuh image ini; bangun nanti dengan:"
-  echo "  docker compose --profile build run --rm image-builder"
-fi
 
 domain=$(sed -n 's/^SKY_DOMAIN=//p' .env | tail -1 | tr -d '"')
 cat <<EOF
 
 Control plane siap di https://$domain
 Webhook GitHub App: https://$domain/webhook
-Dashboard:          https://$domain/dashboard (user admin, password: sudo cat $REPO/secrets/dashboard_password)
+Konsol web:         https://$domain/ (password: sudo cat $REPO/secrets/dashboard_password)
 
-Pasang host agent di mesin ber-KVM (token berlaku 1 jam, sekali pakai):
-  docker compose exec controller /sky-runner host join-token
+Pasang host agent di mesin ber-KVM: buka konsol web > Host > Tambah host, atau
+  docker compose exec controller /sky-runner host join-token   # sekali pakai, 1 jam
   # di mesin agent:
   git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
   sudo ./scripts/install-agent.sh --controller https://$domain --join <token>

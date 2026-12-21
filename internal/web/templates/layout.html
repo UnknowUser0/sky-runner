@@ -16,7 +16,10 @@
     <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="22" height="22"><span>sky-runner</span></a>
     <span class="crumb">/ control plane</span>
     <span class="spacer"></span>
-    {{if .Version}}<span class="ver">{{.Version}}</span>{{end}}
+    {{if and .UpdateOn .Update.Available}}
+    <a class="update-pill" href="/updates" data-dialog="update-dialog"><i aria-hidden="true"></i>Update tersedia · {{.Update.Latest.Version}}</a>
+    {{end}}
+    {{if .Version}}<a class="ver" href="/updates" title="Versi dan pembaruan">{{.Version}}</a>{{end}}
     <form method="post" action="/logout"><button class="btn ghost sm" type="submit">Keluar</button></form>
   </div>
   <nav class="tabs" aria-label="Navigasi utama">
@@ -31,6 +34,15 @@
 {{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
 {{template "content" .}}
 </main>
+{{if and .Nav .UpdateOn .Update.Available}}
+<dialog id="update-dialog" class="modal" aria-labelledby="update-title">
+  <div class="modal-head">
+    <h2 id="update-title">Pembaruan tersedia</h2>
+    <form method="dialog"><button class="btn ghost sm" type="submit" aria-label="Tutup">Tutup</button></form>
+  </div>
+  {{template "updatebody" .Update}}
+</dialog>
+{{end}}
 </body>
 </html>{{end}}
 
@@ -49,4 +61,26 @@
   <td class="muted">{{since .QueuedAt}}</td>
 </tr>{{else}}<tr><td colspan="6" class="muted">Belum ada job.</td></tr>{{end}}
 </tbody></table></div>
+{{end}}
+
+{{define "updatebody"}}
+<dl class="facts compact">
+  <div><dt>Versi terpasang</dt><dd><code>{{.Current}}</code></dd></div>
+  <div><dt>Versi terbaru</dt><dd>{{if .Latest}}<code>{{.Latest.Version}}</code>{{else}}-{{end}}</dd></div>
+  {{if .Latest}}<div><dt>Dirilis</dt><dd>{{clockv .Latest.PublishedAt}}</dd></div>{{end}}
+  <div><dt>Dicek</dt><dd>{{if .CheckedAt.IsZero}}belum{{else}}{{since .CheckedAt}}{{end}}</dd></div>
+</dl>
+{{if .Latest}}
+<h3 class="notes-title">{{if .Latest.Name}}{{.Latest.Name}}{{else}}{{.Latest.Version}}{{end}}</h3>
+<div class="notes">{{if .Latest.Notes}}{{notes .Latest.Notes}}{{else}}<p class="muted">Rilis ini tidak punya catatan perubahan.</p>{{end}}</div>
+<p><a href="{{.Latest.URL}}" rel="noopener noreferrer" target="_blank">Buka halaman rilis di GitHub</a></p>
+{{if .Available}}
+<h3 class="notes-title">Cara memperbarui</h3>
+<div class="cmd"><pre id="upgrade-cmd">git fetch --tags &amp;&amp; git checkout {{.Latest.Version}}
+# ubah SKY_VERSION di .env menjadi versi baru (tanpa "v")
+sudo ./scripts/install-controller.sh</pre><button class="btn sm" type="button" data-copy="upgrade-cmd">Salin</button></div>
+<p class="muted small">Backup database dulu (docs/operations.md §2). Host agent mengunduh base image versi baru sendiri dalam 10 menit; perbarui binary agent dengan <code>sudo ./scripts/install-agent.sh</code> di tiap host.</p>
+{{end}}
+{{end}}
+{{if .Err}}<p class="warn-text small">Pemeriksaan terakhir gagal: {{.Err}}</p>{{end}}
 {{end}}

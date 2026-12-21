@@ -21,12 +21,18 @@ func (Secret) GoString() string { return "[REDACTED]" }
 // Controller adalah konfigurasi proses `sky-runner serve`.
 type Controller struct {
 	ListenAddr string
-	// Artefak yang diunduh installer host agent (lihat agentapi.Artifacts).
-	AgentBinary  string
-	ArtifactsDir string
-	DatabaseURL  Secret // berisi password, jadi diperlakukan sebagai secret
-	LabelsFile   string
-	LogLevel     string
+	// sky-agent yang diunduh installer host agent (lihat agentapi.Artifacts).
+	AgentBinary string
+	// Base image VM yang diunduh setiap host agent sendiri. Versi kosong = ikut
+	// versi rilis controller; URL boleh memuat {version}.
+	BaseImageVersion string
+	BaseImageURL     string
+	// Cek rilis terbaru di GitHub untuk pemberitahuan di konsol (SKY_UPDATE_CHECK=off mematikan).
+	UpdateCheck bool
+	UpdateRepo  string
+	DatabaseURL Secret // berisi password, jadi diperlakukan sebagai secret
+	LabelsFile  string
+	LogLevel    string
 
 	GitHubAppID      int64
 	GitHubAPIURL     string
@@ -45,7 +51,10 @@ func LoadController() (*Controller, error) {
 		ListenAddr:       env("SKY_LISTEN_ADDR", ":8080"),
 		LabelsFile:       env("SKY_LABELS_FILE", "/etc/sky-runner/labels.yaml"),
 		AgentBinary:      env("SKY_AGENT_BINARY", "/sky-agent"),
-		ArtifactsDir:     env("SKY_ARTIFACTS_DIR", "/artifacts/images"),
+		BaseImageVersion: os.Getenv("SKY_BASE_IMAGE_VERSION"),
+		UpdateCheck:      !strings.EqualFold(os.Getenv("SKY_UPDATE_CHECK"), "off"),
+		UpdateRepo:       env("SKY_UPDATE_REPO", "UnknowUser0/sky-runner"),
+		BaseImageURL:     env("SKY_BASE_IMAGE_URL", "https://github.com/UnknowUser0/sky-runner/releases/download/{version}"),
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
 		GitHubAPIURL:     strings.TrimRight(env("GITHUB_API_URL", "https://api.github.com"), "/"),
 		GitHubAPIVersion: env("GITHUB_API_VERSION", "2026-03-10"), // perlu dicek ulang tiap rilis

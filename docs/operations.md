@@ -95,17 +95,15 @@ Data yang hilang di antara backup dan restore tidak fatal: job yang sedang berja
 
 ## 3. Upgrade
 
-Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu, terakhir base image.
+Konsol web memberi tahu bila ada rilis baru (widget "Update tersedia" di bilah atas, atau halaman `/updates`), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu. Base image ikut berganti dengan sendirinya.
 
 ### 3.1 Control plane
 
 ```bash
 docker compose exec -T postgres pg_dump -U skyrunner -Fc skyrunner > /var/backups/sky-runner-pre-upgrade.dump
-git fetch --tags && git checkout <versi-baru>
-# naikkan SKY_VERSION di .env ke versi baru
-docker compose build controller
-docker compose up -d
-sky doctor
+git fetch --tags && git checkout v<versi-baru>
+# ubah SKY_VERSION di .env ke versi baru (tanpa "v")
+sudo ./scripts/install-controller.sh    # pull image controller versi itu
 ```
 
 Migrasi database berjalan otomatis saat controller start dan **hanya maju**. Controller memakai advisory lock, jadi aman bila ter-restart di tengah migrasi.
@@ -125,14 +123,9 @@ sudo ./scripts/check-host-clean.sh   # setelah semua VM selesai
 
 ### 3.3 Base image (kernel + rootfs)
 
-```bash
-docker compose --profile build build image-builder
-docker compose --profile build run --rm image-builder
-```
+Versi base image ikut versi rilis controller (atau `SKY_BASE_IMAGE_VERSION` bila diisi). Setiap host agent mengecek versi itu tiap 10 menit, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/.version`.
 
-VM yang sedang berjalan tidak terpengaruh. VM baru memakai image baru. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`.
-
-Image dibangun di mesin control plane. Host agent mengunduhnya dari controller: jalankan `sudo ./scripts/install-agent.sh` (tanpa `--join`) di setiap host agent; hanya file yang berubah yang diunduh.
+Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-mesin-tanpa-kvm).
 
 ## 4. Rollback
 
@@ -140,7 +133,7 @@ Image dibangun di mesin control plane. Host agent mengunduhnya dari controller: 
 |---|---|
 | Controller | `git checkout <versi-lama>`, set `SKY_VERSION` lama, `docker compose build controller && docker compose up -d`. **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
 | Host agent | `sudo ./scripts/install-agent.sh --rollback` (memakai binary `.prev` dari install sebelumnya). |
-| Base image | di `/var/lib/sky-runner/images`: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4`. Hanya satu versi sebelumnya yang disimpan. |
+| Base image | set `SKY_BASE_IMAGE_VERSION` ke versi lama di `.env` control plane, lalu `docker compose up -d controller`; agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
 | Label | edit `config/labels.yaml`, lalu `docker compose kill -s HUP controller`. |
 
 ## 5. Kapasitas
@@ -225,7 +218,7 @@ du -sh /var/lib/sky-runner/{images,jailer,logs}
 
 - `jailer/` besar: ada VM yatim atau VM yang tidak sempat dibersihkan; lihat runbook VM yatim.
 - `logs/` besar: hapus log lama (`find /var/lib/sky-runner/logs -mtime +1 -delete`). Log per VM dibatasi 16 MiB.
-- Cache build Docker di host controller (image-builder): `docker builder prune`.
+- `images/` menyimpan versi aktif dan satu versi sebelumnya (`*.prev`); hapus `*.prev` bila ruang sangat sempit.
 - Naikkan `SKY_RESERVED_DISK_GIB` supaya scheduler menyisakan lebih banyak ruang.
 
 ### Rate limit API GitHub
@@ -254,4 +247,5 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 4. Cek ulang versi yang dipin: image Postgres, Caddy, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
-7. Tag dan rilis di GitHub; naikkan `SKY_VERSION` contoh di `.env.example`.
+7. Naikkan `SKY_VERSION` di `.env.example`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `release` membangun image controller (GHCR), `sky-agent`, dan base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation), lalu membuat GitHub Release. Host agent mengunduh base image langsung dari rilis ini. Build kernel di runner GitHub butuh waktu; batas job 120 menit.
+8. Setelah rilis jadi, cek `gh attestation verify` pada image dan satu aset, lalu uji `install-controller.sh` di mesin bersih.

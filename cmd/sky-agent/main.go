@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
 	"github.com/UnknowUser0/sky-runner/internal/vm"
@@ -229,8 +231,17 @@ func runAgent() error {
 	defer stop()
 	log.Info("agent berjalan", "host", cred.HostID, "controller", cred.ControllerURL, "uplink", uplink,
 		"vcpu", total.VCPU, "memory_mib", total.MemoryMiB, "disk_gib", total.DiskGiB, "cgroup", cgParent)
+	ctrl := agent.NewHTTPClient(cred.ControllerURL, cred.HostToken)
+	// Base image diunduh agent sendiri dari rilis, sekali per versi; claim job
+	// baru dimulai setelah image siap.
+	keep := &agent.KeepBaseImage{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
+		Dir: filepath.Join(stateDir(), "images"), Interval: 10 * time.Minute, Log: log}
+	if err := keep.Ready(ctx); err != nil {
+		return err
+	}
+	go keep.Loop(ctx)
 	m := &agent.Manager{
-		Ctrl:    agent.NewHTTPClient(cred.ControllerURL, cred.HostToken),
+		Ctrl:    ctrl,
 		RT:      rt,
 		Log:     log,
 		Total:   total,

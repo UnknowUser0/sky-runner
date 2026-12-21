@@ -117,8 +117,12 @@ sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem
 2. preflight `--role controller`;
 3. memeriksa `.env` (berhenti dan memberi tahu bila `SKY_DOMAIN`, `ACME_EMAIL`, atau `GITHUB_APP_ID` kosong);
 4. membuat secret (`init-secrets.sh`, mode 0400);
-5. `docker compose up --wait` dan `sky-runner doctor`;
-6. membangun base image VM (kernel + rootfs) yang nanti diunduh host agent. Build pertama mengompilasi kernel, jadi butuh waktu (belasan sampai puluhan menit, bergantung CPU) dan beberapa GB ruang. Lewati dengan `--no-image` bila mau dijalankan nanti: `docker compose --profile build run --rm image-builder`.
+5. menarik image controller versi `SKY_VERSION` dari GitHub Container Registry (dibangun CI rilis), lalu `docker compose up --wait` dan `sky-runner doctor`;
+Control plane tidak menyimpan base image VM. Ia hanya memberi tahu setiap host agent versi mana yang dipakai (default: sama dengan versi rilis controller), dan agent mengunduhnya sendiri (§5b).
+
+Bila image controller versi itu belum ada di registry, atau `SKY_VERSION` berisi `dev`, skrip membangunnya di mesin ini. Opsi `--build` memaksa build lokal.
+
+Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci://ghcr.io/unknowuser0/sky-runner/controller:<versi> --repo UnknowUser0/sky-runner`, atau `gh attestation verify <file> --repo UnknowUser0/sky-runner` untuk `sky-agent`, `vmlinux`, dan `rootfs.ext4.gz` yang diunduh dari halaman rilis.
 
 `doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
 
@@ -126,7 +130,7 @@ sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem
 
 Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`.
 
-Rebuild base image (misalnya setelah mengubah `image/packages.txt` atau menaikkan versi runner): `docker compose --profile build build image-builder && docker compose --profile build run --rm image-builder`, lalu jalankan ulang `install-agent.sh` di setiap host agent.
+Base image kustom (misalnya setelah mengubah `image/packages.txt`): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam 10 menit.
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
@@ -149,12 +153,14 @@ journalctl -u sky-agent -f
 1. memasang paket yang dibutuhkan bila belum ada: `nftables`, `iproute2`, `e2fsprogs`, `curl`, `ca-certificates` (Debian/Ubuntu). `nftables.service` sengaja tidak diaktifkan, karena konfigurasi bawaannya menghapus semua aturan saat boot;
 2. menjalankan preflight `--role agent`;
 3. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
-4. mengunduh `sky-agent` dan base image VM **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
+4. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
 5. memasang unit systemd, mendaftarkan host, dan menjalankan agent.
+
+Saat start, `sky-agent` menanyakan versi base image ke control plane lalu mengunduh `vmlinux` dan `rootfs.ext4.gz` dari rilis GitHub (atau `SKY_BASE_IMAGE_URL`), memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images`. Unduhan hanya terjadi sekali per versi. Job baru diambil setelah image siap. Setiap 10 menit agent mengecek apakah versinya berubah; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
 
 Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 20) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
 
-Upgrade agent dan base image: `git pull && sudo ./scripts/install-agent.sh` (tanpa `--join`; token host dibaca dari pendaftaran sebelumnya, hanya file yang berubah yang diunduh). Rollback binary: `sudo ./scripts/install-agent.sh --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart.
+Upgrade agent: `git pull && sudo ./scripts/install-agent.sh` (tanpa `--join`; token host dibaca dari pendaftaran sebelumnya). Base image diperbarui agent sendiri saat versi di control plane berubah. Rollback binary: `sudo ./scripts/install-agent.sh --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart.
 
 Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 
@@ -224,7 +230,7 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
-| `sky-agent` gagal start: `base image belum ada` | base image belum dibangun di control plane | §5, lalu jalankan ulang `install-agent.sh` |
+| Log agent: `base image belum siap, coba lagi 30 detik` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION`/`SKY_BASE_IMAGE_*` di control plane dan koneksi keluar mesin agent |
 | `install-agent.sh`: `401` saat mengunduh artefak | join token salah, kedaluwarsa (1 jam), atau sudah dipakai | buat token baru |
 | `sky-agent`: `pindah ke cgroup leaf` | Unit tanpa `Delegate=yes` atau cgroup v1 | Pasang ulang unit dari `deploy/`; host harus cgroup v2 |
 | VM boot tetapi job tidak pernah jalan, log agent `serve_jit` timeout | Guest tidak bisa mengambil JIT lewat vsock, atau kernel guest tanpa vsock | Lihat `/var/lib/sky-runner/logs/<id>.log` (konsol guest) |
