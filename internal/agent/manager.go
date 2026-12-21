@@ -72,9 +72,11 @@ func (m *Manager) defaults() {
 	if m.LifetimeGrace == 0 {
 		m.LifetimeGrace = 15 * time.Minute
 	}
+	m.mu.Lock()
 	if m.vms == nil {
 		m.vms = map[string]*vmState{}
 	}
+	m.mu.Unlock()
 }
 
 // Run berjalan sampai ctx selesai, lalu menghancurkan semua VM yang masih hidup.
