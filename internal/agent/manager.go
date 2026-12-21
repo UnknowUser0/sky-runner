@@ -14,6 +14,7 @@ type Spec struct {
 	VCPU      int
 	MemoryMiB int
 	DiskGiB   int
+	AllowFork bool // diteruskan ke guest lewat boot args
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -137,7 +138,7 @@ func (m *Manager) claimLoop(ctx context.Context) {
 func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB}
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs}
 	m.mu.Lock()
 	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
 	m.mu.Unlock()

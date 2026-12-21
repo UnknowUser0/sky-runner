@@ -115,11 +115,14 @@ Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang 
 
 ## 5b. Pasang host agent
 
-Base image VM dibuat sekali (tahap 5, menyusul):
+Base image VM (kernel + rootfs) dibuat sekali. Build pertama mengompilasi kernel, jadi butuh waktu (bergantung CPU, umumnya belasan sampai puluhan menit) dan beberapa GB ruang untuk cache build Docker:
 
 ```bash
 docker compose --profile build run --rm image-builder
+ls -lh /var/lib/sky-runner/images        # vmlinux, rootfs.ext4, software-list.txt
 ```
+
+Rebuild (misalnya setelah mengubah `image/packages.txt` atau menaikkan versi runner): `docker compose --profile build build image-builder` lalu jalankan perintah di atas lagi. Rollback base image: salin `*.prev` menimpa file aktif; VM baru memakai versi itu.
 
 Lalu pasang agent sebagai systemd service. Skrip ini menjalankan preflight, mengunduh Firecracker + jailer (versi dipin, checksum diverifikasi), membangun `sky-agent` lewat `docker build` (tanpa Docker socket di container), memasang unit systemd, dan mendaftarkan host ke controller dengan token sekali pakai:
 

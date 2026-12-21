@@ -190,15 +190,19 @@ func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
 		return fmt.Errorf("API socket firecracker tidak muncul: %w", err)
 	}
 	return newFCAPI(sock).configureAndStart(ctx, bootConfig{
-		BootArgs: f.bootArgs(slot), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
+		BootArgs: f.bootArgs(slot, s.AllowFork), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
 	})
 }
 
-func (f *Firecracker) bootArgs(s Slot) string {
+func (f *Firecracker) bootArgs(s Slot, allowFork bool) string {
 	dns := append(append([]string{}, f.cfg.DNS...), "", "")
 	// Format ip= kernel: client:server:gw:netmask:hostname:device:autoconf:dns0:dns1
 	ip := fmt.Sprintf("ip=%s::%s:255.255.255.252::eth0:off:%s:%s", s.GuestIP, s.HostIP, dns[0], dns[1])
-	return "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/sky-guest " + ip
+	args := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/sky-guest " + ip
+	if allowFork {
+		args += " sky.allow_fork=1" // dibaca sky-guest, diteruskan ke hook job-started
+	}
+	return args
 }
 
 func (f *Firecracker) setupNetwork(id string, s Slot) error {

@@ -287,15 +287,34 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 
 ### 10.4 Guest
 
-- Kernel: dibangun dari sumber dengan config dasar guest Firecracker + opsi yang dibutuhkan Docker (cgroup v2, overlayfs, netfilter/nf_tables, bridge, veth, namespaces, seccomp). Versi target LTS 6.1 atau 6.18 yang divalidasi Firecracker (lihat ADR-0001).
-- Rootfs: Ubuntu 24.04, `actions/runner` (versi dipin), Docker Engine + buildx + compose plugin, git, curl, jq, build-essential, dan daftar paket yang tertulis di `image/packages.txt`. File `software-list.md` dihasilkan otomatis saat build.
-- Init `sky-guest` (Go, statis): mount overlay, set jaringan dari boot args, start dockerd, ambil JIT dari vsock, jalankan runner sebagai user `runner` (bukan root; runner ada di grup `docker` karena dockerd ini milik VM sendiri), lalu `poweroff -f` saat runner keluar.
+- **Kernel**: Linux 6.1 LTS (guest kernel yang divalidasi Firecracker), dibangun dari sumber dengan config guest CI Firecracker pada tag yang sama dengan binary host, ditambah fragment `image/kernel/sky-runner.config` untuk Docker (nft masquerade, xt compat, cgroup).
+- **Rootfs**: Ubuntu 24.04 (tag bertanggal), paket dari `image/packages.txt` (termasuk `docker.io`, `docker-buildx`, `docker-compose-v2`), `actions/runner` versi dipin + checksum, user `runner` (uid 1001, grup docker, sudo tanpa password). `/etc/sky-runner/software-list.txt` dibuat saat build.
+- **Init `sky-guest`** (`cmd/sky-guest`, Go statis, PID 1):
+  1. Tahap 1: mount scratch `/dev/vdb`, mount ulang rootfs `/dev/vda` read-only sebagai lower, overlayfs ke `/newroot`, bind `/scratch/docker` ke `/var/lib/docker` (overlay2 tidak bisa di atas overlayfs), `pivot_root`.
+  2. Tahap 2: mount sistem, `lo` up, `resolv.conf` dari `/proc/net/pnp` (DNS boot arg), jalankan `dockerd`, ambil JIT config lewat vsock port 7000, jalankan `run.sh --jitconfig` sebagai user `runner` dengan `ACTIONS_RUNNER_HOOK_JOB_STARTED`.
+  3. Runner keluar → `reboot` → Firecracker keluar (boot arg `reboot=k`) → agent membersihkan.
+  4. Sebagai PID 1, `sky-guest` memungut semua proses yatim (reaper).
+- **Hook `job-started`** (`image/job-started.sh`): menggagalkan job dari fork kecuali tenant `allow_fork_jobs` (diteruskan lewat boot arg `sky.allow_fork=1`).
+- Perlu dicek ulang di uji e2e: mount ulang `/dev/vda` saat ia sudah menjadi root, perilaku exit code hook job-started pada runner yang dipin, dan apakah xattr/file capability (misalnya `ping`) bertahan lewat `mkfs.ext4 -d`.
 
 ## 11. Image builder (tanpa Docker socket)
 
-`docker compose --profile build run --rm image-builder` menjalankan image yang **dibangun oleh** `docker compose build`. Rootfs dibuat sebagai stage Dockerfile (`FROM ubuntu:24.04` + instal paket), lalu stage berikutnya menyalin filesystem stage itu dan membuat image ext4 dengan `mkfs.ext4 -d <dir>` (tanpa mount, tanpa privileged). Container image-builder hanya menyalin artefak ke volume `images`. Kernel dibangun di stage terpisah dari tarball yang di-checksum.
+`image/Dockerfile`, dijalankan lewat profile Compose `build`:
 
-Docker build sudah tersedia di host karena Compose dipakai, jadi tidak perlu Docker socket di dalam container mana pun.
+```bash
+docker compose --profile build run --rm image-builder      # build (bila belum ada) + pasang
+docker compose --profile build build image-builder          # rebuild setelah mengubah image/
+```
+
+| Stage | Isi |
+|---|---|
+| `guest-init` | build `sky-guest` statis |
+| `kernel` | unduh Linux 6.1.y + checksum, config Firecracker + fragment, `make vmlinux` |
+| `rootfs` | Ubuntu 24.04 + paket + runner + `sky-guest` + hook + software-list |
+| `ext4` | `mkfs.ext4 -d` (tanpa mount, tanpa privileged), `e2fsck`, `resize2fs -M`, mode 0444 |
+| `image-builder` | busybox yang menyalin artefak ke `${SKY_STATE_DIR}/images` secara atomik, menyimpan `*.prev` |
+
+Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container yang me-mount `docker.sock`. Container `image-builder` berjalan tanpa jaringan dan hanya menyalin file.
 
 ## 12. Reconciler
 

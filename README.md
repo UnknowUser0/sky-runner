@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: dalam pengembangan (tahap 4 dari 7).** Controller dan host agent sudah ada. Guest image (tahap 5) belum ada, jadi **belum bisa menjalankan job**, dan agent belum diuji di mesin KVM nyata. Lihat [Roadmap](#roadmap).
+> **Status: dalam pengembangan (tahap 5 dari 7).** Controller, host agent, dan guest image sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -46,11 +46,11 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | Jaringan | Domain publik yang mengarah ke host, port 80 dan 443 terbuka (TLS otomatis dan webhook GitHub) |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
-Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU.
+Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Langkah 5 baru tersedia setelah tahap 5 selesai.
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Build image pertama (langkah 5) mengompilasi kernel dan butuh waktu.
 
 ```bash
 git clone <repo> sky-runner && cd sky-runner
@@ -118,9 +118,9 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 | 1 | Desain, security model, ADR | selesai |
 | 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
-| 4 | Host agent + lifecycle microVM | kode selesai, uji KVM menunggu tahap 5 |
-| 5 | Guest image + image builder | berikutnya |
-| 6 | CLI, dashboard minimal, observability | |
+| 4 | Host agent + lifecycle microVM | kode selesai |
+| 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
+| 6 | CLI, dashboard minimal, observability | berikutnya |
 | 7 | Hardening, uji isolasi, dokumentasi final, release checklist | |
 
 ## FAQ
@@ -139,7 +139,9 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 - [Security model](docs/security-model.md)
 - ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md)
 - [Instalasi](docs/install.md)
-- `docs/operations.md`, `docs/limitations.md`: menyusul
+- [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
+- [Uji e2e](test/e2e/README.md)
+- `docs/operations.md`: menyusul
 
 ## Lisensi
 

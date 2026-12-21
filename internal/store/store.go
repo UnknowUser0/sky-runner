@@ -328,6 +328,9 @@ type ClaimedVM struct {
 	MemoryMiB      int    `json:"memory_mib"`
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
+	// AllowForkJobs diteruskan ke guest: hook job-started menolak job dari fork
+	// bila false (lapis kedua kebijakan fork, security-model §7).
+	AllowForkJobs bool `json:"allow_fork_jobs"`
 }
 
 // LeaseDuration: agent wajib melaporkan "booting" sebelum lease habis.
@@ -373,8 +376,8 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			var allowed bool
 			if err := tx.QueryRow(ctx, `
 				SELECT NOT t.suspended AND (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id
-				         AND v.status NOT IN ('destroyed', 'failed')) < t.max_parallel
-				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&allowed); err != nil {
+				         AND v.status NOT IN ('destroyed', 'failed')) < t.max_parallel, t.allow_fork_jobs
+				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&allowed, &c.vm.AllowForkJobs); err != nil {
 				return err
 			}
 			if !allowed {

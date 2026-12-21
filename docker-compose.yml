@@ -1,7 +1,7 @@
 # sky-runner: control plane (Caddy + controller + Postgres).
 # Host agent TIDAK ada di sini; ia berjalan sebagai systemd service di host
-# (scripts/install-agent.sh, ADR-0003). Profile "build" (image-builder) dan
-# "monitoring" (Prometheus + Grafana) ditambahkan di tahap 5 dan 6.
+# (scripts/install-agent.sh, ADR-0003). Profile "build" berisi image-builder
+# (kernel + rootfs guest). Profile "monitoring" ditambahkan di tahap 6.
 #
 # Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
 
@@ -90,6 +90,21 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+
+  # Sekali jalan: docker compose --profile build run --rm image-builder
+  # Rebuild (mis. update runner): docker compose --profile build build image-builder
+  image-builder:
+    profiles: [build]
+    build:
+      context: .
+      dockerfile: image/Dockerfile
+      target: image-builder
+    image: sky-runner/image-builder:${SKY_VERSION:-dev}
+    volumes:
+      # Path host yang dibaca agent; harus sama dengan SKY_STATE_DIR agent.
+      - ${SKY_STATE_DIR:-/var/lib/sky-runner}/images:/out
+    network_mode: none # hanya menyalin artefak, tidak butuh jaringan
+    restart: "no"      # one-shot, jadi tanpa healthcheck
 
 secrets:
   # Dibuat oleh scripts/init-secrets.sh dengan pemilik uid container masing-masing, mode 0400.
