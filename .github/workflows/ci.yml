@@ -85,6 +85,5 @@ jobs:
         run: docker build --target ui -t sky-ui-check .
       - name: compose config
         run: |
-          printf 'SKY_PUBLIC_URL=https://ci.example\n' > .env
+          printf 'SKY_PUBLIC_URL=https://ci.example\nPOSTGRES_PASSWORD=ci\n' > .env
           docker compose --profile monitoring config -q
-          docker compose -f docker-compose.yml -f docker-compose.build.yml config -q

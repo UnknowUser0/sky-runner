@@ -48,7 +48,6 @@
       <div>
         <strong>Terhubung</strong> · App ID {d.status.app_id}{d.status.slug ? ` · ${d.status.slug}` : ''}
         {#if d.install_url}<div class="hint">Minta pengguna memasang App di akun/organisasinya: <a href={d.install_url} target="_blank" rel="noreferrer noopener">{d.install_url}</a></div>{/if}
-        {#if d.status.locked}<div class="hint">Kredensial diatur lewat env/file di server, jadi tidak bisa diubah dari sini.</div>{/if}
       </div>
     </div>
   {/if}
@@ -57,8 +56,7 @@
     <div class="warn" role="status"><Icon name="warn" size={14} /><span>Alamat <code>{d.homepage_url}</code> bukan https publik, jadi GitHub tidak bisa mengirim webhook ke sana. Isi <code>SKY_PUBLIC_URL</code> dengan domain https (atau tunnel) agar job bisa masuk.</span></div>
   {/if}
 
-  {#if !d.status.locked}
-    <ol class="steps">
+  <ol class="steps">
       <li>
         <h2>1. Buat GitHub App</h2>
         <p class="muted">Buka <a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer noopener">GitHub → Settings → Developer settings → GitHub Apps → New</a> (untuk organisasi: Settings organisasi → Developer settings). Isi kolom berikut dengan nilai di bawah.</p>
@@ -92,8 +90,7 @@
           <p class="hint">Disimpan terenkripsi di database controller. Controller memeriksa pasangan App ID + private key ke GitHub sebelum menyimpan.</p>
         </form>
       </li>
-    </ol>
-  {/if}
+  </ol>
 {:else if err}
   <p class="error">{err}</p>
 {/if}

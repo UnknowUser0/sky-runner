@@ -12,7 +12,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.2.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.2.0) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.3.1](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.3.1) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -54,13 +54,13 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh 
 
 Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
 
-Hanya `SKY_PUBLIC_URL` yang diisi di server. Sisanya dilakukan di browser.
+Di server hanya `SKY_PUBLIC_URL` (dan `POSTGRES_PASSWORD`) yang diisi. Sisanya dilakukan di browser.
 
 ```bash
 # 1. Mesin control plane (tanpa KVM):
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-cp .env.example .env && nano .env        # hanya SKY_PUBLIC_URL=https://runner.contoh.com
-sudo ./scripts/install-controller.sh     # Docker, control plane di 127.0.0.1:8080 (secret dibuat otomatis)
+cp .env.example .env && nano .env        # SKY_PUBLIC_URL=https://runner.contoh.com (POSTGRES_PASSWORD boleh kosong, diisi skrip)
+sudo ./scripts/install-controller.sh     # Docker, control plane di 127.0.0.1:8080 (POSTGRES_PASSWORD diisi acak bila kosong)
 
 # 2. Arahkan reverse proxy ber-TLS milikmu (https://runner.contoh.com) ke 127.0.0.1:8080.
 ```
@@ -124,9 +124,9 @@ sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
 - **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu GitHub App menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal; tetap bisa dipakai tanpa JavaScript.
-- **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap 6 jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis. Matikan dengan `SKY_UPDATE_CHECK=off`.
+- **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis.
 - **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).
-- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `volume secret (`docker compose run --rm --no-deps -v sky_secrets:/s busybox cat /s/grafana_admin_password`; lihat docs/operations.md)`. Dashboard "sky-runner" sudah terpasang.
+- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password dari `GRAFANA_ADMIN_PASSWORD` di `.env``. Dashboard "sky-runner" sudah terpasang.
 
 ## Keamanan singkat
 
@@ -161,7 +161,7 @@ Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: memba
 | 5 | Guest image + base image (dibangun CI rilis) | kode selesai, uji e2e KVM belum |
 | 6 | CLI, konsol web, observability | selesai |
 | 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
-| 8 | Layanan bersama: GitHub App milik operator, install hanya `SKY_PUBLIC_URL`, penempatan VM oleh controller, drain host | selesai (belum dirilis); belum ada host milik tenant |
+| 8 | Layanan bersama: GitHub App milik operator, install cukup `.env` ringkas (compose tanpa path host), penempatan VM oleh controller, drain host | selesai (belum dirilis); belum ada host milik tenant |
 
 ## FAQ
 

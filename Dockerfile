@@ -32,7 +32,9 @@ COPY --from=build /out/sky-runner /sky-runner
 # sky-agent ikut di image controller: host agent mengunduhnya dari controller
 # (GET /agent/v1/artifacts/sky-agent), jadi versi agent selalu sama dengan controller.
 COPY --from=build /out/sky-agent /sky-agent
-# uid 65532 = "nonroot". File secret dibuat service secrets-init di docker-compose.yml.
+# File label runner ditanam di image (tidak ada bind mount ke path host).
+COPY --from=build /src/config/labels.yaml /etc/sky-runner/labels.yaml
+# uid 65532 = "nonroot".
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/sky-runner"]

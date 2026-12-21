@@ -1,59 +1,24 @@
-# sky-runner: control plane (controller + Postgres).
-# TLS dan domain diurus reverse proxy milikmu (nginx, Caddy, Traefik, Dokploy):
-# arahkan ke controller:8080 (jaringan Docker) atau 127.0.0.1:8080 (host).
-# Lihat docs/install.md. Host agent TIDAK ada di sini; ia berjalan sebagai
-# systemd service di mesin ber-KVM (ADR-0003). Base image VM (kernel + rootfs)
-# dibangun CI rilis dan diunduh langsung oleh setiap host agent; tidak ada
-# service untuknya di sini. Profile "monitoring" berisi Prometheus + Grafana.
-# Membangun image controller sendiri: tambahkan -f docker-compose.build.yml.
-#
-# Nilai yang wajib diisi hanya SKY_PUBLIC_URL. Secret (password database, kunci
-# enkripsi) dibuat otomatis oleh service secrets-init. Akun super admin dibuat di
-# browser saat pertama kali membuka SKY_PUBLIC_URL, lalu GitHub App diisi di menu
-# "GitHub App" (disimpan di database), jadi tidak ada file secret yang diisi manual.
+# sky-runner: control plane (controller + Postgres), plus Prometheus + Grafana (profile monitoring).
+# Semua konfigurasi ada di .env (lihat .env.example). Yang wajib: SKY_PUBLIC_URL dan
+# POSTGRES_PASSWORD. Tidak ada bind mount ke path host, hanya volume Docker bernama,
+# jadi berjalan apa adanya di Dokploy. TLS dan domain diurus reverse proxy milikmu
+# (nginx, Caddy, Traefik, Dokploy): arahkan ke controller:8080 atau 127.0.0.1:8080.
+# Host agent TIDAK ada di sini; ia berjalan sebagai systemd service di mesin ber-KVM
+# (ADR-0003). Akun super admin dan GitHub App diisi di browser (disimpan di database).
 #
 # Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
 
 name: sky-runner
 
 services:
-  # Membuat secret acak sekali (idempoten) di volume sky_secrets, dengan pemilik uid
-  # tiap container dan mode 0400. Instalasi lama: SKY_SECRETS_DIR menunjuk ke folder
-  # secret yang sudah ada (mis. ./secrets); file yang sudah ada tidak diubah.
-  secrets-init:
-    image: busybox:1.37
-    restart: "no"
-    volumes:
-      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        cd /secrets
-        gen() { tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40; }
-        [ -s postgres_password ] || gen > postgres_password
-        [ -s controller_db_password ] || cp postgres_password controller_db_password
-        [ -s master_key ] || gen > master_key
-        [ -s grafana_admin_password ] || gen > grafana_admin_password
-        chown 999:999 postgres_password
-        chown 65532:65532 controller_db_password master_key
-        chown 472:472 grafana_admin_password
-        chmod 0400 postgres_password controller_db_password master_key grafana_admin_password
-    network_mode: none
-
   postgres:
     image: postgres:18.7-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
-      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
-    depends_on:
-      secrets-init:
-        condition: service_completed_successfully
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}
     volumes:
-      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
       # Image Postgres 18 menyimpan data di /var/lib/postgresql/18/docker,
       # jadi volume dipasang di /var/lib/postgresql (bukan .../data seperti versi lama).
       - pgdata:/var/lib/postgresql
@@ -67,41 +32,23 @@ services:
       start_period: 20s
 
   controller:
-    # Dibangun CI dan di-pull dari GHCR. Tidak ada "build:" di sini supaya
-    # `docker compose up --build` (mis. Dokploy) tetap memakai image rilis.
-    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.3.0}
+    # Dibangun CI dan di-pull dari GHCR. Build lokal: docker build -t sky-runner-controller:dev .
+    # lalu SKY_IMAGE=sky-runner-controller dan SKY_VERSION=dev di .env.
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.3.1}
     restart: unless-stopped
     command: ["serve"]
-    # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host
-    # yang sama. Proxy di jaringan Docker (Dokploy/Traefik) cukup memakai controller:8080.
+    # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host yang
+    # sama. Proxy di jaringan Docker (Dokploy/Traefik) cukup memakai controller:8080.
     ports:
       - "${SKY_HTTP_BIND:-127.0.0.1}:${SKY_HTTP_PORT:-8080}:8080"
     environment:
-      # Alamat https control plane seperti dilihat GitHub dan host agent.
+      # Alamat control plane seperti dilihat GitHub dan host agent.
       SKY_PUBLIC_URL: ${SKY_PUBLIC_URL:?isi SKY_PUBLIC_URL di .env, mis. https://runner.contoh.com}
-      # CIDR reverse proxy yang header X-Forwarded-For-nya dipercaya (kosong = jaringan privat).
-      SKY_TRUSTED_PROXIES: ${SKY_TRUSTED_PROXIES:-}
-      # Base image VM yang diunduh setiap host agent; kosong = ikut versi rilis controller.
-      SKY_BASE_IMAGE_VERSION: ${SKY_BASE_IMAGE_VERSION:-}
-      # Cek rilis terbaru di GitHub tiap 6 jam untuk pemberitahuan di konsol; "off" mematikan.
-      SKY_UPDATE_CHECK: ${SKY_UPDATE_CHECK:-on}
-      SKY_BASE_IMAGE_URL: ${SKY_BASE_IMAGE_URL:-https://github.com/UnknowUser0/sky-runner/releases/download/{version}}
-      # Opsional. Kosong (disarankan) = GitHub App diisi lewat menu "GitHub App" di web.
-      # Diisi = App ID + file secret github_app_private_key dan webhook_secret di folder
-      # secret dipakai (instalasi lama, atau operator yang menyiapkan App lewat file).
-      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
-      GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
-      GITHUB_API_VERSION: ${GITHUB_API_VERSION:-2026-03-10}
       POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SKY_DB_HOST: postgres:5432
-      SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
-    volumes:
-      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
-      - ${SKY_LABELS_FILE:-./config/labels.yaml}:/etc/sky-runner/labels.yaml:ro
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     # backend: ke Postgres (internal). frontend: dari reverse proxy dan egress ke API GitHub.
@@ -128,11 +75,13 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
+    configs:
+      - source: prometheus_yml
+        target: /etc/prometheus/prometheus.yml
     volumes:
-      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     networks: [frontend]
-    read_only: true
+    # Tanpa read_only: Docker tidak bisa membuat config inline di service read-only.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
@@ -146,20 +95,23 @@ services:
     image: grafana/grafana:13.3.3
     restart: unless-stopped
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /secrets/grafana_admin_password
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     ports:
       - "127.0.0.1:3000:3000"
+    configs:
+      - source: grafana_datasource
+        target: /etc/grafana/provisioning/datasources/prometheus.yml
+      - source: grafana_provider
+        target: /etc/grafana/provisioning/dashboards/provider.yml
+      - source: grafana_dashboard
+        target: /etc/grafana/provisioning/dashboards/sky-runner.json
     volumes:
-      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
-      - ./deploy/monitoring/grafana:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       prometheus:
         condition: service_healthy
     networks: [frontend]
@@ -171,8 +123,288 @@ services:
       timeout: 5s
       retries: 5
 
+# Konfigurasi monitoring ditanam di sini (bukan file di host) supaya tidak ada path.
+# Sumbernya sama dengan deploy/monitoring/ di repo; ubah keduanya bersamaan.
+configs:
+  prometheus_yml:
+    content: |
+      global:
+        scrape_interval: 30s
+        evaluation_interval: 30s
+
+      scrape_configs:
+        # /metrics controller ada di listener terpisah (9100) yang tidak dipublikasikan.
+        - job_name: sky-runner
+          static_configs:
+            - targets: ["controller:9100"]
+  grafana_datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://prometheus:9090
+          isDefault: true
+          editable: false
+  grafana_provider:
+    content: |
+      apiVersion: 1
+      providers:
+        - name: sky-runner
+          type: file
+          disableDeletion: true
+          allowUiUpdates: false
+          options:
+            path: /etc/grafana/provisioning/dashboards
+  grafana_dashboard:
+    content: |
+      {
+        "uid": "sky-runner",
+        "title": "sky-runner",
+        "schemaVersion": 39,
+        "refresh": "30s",
+        "time": {
+          "from": "now-6h",
+          "to": "now"
+        },
+        "panels": [
+          {
+            "type": "stat",
+            "title": "Antrean menunggu",
+            "gridPos": {
+              "x": 0,
+              "y": 0,
+              "w": 6,
+              "h": 4
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_queue_pending",
+                "legendFormat": "pending"
+              }
+            ]
+          },
+          {
+            "type": "stat",
+            "title": "Request tertua",
+            "gridPos": {
+              "x": 6,
+              "y": 0,
+              "w": 6,
+              "h": 4
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_queue_oldest_seconds",
+                "legendFormat": "detik"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "s"
+              },
+              "overrides": []
+            }
+          },
+          {
+            "type": "stat",
+            "title": "vCPU terpakai",
+            "gridPos": {
+              "x": 12,
+              "y": 0,
+              "w": 6,
+              "h": 4
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_used_vcpu / clamp_min(sky_runner_capacity_vcpu, 1)",
+                "legendFormat": "utilisasi"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percentunit"
+              },
+              "overrides": []
+            }
+          },
+          {
+            "type": "stat",
+            "title": "VM gagal 1 jam",
+            "gridPos": {
+              "x": 18,
+              "y": 0,
+              "w": 6,
+              "h": 4
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_vm_errors_1h",
+                "legendFormat": "gagal"
+              }
+            ]
+          },
+          {
+            "type": "timeseries",
+            "title": "VM per status",
+            "gridPos": {
+              "x": 0,
+              "y": 4,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_vms",
+                "legendFormat": "{{status}}"
+              }
+            ]
+          },
+          {
+            "type": "timeseries",
+            "title": "Host per status",
+            "gridPos": {
+              "x": 12,
+              "y": 4,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_hosts",
+                "legendFormat": "{{status}}"
+              }
+            ]
+          },
+          {
+            "type": "timeseries",
+            "title": "Waktu boot rata-rata (1 jam)",
+            "gridPos": {
+              "x": 0,
+              "y": 12,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_vm_boot_seconds_avg_1h",
+                "legendFormat": "boot"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "s"
+              },
+              "overrides": []
+            }
+          },
+          {
+            "type": "timeseries",
+            "title": "VM aktif per tenant",
+            "gridPos": {
+              "x": 12,
+              "y": 12,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_tenant_active_vms",
+                "legendFormat": "{{tenant}}"
+              }
+            ]
+          },
+          {
+            "type": "timeseries",
+            "title": "Menit VM hari ini per tenant",
+            "gridPos": {
+              "x": 0,
+              "y": 20,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_tenant_minutes_today",
+                "legendFormat": "{{tenant}}"
+              }
+            ]
+          },
+          {
+            "type": "timeseries",
+            "title": "Job 24 jam per status",
+            "gridPos": {
+              "x": 12,
+              "y": 20,
+              "w": 12,
+              "h": 8
+            },
+            "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sky_runner_jobs_24h",
+                "legendFormat": "{{status}}"
+              }
+            ]
+          }
+        ],
+        "tags": [
+          "sky-runner"
+        ]
+      }
+
 volumes:
-  sky_secrets:
   pgdata:
   prometheus_data:
   grafana_data:

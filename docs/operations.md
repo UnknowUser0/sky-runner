@@ -8,7 +8,7 @@ Semua perintah `sky ...` di bawah memakai alias:
 alias sky='docker compose exec controller /sky-runner'
 ```
 
-Secret yang dibuat otomatis (password database, kunci enkripsi, password Grafana) ada di volume Docker `sky_secrets`, atau di folder `SKY_SECRETS_DIR` bila diisi. Untuk melihatnya: `docker compose run --rm --no-deps -v sky_secrets:/s busybox ls -l /s` (nama volume memakai prefix project, cek `docker volume ls`). Dalam dokumen ini folder itu ditulis `$SECRETS`. Kredensial GitHub App **tidak** ada di sana: tersimpan terenkripsi di database.
+Semua kredensial infrastruktur ada di `.env` (`POSTGRES_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, opsional `SKY_MASTER_KEY`); tidak ada file secret. Kredensial GitHub App **tidak** ada di `.env`: tersimpan terenkripsi di database.
 
 ## 1. Pemantauan
 
@@ -36,7 +36,7 @@ docker compose --profile monitoring up -d
 ssh -L 3000:127.0.0.1:3000 <host-controller>   # dari laptop, lalu buka http://localhost:3000
 ```
 
-Login Grafana `admin`, password `sudo cat $SECRETS/grafana_admin_password`. Dashboard "sky-runner" terpasang otomatis. Data Prometheus disimpan 15 hari di volume `prometheus_data`.
+Login Grafana memakai `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` dari `.env`. Dashboard "sky-runner" terpasang otomatis. Data Prometheus disimpan 15 hari di volume `prometheus_data`.
 
 Metric yang paling penting, dengan ambang awal yang masuk akal (sesuaikan dengan beban kamu):
 
@@ -79,7 +79,7 @@ groups:
 Yang perlu di-backup:
 
 1. **Database Postgres** (volume `pgdata`): tenant, kuota, host, riwayat job.
-2. **Volume secret (`sky_secrets`, atau `$SECRETS`)** dan file `.env`, `config/labels.yaml`. Simpan terenkripsi dan **terpisah** dari backup database: `master_key` di sana adalah kunci yang membuka private key GitHub App di database. Tanpa `master_key`, dump database tidak bisa dibuka; kehilangannya berarti mengisi ulang App ID dan private key di dashboard (buat key baru di halaman App).
+2. **File `.env`**. Simpan terenkripsi dan **terpisah** dari backup database: `POSTGRES_PASSWORD` (atau `SKY_MASTER_KEY` bila diisi) adalah kunci yang membuka private key GitHub App di database. Tanpa kunci itu dump database tidak bisa dibuka; kehilangannya berarti mengisi ulang App ID dan private key di dashboard (buat key baru di halaman App).
 3. Tidak perlu backup: `/var/lib/sky-runner/images` (diunduh ulang agent dari rilis), `jailer/` dan `logs/` (sementara). Sertifikat TLS milik reverse proxy-mu; backup mengikuti proxy itu.
 
 Backup database harian, misalnya lewat cron di host controller:
@@ -134,7 +134,7 @@ sky hosts undrain <nama-host>        # dari control plane
 
 ### 3.3 Base image (kernel + rootfs)
 
-Versi base image ikut versi rilis controller (atau `SKY_BASE_IMAGE_VERSION` bila diisi). Setiap host agent mengecek versi itu tiap 10 menit, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/.version`.
+Versi base image ikut versi rilis controller. Setiap host agent mengecek versi itu tiap 10 menit, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/.version`.
 
 Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-docker-compose-tanpa-kvm).
 
@@ -144,8 +144,8 @@ Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-do
 |---|---|
 | Controller | set `SKY_VERSION` lama di `.env` (Dokploy: tab Environment), lalu `docker compose pull controller && docker compose up -d controller` (Dokploy: Deploy). **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
 | Host agent | `curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh \| sudo bash -s -- --rollback` (memakai binary `.prev` dari install sebelumnya). |
-| Base image | set `SKY_BASE_IMAGE_VERSION` ke versi lama di `.env` control plane (opsi lanjutan), lalu `docker compose up -d controller`; agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
-| Label | edit `config/labels.yaml` (atau file yang ditunjuk `SKY_LABELS_FILE`), lalu `docker compose kill -s HUP controller`. |
+| Base image | base image mengikuti versi rilis controller, jadi turunkan `SKY_VERSION` di `.env` ke versi lama lalu `docker compose up -d controller` (rilis lama harus masih ada di GitHub); agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
+| Label | `config/labels.yaml` ditanam di image controller: ubah di fork, bangun image baru, lalu ganti `SKY_IMAGE`/`SKY_VERSION`. |
 
 ## 5. Kapasitas
 
@@ -201,9 +201,9 @@ Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart control
 |---|---|
 | Webhook secret | Belum ada tombol putar ulang: hapus baris `github.webhook_secret` dari tabel `settings` (`docker compose exec postgres psql -U skyrunner -c "DELETE FROM settings WHERE key = 'github.webhook_secret'"`), restart controller, buka menu GitHub App (nilai baru dibuat dan ditampilkan), lalu tempel di GitHub App → Webhook secret. Webhook di antara dua langkah itu ditolak 401/503; kirim ulang lewat **Advanced → Recent Deliveries**. |
 | Private key GitHub App | Di GitHub App, **Generate a private key** baru, tempel di menu GitHub App di dashboard (dicek ke GitHub sebelum disimpan), lalu hapus key lama di halaman App dan file `.pem` yang diunduh. Tanpa restart. |
-| Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, tulis nilai yang sama ke `postgres_password` dan `controller_db_password` di folder secret (pemilik 999 dan 65532, mode 0400), lalu `docker compose up -d --force-recreate postgres controller`. |
-| Kunci enkripsi (`master_key`) | Mengganti nilainya membuat kredensial GitHub di database tidak terbuka. Ganti file, restart controller, lalu isi ulang App ID dan private key di dashboard. |
-| Password admin / Grafana | Admin: `sky users set-password <username>`. Grafana: password yang sudah tersimpan di volume diubah lewat UI Grafana, karena variabel `__FILE` hanya dipakai saat database Grafana pertama dibuat. |
+| Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, isi `SKY_MASTER_KEY=<password lama>` di `.env` (supaya kredensial GitHub tetap terbaca), ganti `POSTGRES_PASSWORD`, lalu `docker compose up -d --force-recreate postgres controller`. |
+| Kunci enkripsi (`SKY_MASTER_KEY`) | Mengganti nilainya membuat kredensial GitHub di database tidak terbuka. Ganti nilainya, restart controller, lalu isi ulang App ID dan private key di dashboard. |
+| Password admin / Grafana | Admin: `sky users set-password <username>`. Grafana: ubah `GRAFANA_ADMIN_PASSWORD` di `.env` hanya berlaku untuk database Grafana baru; yang sudah tersimpan di volume diubah lewat UI Grafana. |
 | Token host agent | `sky hosts drain <nama>` bila masih ada VM, `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang dengan perintah dari konsol (Host → Tambah host). |
 
 ## 7. Runbook gangguan

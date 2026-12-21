@@ -2,84 +2,103 @@
 package static
 
 import (
-	"bufio"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
 
+func readCompose(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// codeLines mengembalikan baris compose tanpa komentar.
+func codeLines(s string) []string {
+	ls := strings.Split(s, "\n")
+	for i, l := range ls {
+		if j := strings.Index(l, "#"); j >= 0 {
+			ls[i] = l[:j]
+		}
+	}
+	return ls
+}
+
 // Aturan keras security-model §4.2: tidak ada mount docker.sock, tidak ada privileged.
 func TestComposeHasNoDockerSocketOrPrivileged(t *testing.T) {
-	for _, name := range []string{"docker-compose.yml", "docker-compose.build.yml"} {
-		f, err := os.Open("../../" + name)
-		if err != nil {
-			t.Fatal(err)
+	for n, line := range codeLines(readCompose(t)) {
+		if strings.Contains(line, "docker.sock") {
+			t.Errorf("baris %d me-mount docker.sock: %q", n+1, line)
 		}
-		sc := bufio.NewScanner(f)
-		for n := 1; sc.Scan(); n++ {
-			line := sc.Text()
-			if i := strings.Index(line, "#"); i >= 0 {
-				line = line[:i] // komentar boleh menyebut docker.sock
-			}
-			if strings.Contains(line, "docker.sock") {
-				t.Errorf("%s baris %d me-mount docker.sock: %q", name, n, sc.Text())
-			}
-			if strings.Contains(strings.ReplaceAll(line, " ", ""), "privileged:true") {
-				t.Errorf("%s baris %d memakai privileged: %q", name, n, sc.Text())
-			}
+		if strings.Contains(strings.ReplaceAll(line, " ", ""), "privileged:true") {
+			t.Errorf("baris %d memakai privileged: %q", n+1, line)
 		}
-		if err := sc.Err(); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
 	}
 }
 
 // Tanpa TLS di dalam stack: controller hanya boleh dipublikasikan ke 127.0.0.1
 // secara default, dan port metrics (9100) tidak pernah dipublikasikan.
 func TestComposeControllerExposure(t *testing.T) {
-	b, err := os.ReadFile("../../docker-compose.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	s := readCompose(t)
 	if !strings.Contains(s, `"${SKY_HTTP_BIND:-127.0.0.1}:${SKY_HTTP_PORT:-8080}:8080"`) {
 		t.Error("port controller harus default ke 127.0.0.1")
 	}
-	// image-builder dan Caddy sudah dihapus: base image dibangun CI rilis dan diunduh agent.
-	for _, bad := range []string{":9100\"", "- \"9100", "\n  caddy:", "\n  image-builder:", "profiles: [build]", "SKY_STATE_DIR", "\nsecrets:\n", "/run/secrets/", "\n    build:\n      context: .\n      args:"} {
+	for _, bad := range []string{":9100:", "- \"9100", "\n  caddy:", "\n  image-builder:", "\n  secrets-init:", "\n    build:"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("docker-compose.yml tidak boleh memuat %q", bad)
 		}
 	}
 }
 
-// Janji instalasi: operator hanya mengisi SKY_PUBLIC_URL. Variabel lain wajib punya
-// default di compose, dan .env.example tidak boleh mewajibkan yang lain.
-func TestOnlyPublicURLIsRequired(t *testing.T) {
-	b, err := os.ReadFile("../../docker-compose.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for n, line := range strings.Split(string(b), "\n") {
-		if i := strings.Index(line, "#"); i >= 0 {
-			line = line[:i]
+// Dokploy: tidak boleh ada path host. Satu-satunya mount yang boleh adalah volume
+// Docker bernama; konfigurasi ditanam lewat configs.content, bukan configs.file.
+func TestComposeHasNoHostPaths(t *testing.T) {
+	mount := regexp.MustCompile(`^\s+- ([^\s:]+):/`)
+	named := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	for n, line := range codeLines(readCompose(t)) {
+		if m := mount.FindStringSubmatch(line); m != nil && !named.MatchString(m[1]) {
+			t.Errorf("baris %d me-mount path/variabel, bukan volume bernama: %q", n+1, line)
 		}
-		if strings.Contains(line, ":?") && !strings.Contains(line, "SKY_PUBLIC_URL") {
-			t.Errorf("docker-compose.yml baris %d mewajibkan variabel selain SKY_PUBLIC_URL: %q", n+1, line)
+		if strings.Contains(line, "SKY_SECRETS_DIR") || strings.Contains(line, "SKY_LABELS_FILE") ||
+			regexp.MustCompile(`^\s+file:`).MatchString(line) {
+			t.Errorf("baris %d memakai path host: %q", n+1, line)
+		}
+	}
+}
+
+// Konfigurasi yang ditetapkan di kode tidak boleh bisa diatur lewat compose/.env,
+// dan kredensial GitHub App hidup di database.
+func TestComposeHasNoCodeOnlySettings(t *testing.T) {
+	s := readCompose(t)
+	for _, bad := range []string{"GITHUB_APP_ID", "GITHUB_API_URL", "GITHUB_API_VERSION", "SKY_UPDATE_CHECK", "SKY_BASE_IMAGE_URL", "SKY_BASE_IMAGE_VERSION"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("docker-compose.yml tidak boleh memuat %s", bad)
+		}
+	}
+}
+
+// Yang wajib diisi operator: SKY_PUBLIC_URL dan POSTGRES_PASSWORD, tidak ada lagi.
+func TestOnlyRequiredVariables(t *testing.T) {
+	for n, line := range codeLines(readCompose(t)) {
+		if strings.Contains(line, ":?") && !strings.Contains(line, "SKY_PUBLIC_URL") && !strings.Contains(line, "POSTGRES_PASSWORD") {
+			t.Errorf("baris %d mewajibkan variabel lain: %q", n+1, line)
 		}
 	}
 	e, err := os.ReadFile("../../.env.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var active []string
+	allowed := map[string]bool{"SKY_VERSION": true, "SKY_PUBLIC_URL": true, "SKY_HTTP_BIND": true, "SKY_HTTP_PORT": true,
+		"POSTGRES_DB": true, "POSTGRES_USER": true, "POSTGRES_PASSWORD": true, "GRAFANA_ADMIN_USER": true, "GRAFANA_ADMIN_PASSWORD": true}
 	for _, line := range strings.Split(string(e), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			active = append(active, strings.SplitN(line, "=", 2)[0])
+			if k := strings.SplitN(line, "=", 2)[0]; !allowed[k] {
+				t.Errorf(".env.example memuat variabel tak terdaftar %q", k)
+			}
 		}
-	}
-	if len(active) != 1 || active[0] != "SKY_PUBLIC_URL" {
-		t.Errorf(".env.example hanya boleh berisi SKY_PUBLIC_URL yang aktif, dapat %v", active)
 	}
 }

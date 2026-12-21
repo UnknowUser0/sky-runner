@@ -8,15 +8,12 @@
 #   sudo ./scripts/install-controller.sh
 #   sudo ./scripts/install-controller.sh               # jalankan ulang / upgrade
 #
-# Opsi: --build   bangun image controller di mesin ini, bukan pull dari GHCR
-#
 # Yang dilakukan:
 #   1. memasang Docker Engine + Compose plugin dari repo resmi Docker (bila belum ada)
-#   2. membuat .env dari .env.example bila belum ada, lalu memeriksa isinya
-#      (wajib hanya SKY_PUBLIC_URL)
+#   2. membuat .env dari .env.example bila belum ada, mengisi POSTGRES_PASSWORD acak
+#      bila kosong, lalu memeriksa isinya (wajib: SKY_PUBLIC_URL)
 #   3. preflight --role controller
 #   4. pull image controller dari GHCR (versi SKY_VERSION) lalu docker compose up
-#      (secret dibuat otomatis oleh service secrets-init)
 #
 # Akun super admin dan GitHub App diisi di browser setelah ini. Base image VM tidak
 # disimpan di sini: setiap host agent mengunduhnya sendiri.
@@ -25,14 +22,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 
-BUILD_CONTROLLER=0
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --build) BUILD_CONTROLLER=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "argumen tidak dikenal: $1" >&2; exit 2 ;;
-  esac
-done
+case "${1:-}" in
+  "") ;;
+  -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+  *) echo "argumen tidak dikenal: $1" >&2; exit 2 ;;
+esac
 
 if [[ $EUID -ne 0 ]]; then echo "Jalankan dengan sudo." >&2; exit 1; fi
 
@@ -89,11 +83,13 @@ case "$PUBLIC_URL" in
 esac
 PORT=$(envget SKY_HTTP_PORT); PORT=${PORT:-8080}
 BIND=$(envget SKY_HTTP_BIND); BIND=${BIND:-127.0.0.1}
-# Instalasi lama (v0.2.0 ke bawah) menyimpan secret di ./secrets. Tetap dipakai
-# supaya upgrade tidak membuat password database baru yang tidak cocok dengan volume.
-if [[ -z $(envget SKY_SECRETS_DIR) && -s $REPO/secrets/postgres_password ]]; then
-  echo "SKY_SECRETS_DIR=$REPO/secrets" >> .env
-  echo "Secret lama terdeteksi di $REPO/secrets; SKY_SECRETS_DIR ditulis ke .env."
+# Password database wajib. Dibuat acak sekali bila kosong; jangan diganti setelah
+# database terisi (lihat docs/operations.md).
+if [[ -z $(envget POSTGRES_PASSWORD) ]]; then
+  PW=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  if grep -q '^POSTGRES_PASSWORD=' .env; then sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$PW/" .env
+  else echo "POSTGRES_PASSWORD=$PW" >> .env; fi
+  echo "POSTGRES_PASSWORD diisi acak di .env."
 fi
 
 # --- 3. preflight ------------------------------------------------------------
@@ -104,14 +100,8 @@ SKY_HTTP_PORT=$PORT bash "$REPO/scripts/preflight.sh" --role controller
 # Versi = SKY_VERSION di .env, atau default di docker-compose.yml (tag image controller).
 VERSION=$(envget SKY_VERSION)
 VERSION=${VERSION:-$(docker compose config --images | sed -n 's|.*/controller:||p' | head -1)}
-BUILD=(docker compose -f docker-compose.yml -f docker-compose.build.yml)
 echo "== image controller ($VERSION)"
-if [[ $BUILD_CONTROLLER -eq 1 || $VERSION == *dev* ]]; then
-  "${BUILD[@]}" build controller
-elif ! docker compose pull controller; then
-  echo "Image controller $VERSION belum ada di registry; membangun di mesin ini."
-  "${BUILD[@]}" build controller
-fi
+docker compose pull controller
 docker compose up -d --wait --remove-orphans # --remove-orphans: membuang container caddy dari versi lama
 docker compose ps
 docker compose exec -T controller /sky-runner doctor || true # FAIL "host agent" wajar sebelum agent dipasang

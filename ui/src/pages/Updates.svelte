@@ -13,7 +13,7 @@
   <div class="card box">
     <p>Versi berjalan: <code>{d.current}</code></p>
     {#if !d.enabled}
-      <p class="muted">Pemeriksaan pembaruan dimatikan (<code>SKY_UPDATE_CHECK=off</code>).</p>
+      <p class="muted">Pemeriksaan pembaruan tidak aktif.</p>
     {:else if d.status.err}
       <p class="error">Gagal memeriksa rilis terbaru: {d.status.err}</p>
     {:else if d.status.available}

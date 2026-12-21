@@ -374,7 +374,7 @@ sky-runner/
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
 │   ├── httpx/             # rate limit per IP, proxy tepercaya
 │   ├── update/            # cek rilis terbaru untuk konsol
-│   ├── ghconf/            # kredensial GitHub App di database (terenkripsi) atau dari env/file
+│   ├── ghconf/            # kredensial GitHub App di database (terenkripsi)
 │   ├── secretbox/         # AES-256-GCM untuk nilai rahasia di Postgres
 │   └── web/               # API JSON /api/v1, auth (PBKDF2), /metrics, UI Svelte di-embed (dist/)
 ├── image/                 # Dockerfile base image (dibangun CI), kernel config, packages.txt, job-started.sh
@@ -389,13 +389,12 @@ sky-runner/
 │   ├── check-host-clean.sh
 │   └── verify-isolation.sh
 ├── ui/                    # dashboard (Svelte 5 + Vite, dibangun dengan Bun; hasil build ke internal/web/dist)
-├── test/static/           # cek statis file deploy (docker.sock, privileged, hanya SKY_PUBLIC_URL wajib)
+├── test/static/           # cek statis file deploy (docker.sock, privileged, tanpa path host, hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD wajib)
 ├── test/e2e/              # butuh KVM, dijalankan manual
 ├── docs/ (architecture, security-model, install, operations, limitations, adr/, releases/)
-├── docker-compose.yml       # secrets-init + controller (image GHCR, berisi UI) + Postgres, tanpa reverse proxy dan tanpa image-builder
-├── docker-compose.build.yml # opsional: bangun image controller dari source
+├── docker-compose.yml       # controller (image GHCR, berisi UI) + Postgres + monitoring opsional; tanpa path host, tanpa Caddy/image-builder
 ├── Dockerfile               # image controller (berisi juga sky-agent)
-├── .env.example             # hanya SKY_PUBLIC_URL yang wajib
+├── .env.example             # hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD yang wajib
 ├── README.md, CONTRIBUTING.md, SECURITY.md, LICENSE
 └── go.mod
 ```
@@ -416,7 +415,7 @@ Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), 
 | 7 | JIT config lewat vsock sekali pakai, bukan MMDS/env | security-model §5 |
 | 8 | Satu GitHub App milik operator, satu control plane, banyak host; penempatan VM oleh controller | [ADR-0006](adr/0006-operator-owned-app-and-placement.md), §6 |
 | 9 | Base image dibangun CI rilis dan diunduh agent; tidak ada image-builder di Compose | §11 |
-| 10 | Secret dibuat otomatis (service `secrets-init`); GitHub App diisi di dashboard dan disimpan terenkripsi di Postgres, bukan file | [ADR-0006](adr/0006-operator-owned-app-and-placement.md) |
+| 10 | Konfigurasi infrastruktur hanya di `.env`; GitHub App diisi di dashboard dan disimpan terenkripsi di Postgres; compose tanpa path host (Dokploy) | [ADR-0006](adr/0006-operator-owned-app-and-placement.md) |
 
 ## 15. Host yang didukung
 

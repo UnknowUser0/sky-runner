@@ -163,21 +163,15 @@ func serve() error {
 	}
 	lh := labels.NewHolder(ls)
 	st := store.New(pool)
-	// Kredensial GitHub App: dari env/file bila ada (instalasi lama), selain itu dari
-	// database (diisi admin di konsol web). Tanpa keduanya controller tetap jalan dan
-	// UI mengarahkan admin ke halaman pengaturan GitHub.
+	// Kredensial GitHub App dari database (diisi admin di konsol web). Bila belum ada,
+	// controller tetap jalan dan UI mengarahkan admin ke halaman pengaturan GitHub.
 	box, err := secretbox.New(cfg.MasterKey.Reveal())
 	if err != nil {
 		return err
 	}
 	gh := &github.Holder{}
 	ghc := &ghconf.Manager{Store: st, Box: box, Holder: gh, APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion}
-	if cfg.GitHubAppID > 0 {
-		err = ghc.UseEnv(cfg.GitHubAppID, cfg.AppPrivateKey.Reveal(), cfg.WebhookSecret.Reveal())
-	} else {
-		err = ghc.Load(ctx)
-	}
-	if err != nil {
+	if err := ghc.Load(ctx); err != nil {
 		return err
 	}
 	go reloadLabelsOnHUP(ctx, cfg.LabelsFile, lh, log)
@@ -205,13 +199,10 @@ func serve() error {
 	// Skrip pemasang host agent (publik, tanpa secret) untuk perintah sekali jalan dari konsol.
 	mux.Handle("GET /install/{name}", &agentapi.Installer{Files: skyrunner.InstallFiles, Names: skyrunner.InstallNames})
 	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
-	var updates func() update.Status
-	if cfg.UpdateCheck {
-		chk := &update.Checker{Repo: cfg.UpdateRepo, Current: version, HTTP: &http.Client{Timeout: 30 * time.Second},
-			Interval: 6 * time.Hour, Log: log}
-		go chk.Run(ctx)
-		updates = chk.Status
-	}
+	chk := &update.Checker{Repo: cfg.UpdateRepo, Current: version, HTTP: &http.Client{Timeout: 30 * time.Second},
+		Interval: time.Hour, Log: log}
+	go chk.Run(ctx)
+	updates := chk.Status
 	// /metrics di listener terpisah (SKY_METRICS_ADDR) yang tidak dipublikasikan
 	// ke host, jadi tidak ikut terekspos lewat reverse proxy.
 	metricsMux := http.NewServeMux()

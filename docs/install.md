@@ -6,7 +6,7 @@ Status: lengkap untuk semua komponen, tetapi alur host agent + guest image **bel
 
 Seluruh pengaturan dilakukan di browser; di server hanya ada dua langkah (jalankan Compose dan isi satu nilai):
 
-1. **Server**: jalankan control plane dengan Docker Compose. Satu-satunya nilai yang wajib adalah `SKY_PUBLIC_URL` (alamat yang kamu buka di browser). Password database dan kunci enkripsi dibuat otomatis.
+1. **Server**: jalankan control plane dengan Docker Compose. Nilai yang wajib hanya `SKY_PUBLIC_URL` (alamat yang kamu buka di browser) dan `POSTGRES_PASSWORD` (skrip pemasang mengisinya acak).
 2. **Browser, pertama kali**: buka `SKY_PUBLIC_URL`. Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
 3. **Browser, menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah disediakan, lalu tempel App ID dan private key. Tersimpan terenkripsi di database (§4).
 4. **Tambah host** (mesin ber-KVM): satu perintah dari modal **Hosts → Tambah** (§5b). Tambah host sebanyak yang dibutuhkan (§5d).
@@ -141,7 +141,7 @@ Controller memeriksa pasangan App ID + private key ke GitHub (`GET /app`) sebelu
 
 Mengganti kunci (rotasi) atau App: kembali ke halaman yang sama dan isi ulang.
 
-Instalasi lama yang menyediakan kredensial lewat `GITHUB_APP_ID` dan file `github_app_private_key` / `webhook_secret` tetap berjalan; halaman GitHub App menandainya terkunci.
+Kredensial GitHub App hanya hidup di database; tidak ada `GITHUB_APP_ID` atau file secret di compose/`.env`.
 
 Uji webhook: di halaman App di GitHub → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. `401` berarti webhook secret di GitHub berbeda dengan yang ditampilkan dashboard; `503` berarti App belum dihubungkan (§4.2).
 
@@ -157,7 +157,7 @@ Control plane (controller + Postgres) berjalan di Docker Compose dan **tidak but
 
 ```bash
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-cp .env.example .env && nano .env     # hanya SKY_PUBLIC_URL=https://runner.contoh.com
+cp .env.example .env && nano .env     # SKY_PUBLIC_URL=https://runner.contoh.com (POSTGRES_PASSWORD boleh kosong)
 sudo ./scripts/install-controller.sh
 ```
 
@@ -168,9 +168,9 @@ sudo ./scripts/install-controller.sh
 3. preflight `--role controller` (Docker dan port `SKY_HTTP_PORT` bebas);
 4. menarik image controller (versi `SKY_VERSION`, default versi rilis di `docker-compose.yml`) dari GitHub Container Registry (dibangun CI rilis, sudah berisi UI), lalu `docker compose up --wait`, `sky-runner doctor`, dan mengecek `http://127.0.0.1:8080/healthz`.
 
-Service `secrets-init` di Compose membuat password database, kunci enkripsi, dan password Grafana secara acak sekali, di volume Docker `sky_secrets` (mode 0400, pemilik uid tiap container). Instalasi v0.2.0 yang menyimpan secret di `./secrets` terdeteksi otomatis dan tetap memakai folder itu (dicatat ke `.env` sebagai `SKY_SECRETS_DIR`), supaya password database yang sudah ada tidak berubah.
+Password database ada di `.env` (`POSTGRES_PASSWORD`; skrip mengisinya acak bila kosong). Password yang sama menjadi kunci enkripsi kredensial GitHub App di database. Jangan mengganti `POSTGRES_PASSWORD` begitu data ada tanpa mengisi `SKY_MASTER_KEY` dengan nilai lamanya; `.env` perlu di-backup terpisah dari dump database.
 
-Bila image versi itu belum ada di registry, atau `SKY_VERSION` berisi `dev`, skrip membangunnya di mesin ini (`docker-compose.build.yml`, termasuk UI). Opsi `--build` memaksa build lokal. Upgrade dari versi yang masih memakai Caddy: skrip menjalankan `docker compose up --remove-orphans`, jadi container caddy lama ikut dihapus; pasang reverse proxy milikmu dulu supaya webhook tidak terputus lama.
+Compose tidak punya `build:`; image controller selalu di-pull dari GHCR. Untuk membangun dari source: `docker build -t sky-runner-controller:dev .`, lalu isi `SKY_IMAGE=sky-runner-controller` dan `SKY_VERSION=dev` di `.env`. Upgrade dari versi yang masih memakai Caddy: skrip menjalankan `docker compose up --remove-orphans`, jadi container caddy lama ikut dihapus; pasang reverse proxy milikmu dulu supaya webhook tidak terputus lama.
 
 Setelah itu, arahkan reverse proxy (§3) ke `http://127.0.0.1:8080`.
 
@@ -240,26 +240,26 @@ Tidak ada batas jumlah host di kode. Setiap host adalah mesin ber-KVM yang menja
 
 > Belum diuji di Dokploy sungguhan; langkah ini disusun dari dokumentasi Dokploy (Desember 2026) dan perlu dicek ulang. Laporkan bila ada yang berbeda.
 
-Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diurus Traefik milik Dokploy. Tidak ada langkah SSH: secret dibuat otomatis oleh service `secrets-init` di compose.
+Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diurus Traefik milik Dokploy. Compose tidak memakai path host sama sekali (hanya volume bernama `pgdata`, `prometheus_data`, `grafana_data`; konfigurasi Prometheus/Grafana ditanam lewat `configs`), jadi tidak ada langkah SSH atau File Mount. Butuh Docker Compose 2.23+ di server Dokploy.
 
 1. **Buat service**: Project → Create Service → **Compose**. Sumber: Git, repo `https://github.com/UnknowUser0/sky-runner.git`, branch `main` (atau tag rilis), Compose Path `./docker-compose.yml`. Pilih tipe Docker Compose, bukan Stack.
-2. **Environment** (tab Environment; Dokploy menulisnya ke `.env` di sebelah compose file). Hanya satu baris:
+2. **Environment** (tab Environment; Dokploy menulisnya ke `.env` di sebelah compose file). Isi dua baris wajib:
 
    ```env
    SKY_PUBLIC_URL=https://runner.contoh.com
+   POSTGRES_PASSWORD=<acak panjang, mis. openssl rand -hex 24>
    ```
 
-   Jangan menyalin seluruh `.env.example`; baris lain di sana berkomentar karena sudah punya default. Opsional: `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai aplikasi lain; `SKY_VERSION` untuk menahan versi tertentu.
+   Opsional: `GRAFANA_ADMIN_PASSWORD` (bila memakai profile monitoring), `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai, `SKY_VERSION` untuk menahan versi. Daftar lengkap ada di `.env.example`.
 3. **Domain**: tab Domains → Add Domain → service `controller`, port `8080`, HTTPS dengan Let's Encrypt. Isi host yang sama dengan `SKY_PUBLIC_URL`.
 4. **Deploy**, lalu buka `SKY_PUBLIC_URL` di browser: buat akun super admin, lalu isi GitHub App di menu **GitHub App** (§4) dan tambah host (§5b). Cek log service `controller` bila halaman tidak muncul (harus ada `controller berjalan`).
 
 Catatan:
 
-- **Label runner kustom** (opsional): Advanced → Mounts → File Mount bernama `labels.yaml` berisi salinan `config/labels.yaml`, lalu tambahkan `SKY_LABELS_FILE=../files/labels.yaml` di Environment. Tanpa ini, `config/labels.yaml` dari repo yang dipakai.
-- **Upgrade dari v0.2.0 di Dokploy** yang menyimpan secret di `/etc/sky-runner/secrets`: tambahkan `SKY_SECRETS_DIR=/etc/sky-runner/secrets` di Environment supaya password database lama tetap dipakai, dan `GITHUB_APP_ID=<id lama>` bila kamu ingin kredensial App tetap dari file (atau kosongkan dan isi ulang di menu GitHub App; file `dashboard_password` tidak dipakai lagi, akun dibuat di browser).
+- **Label runner** ditanam di image controller (`config/labels.yaml`); tidak ada mount file. Mengubahnya berarti membangun image sendiri (`docker build`, lalu `SKY_IMAGE`/`SKY_VERSION` di Environment).
+- **Upgrade dari v0.2.0:** isi `POSTGRES_PASSWORD` dengan nilai lama dari file `postgres_password` (`controller_db_password` sama nilainya) supaya Postgres lama tetap bisa dibuka. File secret lama tidak dipakai lagi (termasuk `dashboard_password`); kredensial GitHub App diisi ulang di menu GitHub App.
 - Upgrade: ubah `SKY_VERSION` di Environment (atau tarik `main`/tag baru bila tidak dipin), lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
 - Traefik Dokploy menyambung ke controller dari jaringan Docker (alamat privat), jadi `X-Forwarded-For` darinya dipercaya tanpa pengaturan tambahan.
-- Service `secrets-init` berhenti setelah selesai (status *exited 0*); itu normal.
 
 ## 6. Nested virtualization
 
@@ -320,9 +320,8 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 
 | Gejala | Penyebab umum | Langkah |
 |---|---|---|
-| Controller restart terus, log `mode ... terlalu terbuka` | File di folder secret bisa dibaca semua user (hanya bila `SKY_SECRETS_DIR` menunjuk folder buatan sendiri) | `chmod 0400` pada file itu, atau hapus `SKY_SECRETS_DIR` agar memakai volume otomatis |
-| Controller log `secret ... permission denied` | Pemilik file salah di folder `SKY_SECRETS_DIR` buatan sendiri | `docker compose up -d secrets-init` mengatur ulang pemilik (uid 65532/999/472) |
-| `secrets-init` gagal: `Permission denied`/`not a directory` | `SKY_SECRETS_DIR` menunjuk file atau folder yang tidak bisa ditulis | Kosongkan `SKY_SECRETS_DIR`, atau arahkan ke folder yang ada | 
+| Controller restart terus, log `POSTGRES_PASSWORD kosong` | Variabel belum diisi di `.env`/Environment | Isi `POSTGRES_PASSWORD` |
+| Controller log `password authentication failed` | `POSTGRES_PASSWORD` berbeda dengan yang dipakai saat volume `pgdata` pertama dibuat | Kembalikan nilai lama, atau ubah password di Postgres (`ALTER USER`) |
 | Recent Deliveries `502`/`504`, atau konsol tidak terbuka | Reverse proxy tidak menjangkau controller | `curl http://127.0.0.1:8080/healthz` di host control plane; cek alamat upstream proxy (§3) |
 | Login konsol ditolak `origin ditolak` | Proxy mengganti header Host dan `SKY_PUBLIC_URL` tidak cocok dengan alamat di browser | Samakan `SKY_PUBLIC_URL` dengan alamat yang dibuka, atau teruskan header Host di proxy |
 | Perintah di modal Tambah host memakai alamat yang salah | `SKY_PUBLIC_URL` kosong atau salah | Isi `SKY_PUBLIC_URL`, lalu `docker compose up -d controller` |

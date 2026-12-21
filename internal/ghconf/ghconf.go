@@ -35,21 +35,6 @@ type Manager struct {
 	appID   int64
 	slug    string
 	webhook []byte
-	env     bool // kredensial dari env/file (menimpa pengaturan konsol)
-}
-
-// UseEnv memasang kredensial dari env/file secret (instalasi lama, atau operator
-// yang memang menyiapkan App sendiri). Pengaturan di konsol dikunci bila ini dipakai.
-func (m *Manager) UseEnv(appID int64, pem, webhook string) error {
-	c, err := github.New(appID, []byte(pem), m.APIURL, m.APIVersion)
-	if err != nil {
-		return err
-	}
-	m.Holder.Set(c)
-	m.mu.Lock()
-	m.appID, m.webhook, m.env = appID, []byte(webhook), true
-	m.mu.Unlock()
-	return nil
 }
 
 // Load membaca pengaturan dari database dan mengaktifkannya (bila lengkap).
@@ -104,22 +89,17 @@ type Status struct {
 	Configured bool   `json:"configured"`
 	AppID      int64  `json:"app_id,omitempty"`
 	Slug       string `json:"slug,omitempty"`
-	// Locked: kredensial datang dari env/file, jadi tidak bisa diubah dari konsol.
-	Locked bool `json:"locked"`
 }
 
 func (m *Manager) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return Status{Configured: m.appID > 0, AppID: m.appID, Slug: m.slug, Locked: m.env}
+	return Status{Configured: m.appID > 0, AppID: m.appID, Slug: m.slug}
 }
 
 // WebhookSecretText mengembalikan webhook secret untuk disalin ke GitHub; dibuat
-// sekali bila belum ada. Bila kredensial dari env, nilainya tidak ditampilkan.
+// sekali bila belum ada.
 func (m *Manager) WebhookSecretText(ctx context.Context) (string, error) {
-	if m.Status().Locked {
-		return "", nil
-	}
 	if s := m.WebhookSecret(); len(s) > 0 {
 		return string(s), nil
 	}
@@ -141,15 +121,9 @@ func (m *Manager) WebhookSecretText(ctx context.Context) (string, error) {
 	return secret, nil
 }
 
-// ErrLocked: kredensial dikelola lewat env/file.
-var ErrLocked = errors.New("kredensial GitHub App dikelola lewat env/file, bukan konsol")
-
 // Connect memeriksa App ID + private key ke GitHub (GET /app), lalu menyimpan
 // dan mengaktifkannya. Kunci yang salah ditolak sebelum disimpan.
 func (m *Manager) Connect(ctx context.Context, appID int64, pem string) (string, error) {
-	if m.Status().Locked {
-		return "", ErrLocked
-	}
 	pem = strings.TrimSpace(pem)
 	if appID <= 0 || !strings.HasPrefix(pem, "-----BEGIN") {
 		return "", errors.New("isi App ID (angka) dan private key (.pem)")

@@ -359,19 +359,14 @@ func cmdDoctor(args []string) error {
 			check("antrean", nil, fmt.Sprintf("%d menunggu", o.PendingRequests))
 		}
 	}
-	// Kredensial GitHub App: dari env/file bila ada, selain itu dari database (konsol web).
+	// Kredensial GitHub App dari database (diisi di konsol web).
 	if pool != nil {
 		box, berr := secretbox.New(cfg.MasterKey.Reveal())
 		check("master key", berr, "")
 		if berr == nil {
 			h := &github.Holder{}
 			m := &ghconf.Manager{Store: store.New(pool), Box: box, Holder: h, APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion}
-			var cerr error
-			if cfg.GitHubAppID > 0 {
-				cerr = m.UseEnv(cfg.GitHubAppID, cfg.AppPrivateKey.Reveal(), cfg.WebhookSecret.Reveal())
-			} else {
-				cerr = m.Load(ctx)
-			}
+			cerr := m.Load(ctx)
 			switch {
 			case cerr != nil:
 				check("kredensial GitHub App", cerr, "")

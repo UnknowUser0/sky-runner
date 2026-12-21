@@ -644,10 +644,6 @@ func (c *Console) githubPut(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	slug, err := c.GH.Connect(ctx, in.AppID, in.PrivateKey)
-	if errors.Is(err, ghconf.ErrLocked) {
-		jsonErr(w, http.StatusConflict, err.Error())
-		return
-	}
 	if err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error()) // pesan memuat alasan dari GitHub, bukan private key
 		return
