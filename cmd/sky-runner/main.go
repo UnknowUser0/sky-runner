@@ -212,7 +212,7 @@ func serve() error {
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL}).Register(mux)
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
-		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
+		HeartbeatTimeout: 90 * time.Second, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
 	go rec.Run(ctx, 30*time.Second)
 
 	srv := &http.Server{

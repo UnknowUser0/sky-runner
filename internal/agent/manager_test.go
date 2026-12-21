@@ -20,7 +20,9 @@ type fakeCtrl struct {
 	jitCalls int
 }
 
-func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, _ []string) ([]string, error) {
+func (f *fakeCtrl) Goodbye(context.Context) error { return nil }
+
+func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, _ []string, _ *Report) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d := f.destroy

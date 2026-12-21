@@ -20,7 +20,7 @@
 {#if failed}
   <div class="boot"><p class="error">Tidak bisa menghubungi controller: {failed}</p><button class="btn" onclick={load}>Coba lagi</button></div>
 {:else if !st}
-  <div class="boot muted">Memuat…</div>
+  <div class="boot soft">Memuat…</div>
 {:else if st.needs_setup}
   <Auth mode="setup" version={st.version} ondone={load} />
 {:else if !st.authenticated}
@@ -30,5 +30,5 @@
 {/if}
 
 <style>
-  .boot { height: 100%; display: grid; place-content: center; gap: 12px; text-align: center; }
+  .boot { height: 100%; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; }
 </style>

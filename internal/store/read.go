@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -47,7 +48,7 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 	o := &Overview{}
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		if o.HostsByStatus, err = countBy(ctx, tx, `SELECT status, count(*) FROM hosts GROUP BY 1`); err != nil {
+		if o.HostsByStatus, err = countBy(ctx, tx, `SELECT `+hostStatusSQL("")+`, count(*) FROM hosts GROUP BY 1`); err != nil {
 			return err
 		}
 		if o.VMsByStatus, err = countBy(ctx, tx, `SELECT status, count(*) FROM vms WHERE status <> 'destroyed' GROUP BY 1`); err != nil {
@@ -62,7 +63,7 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 			  (SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM vm_requests WHERE status = 'pending'),
 			  (SELECT coalesce(avg(extract(epoch FROM booted_at - created_at)), 0) FROM vms WHERE booted_at > now() - interval '1 hour'),
 			  (SELECT count(*) FROM vms WHERE failure_reason IS NOT NULL AND coalesce(stopped_at, updated_at) > now() - interval '1 hour'),
-			  (SELECT coalesce(sum(vcpu_total), 0) FROM hosts WHERE status = 'active'),
+			  (SELECT coalesce(sum(vcpu_total), 0) FROM hosts WHERE `+hostStatusSQL("")+` = 'active'),
 			  (SELECT coalesce(sum(vcpu), 0) FROM vms WHERE status NOT IN ('destroyed', 'failed'))`).
 			Scan(&o.PendingRequests, &o.OldestPendingSec, &o.AvgBootSec1h, &o.FailedVMs1h, &o.CapacityVCPU, &o.UsedVCPU)
 	})
@@ -118,12 +119,23 @@ type HostRow struct {
 	LastHeartbeat *time.Time `json:"last_heartbeat"`
 	ActiveVMs     int        `json:"active_vms"`
 	UsedVCPU      int        `json:"used_vcpu"`
+	Info          json.RawMessage `json:"info"`
+}
+
+// HostLiveWindow: host tanpa heartbeat selama ini ditampilkan sebagai unhealthy
+// walau reconciler belum menandainya (agent mengirim heartbeat tiap 10 detik).
+const HostLiveWindow = "25 seconds"
+
+// hostStatusSQL adalah status host yang ditampilkan: status tersimpan, kecuali
+// host aktif/draining yang heartbeat-nya sudah basi.
+func hostStatusSQL(p string) string {
+	return "(CASE WHEN " + p + "status IN ('active', 'draining') AND coalesce(" + p + "last_heartbeat_at, '-infinity') < now() - interval '" + HostLiveWindow + "' THEN 'unhealthy' ELSE " + p + "status END)"
 }
 
 func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT h.id, h.name, h.status, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
-		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int
+		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
+		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, h.info
 		FROM hosts h
 		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
 		GROUP BY h.id ORDER BY h.name`)

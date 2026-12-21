@@ -22,7 +22,9 @@ TimeoutStopSec=60
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=full
-ReadWritePaths=/var/lib/sky-runner /run/netns /sys/fs/cgroup
+# "-": /run/netns baru ada setelah `ip netns add` pertama; tanpa tanda ini systemd gagal
+# start (status=226/NAMESPACE). Installer juga membuatnya lewat tmpfiles.
+ReadWritePaths=/var/lib/sky-runner -/run/netns /sys/fs/cgroup
 ProtectKernelModules=yes
 ProtectClock=yes
 RestrictRealtime=yes

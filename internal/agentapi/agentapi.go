@@ -43,6 +43,7 @@ func hostID(r *http.Request) string { return r.Context().Value(ctxKey{}).(string
 func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.Handler) {
 	mux.Handle("POST /agent/v1/register", wrapRegister(http.HandlerFunc(a.register)))
 	mux.Handle("POST /agent/v1/heartbeat", a.auth(a.heartbeat))
+	mux.Handle("POST /agent/v1/goodbye", a.auth(a.goodbye))
 	mux.Handle("POST /agent/v1/claim", a.auth(a.claim))
 	mux.Handle("POST /agent/v1/vms/{id}/status", a.auth(a.status))
 	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
@@ -131,6 +132,17 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 type heartbeatReq struct {
 	AgentVersion string   `json:"agent_version"`
 	VMs          []string `json:"vms"` // id VM yang masih hidup di host
+	// Host: kapasitas dan detail mesin terkini; opsional (agent lama tidak mengirim).
+	Host *store.HostInfo `json:"host"`
+}
+
+// goodbye: agent berhenti dengan sengaja, jadi host langsung tampil mati.
+func (a *API) goodbye(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.HostGoodbye(r.Context(), hostID(r)); err != nil {
+		a.storeError(w, "goodbye", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +153,7 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if req.VMs == nil {
 		req.VMs = []string{}
 	}
-	destroy, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs)
+	destroy, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs, req.Host)
 	if err != nil {
 		a.storeError(w, "heartbeat", err)
 		return

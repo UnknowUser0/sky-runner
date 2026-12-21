@@ -202,7 +202,9 @@ if [[ ! -f "$ETC_DIR/agent.env" ]]; then
 fi
 install -m 0644 "$REPO/deploy/sky-agent.service" "$UNIT"
 # Log konsol VM dihapus otomatis setelah 7 hari (systemd-tmpfiles-clean.timer).
-echo "d $STATE_DIR/logs 0750 root root 7d" > /etc/tmpfiles.d/sky-runner.conf
+# /run/netns dibuat tiap boot supaya unit systemd (ReadWritePaths) selalu menemukannya.
+printf 'd %s/logs 0750 root root 7d\nd /run/netns 0755 root root -\n' "$STATE_DIR" > /etc/tmpfiles.d/sky-runner.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/sky-runner.conf
 systemctl daemon-reload
 
 if [[ ! -f $CRED ]]; then

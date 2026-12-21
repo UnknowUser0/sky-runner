@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -38,6 +39,9 @@ type Manager struct {
 	Log     *slog.Logger
 	Total   Capacity // kapasitas host untuk VM (sudah dikurangi cadangan host)
 	Version string
+	// Probe membaca kapasitas dan detail mesin saat ini (nil = tidak dilaporkan).
+	// Dipanggil tiap heartbeat, jadi perubahan CPU/RAM host ikut terdeteksi tanpa restart.
+	Probe func() (Capacity, json.RawMessage, error)
 	// MaxVMs membatasi jumlah VM bersamaan (0 = hanya dibatasi kapasitas). Harus sama
 	// dengan jumlah slot runtime; tanpa ini claim bisa melebihi slot, Start gagal, dan
 	// request kehilangan jatah percobaannya.
@@ -88,6 +92,12 @@ func (m *Manager) Run(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+	// VM sudah bersih; beri tahu controller supaya status host langsung berubah.
+	gctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.Ctrl.Goodbye(gctx); err != nil {
+		m.Log.Warn("goodbye gagal", "err", err)
+	}
 	return nil
 }
 
@@ -233,11 +243,27 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 	destroy()
 }
 
+// report membaca ulang mesin dan memperbarui Total agar penempatan VM memakai angka terbaru.
+func (m *Manager) report() *Report {
+	if m.Probe == nil {
+		return nil
+	}
+	total, info, err := m.Probe()
+	if err != nil {
+		m.Log.Warn("baca kapasitas host gagal", "err", err)
+		return nil
+	}
+	m.mu.Lock()
+	m.Total = total
+	m.mu.Unlock()
+	return &Report{Total: total, Info: info}
+}
+
 func (m *Manager) heartbeatLoop(ctx context.Context) {
 	t := time.NewTicker(m.HeartbeatEvery)
 	defer t.Stop()
 	for {
-		destroy, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running())
+		destroy, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running(), m.report())
 		if err != nil && ctx.Err() == nil {
 			m.Log.Warn("heartbeat gagal", "err", err)
 		}

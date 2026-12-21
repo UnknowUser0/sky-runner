@@ -168,7 +168,7 @@ func register(args []string) error {
 	if err != nil {
 		return err
 	}
-	id, tok, err := agent.NewHTTPClient(*ctrl, "").Register(context.Background(), *join, *name, total, version)
+	id, tok, err := agent.NewHTTPClient(*ctrl, "").Register(context.Background(), *join, *name, total, version, sysInfo())
 	if err != nil {
 		return err
 	}
@@ -246,6 +246,7 @@ func runAgent() error {
 		Log:     log,
 		Total:   total,
 		Version: version,
+		Probe:   probe,
 		MaxVMs:  envInt("SKY_MAX_VMS", 64),
 	}
 	return m.Run(ctx)

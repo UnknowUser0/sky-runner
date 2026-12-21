@@ -7,6 +7,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -337,6 +338,19 @@ type HostInfo struct {
 	MemoryMiBTotal int    `json:"memory_mib_total"`
 	DiskGiBTotal   int    `json:"disk_gib_total"`
 	AgentVersion   string `json:"agent_version"`
+	// Info: detail mesin (OS, kernel, model CPU, KVM, ...) sebagai JSON bebas dari agent.
+	Info json.RawMessage `json:"info,omitempty"`
+}
+
+// maxHostInfo membatasi ukuran info supaya agent tidak bisa membengkakkan database.
+const maxHostInfo = 4096
+
+func cleanInfo(b json.RawMessage) json.RawMessage {
+	var m map[string]any
+	if len(b) == 0 || len(b) > maxHostInfo || json.Unmarshal(b, &m) != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
 }
 
 // RegisterHost menukar join token dengan identitas host + token host jangka panjang.
@@ -350,9 +364,9 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 			return ErrInvalidToken
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO hosts (id, name, token_hash, vcpu_total, memory_mib_total, disk_gib_total, agent_version, last_heartbeat_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
-			hostID, h.Name, th, h.VCPUTotal, h.MemoryMiBTotal, h.DiskGiBTotal, h.AgentVersion); err != nil {
+			INSERT INTO hosts (id, name, token_hash, vcpu_total, memory_mib_total, disk_gib_total, agent_version, info, last_heartbeat_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())`,
+			hostID, h.Name, th, h.VCPUTotal, h.MemoryMiBTotal, h.DiskGiBTotal, h.AgentVersion, cleanInfo(h.Info)); err != nil {
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
 				return fmt.Errorf("%w: nama host %q sudah dipakai", ErrConflict, h.Name)
@@ -366,6 +380,20 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 		return "", "", err
 	}
 	return hostID, hostToken, nil
+}
+
+func nullableJSON(b json.RawMessage) any {
+	if b == nil {
+		return nil
+	}
+	return string(b)
+}
+
+// HostGoodbye dipanggil agent yang berhenti dengan sengaja: heartbeat dibuat basi
+// supaya host langsung tampil mati dan reconciler segera menandai VM-nya.
+func (s *Store) HostGoodbye(ctx context.Context, hostID string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() - interval '1 day' WHERE id = $1`, hostID)
+	return err
 }
 
 // HostByToken mengautentikasi agent.
@@ -660,13 +688,24 @@ func (s *Store) SetRunnerID(ctx context.Context, vmID string, runnerID int64) er
 // Heartbeat memperbarui host dan mengembalikan VM yang harus dihancurkan agent:
 // VM yang controller minta berhenti, dan VM yang tidak (lagi) dikenal controller.
 // running = id VM yang masih hidup di host menurut agent.
-func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string) ([]string, error) {
+func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string, rep *HostInfo) ([]string, error) {
 	var destroy []string
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// Spesifikasi dari agent selalu mengikuti kenyataan di mesin (CPU/RAM bisa berubah);
+		// laporan tanpa angka valid hanya memperbarui heartbeat.
+		var vcpu, mem, disk int
+		var info json.RawMessage
+		if rep != nil && rep.VCPUTotal > 0 && rep.MemoryMiBTotal > 0 && rep.DiskGiBTotal > 0 {
+			vcpu, mem, disk, info = rep.VCPUTotal, rep.MemoryMiBTotal, rep.DiskGiBTotal, cleanInfo(rep.Info)
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE hosts SET last_heartbeat_at = now(), agent_version = $2,
+			  vcpu_total = coalesce(nullif($3, 0), vcpu_total),
+			  memory_mib_total = coalesce(nullif($4, 0), memory_mib_total),
+			  disk_gib_total = coalesce(nullif($5, 0), disk_gib_total),
+			  info = coalesce($6::jsonb, info),
 			  status = CASE WHEN status = 'unhealthy' THEN 'active' ELSE status END
-			WHERE id = $1`, hostID, agentVersion); err != nil {
+			WHERE id = $1`, hostID, agentVersion, vcpu, mem, disk, nullableJSON(info)); err != nil {
 			return err
 		}
 		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.

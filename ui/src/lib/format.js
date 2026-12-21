@@ -15,6 +15,17 @@ export function duration(a, b) {
   return `${Math.floor(s / 3600)} jam ${Math.floor((s % 3600) / 60)} mnt`
 }
 
+export const clock = (t) => (t ? new Date(t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'medium' }) : '-')
+export const gib = (mib) => Math.round(mib / 1024)
+
+// Label status untuk manusia. Nilai asli tetap dipakai untuk logika dan filter.
+export const statusLabel = {
+  running: 'berjalan', queued: 'antre', completed: 'selesai', failed: 'gagal', rejected: 'ditolak',
+  active: 'aktif', draining: 'mengosongkan', unhealthy: 'tidak sehat', revoked: 'dicabut',
+  booting: 'booting', provisioning: 'menyiapkan', ready: 'siap', stopping: 'berhenti',
+  success: 'berhasil', failure: 'gagal', cancelled: 'dibatalkan', destroyed: 'dihapus', orphaned: 'yatim',
+}
+
 // tone memetakan status ke warna titik/lencana.
 export function tone(status) {
   if (['active', 'running', 'ready', 'completed', 'success', 'online'].includes(status)) return 'ok'

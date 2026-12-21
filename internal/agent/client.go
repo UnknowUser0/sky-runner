@@ -31,9 +31,19 @@ type Job struct {
 	AllowForkJobs  bool   `json:"allow_fork_jobs"`
 }
 
+// Report adalah kondisi mesin yang dikirim di setiap heartbeat: kapasitas VM
+// (sudah dikurangi cadangan host) dan detail mesin sebagai JSON bebas.
+type Report struct {
+	Total Capacity
+	Info  json.RawMessage
+}
+
 // Controller adalah API controller yang dipakai Manager (diganti fake di test).
 type Controller interface {
-	Heartbeat(ctx context.Context, version string, vms []string) (destroy []string, err error)
+	// Heartbeat melapor VM yang hidup beserta kapasitas dan detail mesin terkini (rep boleh nil).
+	Heartbeat(ctx context.Context, version string, vms []string, rep *Report) (destroy []string, err error)
+	// Goodbye memberi tahu controller bahwa agent berhenti dengan sengaja.
+	Goodbye(ctx context.Context) error
 	Claim(ctx context.Context, free Capacity, waitSeconds int) (*Job, error)
 	Report(ctx context.Context, vmID, status, reason string) error
 	JITConfig(ctx context.Context, vmID string) (string, error)
@@ -93,7 +103,7 @@ func (c *HTTPClient) post(ctx context.Context, path string, in, out any) (int, e
 }
 
 // Register menukar join token dengan identitas host (dipakai `sky-agent register`).
-func (c *HTTPClient) Register(ctx context.Context, joinToken, name string, total Capacity, version string) (hostID, hostToken string, err error) {
+func (c *HTTPClient) Register(ctx context.Context, joinToken, name string, total Capacity, version string, info json.RawMessage) (hostID, hostToken string, err error) {
 	var out struct {
 		HostID    string `json:"host_id"`
 		HostToken string `json:"host_token"`
@@ -101,19 +111,29 @@ func (c *HTTPClient) Register(ctx context.Context, joinToken, name string, total
 	_, err = c.post(ctx, "/agent/v1/register", map[string]any{
 		"join_token": joinToken,
 		"host": map[string]any{"name": name, "vcpu_total": total.VCPU, "memory_mib_total": total.MemoryMiB,
-			"disk_gib_total": total.DiskGiB, "agent_version": version},
+			"disk_gib_total": total.DiskGiB, "agent_version": version, "info": info},
 	}, &out)
 	return out.HostID, out.HostToken, err
 }
 
-func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string) ([]string, error) {
+func (c *HTTPClient) Goodbye(ctx context.Context) error {
+	_, err := c.post(ctx, "/agent/v1/goodbye", struct{}{}, nil)
+	return err
+}
+
+func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string, rep *Report) ([]string, error) {
 	var out struct {
 		Destroy []string `json:"destroy"`
 	}
 	if vms == nil {
 		vms = []string{}
 	}
-	_, err := c.post(ctx, "/agent/v1/heartbeat", map[string]any{"agent_version": version, "vms": vms}, &out)
+	body := map[string]any{"agent_version": version, "vms": vms}
+	if rep != nil {
+		body["host"] = map[string]any{"vcpu_total": rep.Total.VCPU, "memory_mib_total": rep.Total.MemoryMiB,
+			"disk_gib_total": rep.Total.DiskGiB, "info": rep.Info}
+	}
+	_, err := c.post(ctx, "/agent/v1/heartbeat", body, &out)
 	return out.Destroy, err
 }
 

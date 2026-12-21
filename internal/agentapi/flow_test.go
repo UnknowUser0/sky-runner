@@ -785,3 +785,28 @@ func TestDrainingHostGetsNoWork(t *testing.T) {
 		t.Fatalf("host tidak ada: %v", err)
 	}
 }
+
+func TestHeartbeatUpdatesSpecsAndGoodbye(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}, "host": map[string]any{
+		"vcpu_total": 12, "memory_mib_total": 24576, "disk_gib_total": 300, "info": map[string]any{"cpu_model": "Xeon", "kvm": true}}}, 200, nil)
+	hosts, err := e.st.Hosts(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0].VCPU != 12 || hosts[0].MemoryMiB != 24576 || hosts[0].DiskGiB != 300 ||
+		!strings.Contains(string(hosts[0].Info), "Xeon") || hosts[0].Status != "active" {
+		t.Fatalf("spesifikasi tidak ikut heartbeat: %+v, %v", hosts, err)
+	}
+	// Heartbeat lama tanpa laporan tidak boleh menimpa angka yang ada.
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 200, nil)
+	if hosts, _ = e.st.Hosts(ctx); hosts[0].VCPU != 12 {
+		t.Fatalf("heartbeat tanpa laporan menimpa spesifikasi: %+v", hosts)
+	}
+	e.call("POST", "/agent/v1/goodbye", e.token, nil, 204, nil)
+	if hosts, _ = e.st.Hosts(ctx); hosts[0].Status != "unhealthy" {
+		t.Fatalf("setelah goodbye status = %q, mau unhealthy", hosts[0].Status)
+	}
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 200, nil)
+	if hosts, _ = e.st.Hosts(ctx); hosts[0].Status != "active" {
+		t.Fatalf("agent yang kembali harus aktif lagi: %q", hosts[0].Status)
+	}
+}
