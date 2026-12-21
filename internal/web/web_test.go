@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -51,40 +53,170 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
-func TestDashboardAuthAndEscaping(t *testing.T) {
-	d := &Dashboard{R: fakeReader{}, Password: "rahasia", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	get := func(user, pass string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/dashboard", nil)
-		if user != "" {
-			r.SetBasicAuth(user, pass)
+// fakeAdmin menambah operasi tulis ke fakeReader dan mencatat panggilannya.
+type fakeAdmin struct {
+	fakeReader
+	revoked string
+	update  *store.TenantUpdate
+}
+
+func (f *fakeAdmin) JobDetail(_ context.Context, id int64) (*store.JobRow, []store.VMEvent, error) {
+	if id != 1 {
+		return nil, nil, store.ErrNotFound
+	}
+	return &store.JobRow{ID: 1, Repo: "acme/app", Label: "sky-runner-small", Status: "running", QueuedAt: time.Now()},
+		[]store.VMEvent{{ID: "sr-abc", Host: "host-1", Status: "running", CreatedAt: time.Now()}}, nil
+}
+func (f *fakeAdmin) CreateJoinToken(context.Context, time.Duration) (string, error) {
+	return "srj_tokenuji", nil
+}
+func (f *fakeAdmin) RevokeHost(_ context.Context, id string) error { f.revoked = id; return nil }
+func (f *fakeAdmin) UpdateTenant(_ context.Context, _ int64, u store.TenantUpdate) error {
+	f.update = &u
+	return nil
+}
+
+type client struct {
+	t      *testing.T
+	h      http.Handler
+	cookie *http.Cookie
+}
+
+func (c *client) do(method, path string, form url.Values, hdr map[string]string) *httptest.ResponseRecorder {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	r := httptest.NewRequest(method, "http://sky.example"+path, body)
+	if form != nil {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	if c.cookie != nil {
+		r.AddCookie(c.cookie)
+	}
+	w := httptest.NewRecorder()
+	c.h.ServeHTTP(w, r)
+	for _, ck := range w.Result().Cookies() {
+		if ck.Name == cookieName {
+			c.cookie = ck
 		}
-		w := httptest.NewRecorder()
-		d.ServeHTTP(w, r)
-		return w
 	}
-	if c := get("", "").Code; c != 401 {
-		t.Fatalf("tanpa auth: %d", c)
+	return w
+}
+
+func newConsole(t *testing.T, pass string) (*client, *fakeAdmin) {
+	a := &fakeAdmin{}
+	mux := http.NewServeMux()
+	(&Console{A: a, Password: pass, Version: "v-test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Register(mux)
+	return &client{t: t, h: mux}, a
+}
+
+func TestConsoleLoginAndPages(t *testing.T) {
+	c, _ := newConsole(t, "rahasia")
+	if w := c.do("GET", "/", nil, nil); w.Code != 303 || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") {
+		t.Fatalf("tanpa sesi harus ke login: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	if c := get("admin", "salah").Code; c != 401 {
-		t.Fatalf("password salah: %d", c)
+	if w := c.do("POST", "/login", url.Values{"password": {"salah"}}, nil); w.Code != 401 || c.cookie != nil {
+		t.Fatalf("password salah: %d", w.Code)
 	}
-	w := get("admin", "rahasia")
-	if w.Code != 200 {
-		t.Fatalf("auth benar: %d", w.Code)
+	w := c.do("POST", "/login", url.Values{"password": {"rahasia"}, "next": {"//evil.example/x"}}, nil)
+	if w.Code != 303 || w.Header().Get("Location") != "/" || c.cookie == nil || !c.cookie.HttpOnly || c.cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("login: %d loc=%q cookie=%+v", w.Code, w.Header().Get("Location"), c.cookie)
 	}
-	html := w.Body.String()
-	if strings.Contains(html, "<script>alert") {
-		t.Fatal("nama repo tidak di-escape")
-	}
-	for _, want := range []string{"host-1", "acme", "8 / 30", "sky-runner-small"} {
-		if !strings.Contains(html, want) {
-			t.Errorf("dashboard tidak memuat %q", want)
+	for path, want := range map[string]string{
+		"/":        "host-1",
+		"/jobs":    "sky-runner-small",
+		"/jobs/1":  "sr-abc",
+		"/hosts":   "Tambah host",
+		"/tenants": "Ubah kuota",
+	} {
+		w := c.do("GET", path, nil, nil)
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d, tidak memuat %q", path, w.Code, want)
+		}
+		if strings.Contains(body, "<script>alert") {
+			t.Errorf("%s: nama repo tidak di-escape", path)
+		}
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+			t.Errorf("%s: CSP hilang", path)
 		}
 	}
-	off := &Dashboard{R: fakeReader{}}
-	w2 := httptest.NewRecorder()
-	off.ServeHTTP(w2, httptest.NewRequest("GET", "/dashboard", nil))
-	if w2.Code != 404 {
-		t.Fatalf("tanpa password dashboard harus mati: %d", w2.Code)
+	if w := c.do("GET", "/jobs/999", nil, nil); w.Code != 404 {
+		t.Errorf("job tidak ada: %d", w.Code)
+	}
+	if w := c.do("GET", "/assets/app.css", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "--accent") {
+		t.Errorf("aset: %d", w.Code)
+	}
+	if w := c.do("GET", "/dashboard", nil, nil); w.Code != 301 {
+		t.Errorf("alamat lama: %d", w.Code)
+	}
+}
+
+func TestConsoleActionsAndCSRF(t *testing.T) {
+	c, a := newConsole(t, "rahasia")
+	c.do("POST", "/login", url.Values{"password": {"rahasia"}}, nil)
+	same := map[string]string{"Origin": "http://sky.example"}
+
+	if w := c.do("POST", "/hosts/new", nil, map[string]string{"Origin": "https://evil.example"}); w.Code != 403 {
+		t.Fatalf("origin lain harus ditolak: %d", w.Code)
+	}
+	if w := c.do("POST", "/hosts/new", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != 403 {
+		t.Fatalf("cross-site harus ditolak: %d", w.Code)
+	}
+	w := c.do("POST", "/hosts/new", nil, same)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "--join srj_tokenuji") || !strings.Contains(w.Body.String(), "--controller https://sky.example") {
+		t.Fatalf("tambah host: %d %s", w.Code, w.Body.String())
+	}
+
+	if w := c.do("POST", "/hosts/h-1/revoke", url.Values{"confirm": {"salah"}}, same); w.Code != 400 || a.revoked != "" {
+		t.Fatalf("revoke tanpa konfirmasi: %d", w.Code)
+	}
+	if w := c.do("POST", "/hosts/h-1/revoke", url.Values{"confirm": {"h-1"}}, same); w.Code != 303 || a.revoked != "h-1" {
+		t.Fatalf("revoke: %d %q", w.Code, a.revoked)
+	}
+
+	form := url.Values{"max_parallel": {"6"}, "max_jobs_per_day": {"100"}, "max_minutes_per_day": {"900"}, "max_job_timeout": {"120"}, "allow_fork_jobs": {"on"}}
+	if w := c.do("POST", "/tenants/77", form, same); w.Code != 303 || a.update == nil || *a.update.MaxParallel != 6 || !*a.update.AllowForkJobs || *a.update.Suspended {
+		t.Fatalf("update tenant: %d %+v", w.Code, a.update)
+	}
+	form.Set("max_parallel", "abc")
+	if w := c.do("POST", "/tenants/77", form, same); w.Code != 400 {
+		t.Fatalf("angka tidak valid: %d", w.Code)
+	}
+
+	c.do("POST", "/logout", nil, same)
+	if w := c.do("POST", "/hosts/new", nil, same); w.Code != 401 {
+		t.Fatalf("setelah logout: %d", w.Code)
+	}
+}
+
+func TestConsoleSessionAndDisabled(t *testing.T) {
+	cs := &Console{Password: "satu"}
+	now := time.Now()
+	cs.now = func() time.Time { return now }
+	tok := cs.newSession()
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: cookieName, Value: tok})
+	if !cs.validSession(r) {
+		t.Fatal("sesi baru harus valid")
+	}
+	cs.now = func() time.Time { return now.Add(sessionTTL + time.Second) }
+	if cs.validSession(r) {
+		t.Fatal("sesi kedaluwarsa harus ditolak")
+	}
+	cs.now, cs.Password = nil, "dua"
+	if cs.validSession(r) {
+		t.Fatal("ganti password harus membatalkan sesi lama")
+	}
+
+	c, _ := newConsole(t, "")
+	for _, p := range []string{"/", "/login", "/assets/app.css"} {
+		if w := c.do("GET", p, nil, nil); w.Code != 404 {
+			t.Errorf("konsol mati, %s = %d", p, w.Code)
+		}
 	}
 }

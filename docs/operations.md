@@ -18,7 +18,7 @@ sky doctor        # secret, labels, database, migrasi, host aktif, GitHub App
 docker compose ps # semua service harus healthy
 ```
 
-Dashboard hanya-baca ada di `https://<SKY_DOMAIN>/dashboard` (user `admin`, password di `secrets/dashboard_password`).
+Konsol web ada di `https://<SKY_DOMAIN>/` (password di `secrets/dashboard_password`): ringkasan, job, host (tambah/cabut), dan kuota tenant. Sesi login berlaku 12 jam; mengganti password membatalkan semua sesi.
 
 ### 1.2 Prometheus dan Grafana
 
@@ -132,7 +132,7 @@ docker compose --profile build run --rm image-builder
 
 VM yang sedang berjalan tidak terpengaruh. VM baru memakai image baru. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`.
 
-Image dibangun di host controller dan ditulis ke `/var/lib/sky-runner/images` host itu. Untuk host agent lain, salin `vmlinux` dan `rootfs.ext4` (mode 0444) ke path yang sama, atau jalankan image-builder di host tersebut.
+Image dibangun di mesin control plane. Host agent mengunduhnya dari controller: jalankan `sudo ./scripts/install-agent.sh` (tanpa `--join`) di setiap host agent; hanya file yang berubah yang diunduh.
 
 ## 4. Rollback
 
@@ -183,7 +183,7 @@ Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart control
 | Webhook secret | Buat nilai baru (`head -c 32 /dev/urandom \| base64`), tulis ke `secrets/webhook_secret` (pemilik 65532, mode 0400), restart controller, lalu langsung tempel nilai yang sama di GitHub App → Webhook secret. Webhook yang datang di antara dua langkah itu ditolak 401; kirim ulang lewat **Advanced → Recent Deliveries**. |
 | Private key GitHub App | Di GitHub App, **Generate a private key** baru. `sudo ./scripts/init-secrets.sh /path/baru.pem`, `docker compose restart controller`, `sky doctor` harus PASS, lalu hapus key lama di halaman App dan file `.pem` yang diunduh. |
 | Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, tulis nilai yang sama ke `secrets/postgres_password` dan `secrets/controller_db_password` (pemilik dan mode seperti `init-secrets.sh`), lalu `docker compose up -d --force-recreate postgres controller`. |
-| Password dashboard / Grafana | Tulis nilai baru ke file secret-nya, restart controller / Grafana. Password Grafana yang sudah tersimpan di volume diubah lewat UI Grafana, karena variabel `__FILE` hanya dipakai saat database Grafana pertama dibuat. |
+| Password konsol web / Grafana | Tulis nilai baru ke file secret-nya, restart controller / Grafana. Password Grafana yang sudah tersimpan di volume diubah lewat UI Grafana, karena variabel `__FILE` hanya dipakai saat database Grafana pertama dibuat. |
 | Token host agent | `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang: `sudo ./scripts/install-agent.sh --join "$(sky host join-token)" --controller https://<domain>`. |
 
 ## 7. Runbook gangguan
@@ -240,9 +240,9 @@ Gejalanya di log controller: error `403`/`429` saat membuat JIT config atau meng
 
 Isi `secrets/webhook_secret` tidak sama dengan di GitHub App, atau file berisi spasi/baris tambahan dari editor (controller memangkas spasi di awal/akhir). Samakan nilainya, restart controller, kirim ulang delivery.
 
-### Dashboard 404
+### Konsol web 404
 
-Dashboard mati karena `secrets/dashboard_password` kosong. Isi file itu (pemilik 65532, mode 0400) dan restart controller.
+Konsol mati karena `secrets/dashboard_password` kosong. Isi file itu (pemilik 65532, mode 0400) dan restart controller.
 
 ## 8. Checklist rilis
 

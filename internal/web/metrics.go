@@ -1,19 +1,15 @@
-// Package web berisi /metrics (format teks Prometheus) dan dashboard HTML minimal.
+// Package web berisi /metrics (format teks Prometheus) dan konsol web control plane.
 // Keduanya dibaca dari Postgres saat diminta: tidak ada state metrik di memori,
 // jadi restart controller tidak menghapus apa pun.
 package web
 
 import (
 	"context"
-	"crypto/subtle"
-	"embed"
 	"fmt"
-	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/store"
@@ -101,87 +97,5 @@ func writeMetrics(w io.Writer, version string, o *store.Overview, tenants []stor
 	gauge("sky_runner_tenant_minutes_today", "Menit VM terpakai hari ini (UTC) per tenant.")
 	for _, t := range tenants {
 		fmt.Fprintf(w, "sky_runner_tenant_minutes_today{tenant=%q} %.1f\n", t.Login, t.MinutesToday)
-	}
-}
-
-//go:embed dashboard.html
-var tmplFS embed.FS
-
-var funcs = template.FuncMap{
-	"ago": func(t *time.Time) string {
-		if t == nil {
-			return "-"
-		}
-		return time.Since(*t).Round(time.Second).String() + " lalu"
-	},
-	"dur": func(a time.Time, b *time.Time) string {
-		if b == nil {
-			return "-"
-		}
-		return b.Sub(a).Round(time.Second).String()
-	},
-	"pct": func(a, b int) int {
-		if b == 0 {
-			return 0
-		}
-		return a * 100 / b
-	},
-	"fmt1":  func(f float64) string { return fmt.Sprintf("%.0f", f) },
-	"deref": func(t *time.Time) time.Time { return *t },
-	"lower": strings.ToLower,
-}
-
-var dashTmpl = template.Must(template.New("dashboard.html").Funcs(funcs).ParseFS(tmplFS, "dashboard.html"))
-
-// Dashboard adalah halaman status server-rendered, dilindungi HTTP Basic Auth.
-// Tanpa JavaScript; refresh otomatis lewat meta refresh.
-type Dashboard struct {
-	R        Reader
-	Password string // kosong = dashboard dimatikan
-	Log      *slog.Logger
-}
-
-func (d *Dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if d.Password == "" {
-		http.NotFound(w, r)
-		return
-	}
-	user, pass, ok := r.BasicAuth()
-	// Bandingkan dalam waktu konstan; user dan password dicek bersama.
-	good := subtle.ConstantTimeCompare([]byte(user), []byte("admin")) &
-		subtle.ConstantTimeCompare([]byte(pass), []byte(d.Password))
-	if !ok || good != 1 {
-		w.Header().Set("WWW-Authenticate", `Basic realm="sky-runner", charset="UTF-8"`)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	data := struct {
-		Now     time.Time
-		O       *store.Overview
-		Hosts   []store.HostRow
-		Tenants []store.TenantRow
-		Jobs    []store.JobRow
-	}{Now: time.Now().UTC()}
-	var err error
-	if data.O, err = d.R.Overview(ctx); err == nil {
-		if data.Hosts, err = d.R.Hosts(ctx); err == nil {
-			if data.Tenants, err = d.R.Tenants(ctx); err == nil {
-				data.Jobs, err = d.R.RecentJobs(ctx, 50, 0)
-			}
-		}
-	}
-	if err != nil {
-		d.Log.Error("dashboard", "err", err)
-		http.Error(w, "database error", http.StatusServiceUnavailable)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-	w.Header().Set("X-Frame-Options", "DENY")
-	if err := dashTmpl.Execute(w, data); err != nil {
-		d.Log.Error("dashboard template", "err", err)
 	}
 }

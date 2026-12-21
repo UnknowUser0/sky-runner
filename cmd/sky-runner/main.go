@@ -172,13 +172,13 @@ func serve() error {
 	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
 	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
-	(&agentapi.API{Store: st, JIT: gh, Log: log}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary, ImagesDir: cfg.ArtifactsDir}
+	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// /metrics hanya untuk Prometheus di jaringan Compose (Caddy memblokirnya dari luar).
 	mux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log})
-	// Dashboard publik lewat Caddy, dengan Basic Auth; mati bila secret password tidak ada.
-	dash := httpx.NewLimiter(120, time.Minute).Wrap(&web.Dashboard{R: st, Password: cfg.DashboardPassword.Reveal(), Log: log})
-	mux.Handle("GET /dashboard", dash)
-	mux.Handle("GET /{$}", http.RedirectHandler("/dashboard", http.StatusFound))
+	// Konsol web control plane (login password admin); mati bila secret password kosong.
+	(&web.Console{A: st, Password: cfg.DashboardPassword.Reveal(), Version: version, Log: log,
+		LoginLimit: httpx.NewLimiter(10, time.Minute).Wrap}).Register(mux)
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}

@@ -1,0 +1,14 @@
+{{define "content"}}
+{{with .Data}}
+<div class="page-head"><div><a class="muted small" href="/hosts">← Host</a><h1>Tambah host agent</h1></div></div>
+<section class="card">
+  <p>Jalankan di mesin ber-KVM (Debian/Ubuntu, x86_64). Skrip memasang nftables dan paket lain yang dibutuhkan, mengunduh Firecracker, <code>sky-agent</code>, dan base image VM dari control plane ini, lalu mendaftarkan host. Docker tidak dibutuhkan di mesin itu.</p>
+  <div class="cmd">
+    <pre id="cmd">git clone https://github.com/UnknowUser0/sky-runner.git &amp;&amp; cd sky-runner
+sudo ./scripts/install-agent.sh --controller {{.Controller}} --join {{.Token}}</pre>
+    <button class="btn sm" type="button" data-copy="cmd">Salin</button>
+  </div>
+  <p class="warn-text">Token ini sekali pakai, berlaku 1 jam, dan tidak ditampilkan lagi. Perlakukan seperti password.</p>
+</section>
+{{end}}
+{{end}}

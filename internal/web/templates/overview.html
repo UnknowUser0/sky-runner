@@ -1,0 +1,60 @@
+{{define "content"}}
+{{with .Data}}
+<section class="stats">
+  <div class="stat"><span>Antrean</span><b>{{.O.PendingRequests}}</b><small>{{if .O.PendingRequests}}tertua {{fmt0 .O.OldestPendingSec}} dtk{{else}}kosong{{end}}</small></div>
+  <div class="stat"><span>vCPU terpakai</span><b>{{.O.UsedVCPU}}<em>/ {{.O.CapacityVCPU}}</em></b><progress value="{{.O.UsedVCPU}}" max="{{.O.CapacityVCPU}}"></progress></div>
+  <div class="stat"><span>Boot rata-rata (1 jam)</span><b>{{fmt1 .O.AvgBootSec1h}}<em>dtk</em></b><small>VM dibuat sampai runner siap</small></div>
+  <div class="stat {{if .O.FailedVMs1h}}warn{{end}}"><span>VM gagal (1 jam)</span><b>{{.O.FailedVMs1h}}</b><small>boot gagal atau timeout</small></div>
+</section>
+
+<section class="canvas" aria-label="Topologi">
+  <div class="node">
+    <div class="node-head"><span class="node-icon">⇣</span><b>GitHub webhook</b></div>
+    <p class="muted">workflow_job → /webhook</p>
+    <ul class="kv">{{range $k, $v := .O.JobsByStatus24h}}<li><span>{{$k}}</span><b>{{$v}}</b></li>{{else}}<li class="muted">belum ada job 24 jam terakhir</li>{{end}}</ul>
+  </div>
+  <div class="edge" aria-hidden="true"></div>
+  <div class="node">
+    <div class="node-head"><span class="node-icon">≡</span><b>Antrean &amp; scheduler</b></div>
+    <p class="muted">Postgres · SKIP LOCKED</p>
+    <ul class="kv">
+      <li><span>menunggu host</span><b>{{.O.PendingRequests}}</b></li>
+      {{range $k, $v := .O.VMsByStatus}}<li><span>VM {{$k}}</span><b>{{$v}}</b></li>{{end}}
+    </ul>
+  </div>
+  <div class="edge" aria-hidden="true"></div>
+  <div class="node-col">
+    {{range .Hosts}}
+    <a class="node host" href="/hosts#{{.ID}}">
+      <div class="node-head">{{template "pill" .Status}}<b>{{.Name}}</b></div>
+      <p class="muted">{{.ActiveVMs}} VM · {{.UsedVCPU}}/{{.VCPU}} vCPU</p>
+      <progress value="{{.UsedVCPU}}" max="{{.VCPU}}"></progress>
+    </a>
+    {{else}}
+    <div class="node empty">
+      <b>Belum ada host agent</b>
+      <p class="muted">Tambahkan mesin ber-KVM untuk menjalankan job.</p>
+      <a class="btn primary sm" href="/hosts">Tambah host</a>
+    </div>
+    {{end}}
+  </div>
+</section>
+
+<div class="grid2">
+  <section class="card">
+    <div class="card-head"><h2>Job terbaru</h2><a href="/jobs">Lihat semua</a></div>
+    {{template "jobrows" .Jobs}}
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Tenant</h2><a href="/tenants">Kelola</a></div>
+    <ul class="list">
+    {{range .Tenants}}
+      <li><div><b>{{.Login}}</b>{{if .Suspended}} {{template "pill" "ditangguhkan"}}{{end}}<small class="muted">{{.ActiveVMs}}/{{.MaxParallel}} VM · {{fmt0 .MinutesToday}}/{{.MaxMinutes}} menit hari ini</small></div>
+        <progress class="narrow" value="{{fmt0 .MinutesToday}}" max="{{.MaxMinutes}}"></progress></li>
+    {{else}}<li class="muted">Belum ada instalasi GitHub App.</li>{{end}}
+    </ul>
+  </section>
+</div>
+{{end}}
+{{end}}
+

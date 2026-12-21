@@ -49,6 +49,8 @@ services:
     secrets: [controller_db_password, webhook_secret, github_app_private_key, dashboard_password]
     volumes:
       - ./config/labels.yaml:/etc/sky-runner/labels.yaml:ro
+      # Base image VM hasil image-builder, disajikan ke host agent (read-only).
+      - ${SKY_STATE_DIR:-/var/lib/sky-runner}/images:/artifacts/images:ro
     depends_on:
       postgres:
         condition: service_healthy

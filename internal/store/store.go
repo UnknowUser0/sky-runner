@@ -21,6 +21,7 @@ import (
 var (
 	ErrNotFound     = errors.New("tidak ditemukan")
 	ErrInvalidToken = errors.New("token tidak valid")
+	ErrInvalidValue = errors.New("nilai di luar batas yang diizinkan")
 	ErrConflict     = errors.New("state tidak sesuai")
 )
 
@@ -259,6 +260,18 @@ func (s *Store) CreateJoinToken(ctx context.Context, ttl time.Duration) (string,
 	_, err := s.Pool.Exec(ctx, `INSERT INTO host_join_tokens (token_hash, expires_at) VALUES ($1, now() + $2::interval)`,
 		h, fmt.Sprintf("%d seconds", int(ttl.Seconds())))
 	return tok, err
+}
+
+// JoinTokenValid: join token ada, belum dipakai, dan belum kedaluwarsa.
+// Dipakai agar installer bisa mengunduh sky-agent sebelum host terdaftar.
+func (s *Store) JoinTokenValid(ctx context.Context, joinToken string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT used_at IS NULL AND expires_at > now() FROM host_join_tokens WHERE token_hash = $1`,
+		hashToken(joinToken)).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return ok, err
 }
 
 // HostInfo adalah data registrasi dari agent.

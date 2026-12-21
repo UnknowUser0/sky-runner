@@ -32,7 +32,7 @@ flowchart LR
 | Komponen | Lokasi | Tanggung jawab |
 |---|---|---|
 | Caddy | Compose | TLS otomatis (ACME), reverse proxy ke controller, rate limit dasar, membatasi body webhook |
-| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, dashboard HTML hanya-baca (`/dashboard`, Basic Auth), `/metrics` (internal) |
+| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, konsol web (`/`, login password admin, sesi cookie HMAC), unduhan artefak untuk installer agent (`/agent/v1/artifacts`: `sky-agent` + base image), `/metrics` (internal) |
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
@@ -348,7 +348,7 @@ sky-runner/
 │   ├── agentapi/          # API controller <-> agent
 │   ├── agent/             # loop claim/heartbeat + lifecycle VM (agent)
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
-│   └── web/               # /metrics (format Prometheus) + dashboard HTML
+│   └── web/               # /metrics (format Prometheus) + konsol web (templates/, assets/)
 ├── image/                 # Dockerfile image-builder, kernel config, packages.txt
 ├── config/labels.yaml
 ├── deploy/

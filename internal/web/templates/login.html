@@ -1,0 +1,13 @@
+{{define "content"}}
+<div class="login card">
+  <div class="login-head"><img src="/assets/mark.svg" alt="" width="36" height="36"><h1>sky-runner</h1></div>
+  <p class="muted">Masuk ke control plane. Password ada di <code>secrets/dashboard_password</code> di mesin control plane.</p>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Next}}" id="next">
+    <label for="password">Password admin</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button class="btn primary block" type="submit">Masuk</button>
+  </form>
+</div>
+{{end}}
