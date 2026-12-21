@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Memasang, memperbarui, atau me-rollback host agent sky-runner sebagai systemd service.
-# Mesin ini butuh KVM, tetapi TIDAK butuh Docker: sky-agent dan base image VM
-# diunduh dari control plane (diverifikasi sha256).
+# Mesin ini butuh KVM, tetapi TIDAK butuh Docker: sky-agent diunduh dari control
+# plane (diverifikasi sha256). Base image VM diunduh sky-agent sendiri saat start,
+# dari rilis yang versinya ditentukan control plane, dan hanya sekali per versi.
 #
 #   sudo ./scripts/install-agent.sh --controller https://runner.contoh.com --join srj_...
-#   sudo ./scripts/install-agent.sh            # upgrade agent + base image (host sudah terdaftar)
+#   sudo ./scripts/install-agent.sh            # upgrade agent (host sudah terdaftar)
 #   sudo ./scripts/install-agent.sh --rollback # kembali ke binary sebelumnya
 #
 # Opsi: --controller URL (default: dari pendaftaran sebelumnya, atau https://$SKY_DOMAIN di .env)
@@ -152,24 +153,6 @@ case $rc in
   *) exit 1 ;;
 esac
 
-install -d -m 0750 "$STATE_DIR" "$STATE_DIR/images"
-images_ok=1
-for f in vmlinux rootfs.ext4 software-list.txt; do
-  dest="$STATE_DIR/images/$f"
-  rc=0; fetch "$f" "$dest" || rc=$?
-  case $rc in
-    0) chmod 0444 "$dest.new"
-       # Versi lama disimpan sebagai .prev (hard link); VM yang sedang jalan tetap memegang inode lama.
-       if [[ -f $dest ]]; then rm -f -- "$dest.prev"; ln "$dest" "$dest.prev"; fi
-       mv -f "$dest.new" "$dest" ;;
-    1) ;;
-    *) images_ok=0 ;;
-  esac
-done
-if [[ $images_ok -eq 0 ]]; then
-  echo "Base image belum dibangun di control plane: docker compose --profile build run --rm image-builder" >&2
-fi
-
 echo "== konfigurasi"
 install -d -m 0750 "$ETC_DIR" "$STATE_DIR" "$STATE_DIR/images" "$STATE_DIR/jailer" "$STATE_DIR/logs"
 install -d -m 0700 "$STATE_DIR/agent"
@@ -190,13 +173,8 @@ if [[ ! -f $CRED ]]; then
 fi
 
 systemctl enable sky-agent >/dev/null
-if [[ ! -f "$STATE_DIR/images/vmlinux" || ! -f "$STATE_DIR/images/rootfs.ext4" ]]; then
-  # Agent menolak start tanpa base image; jangan biarkan systemd restart terus-menerus.
-  echo "Base image belum ada di $STATE_DIR/images. Agent terpasang tetapi belum dijalankan."
-  echo "Bangun base image di control plane, lalu jalankan ulang skrip ini (tanpa --join)."
-  exit 0
-fi
 systemctl restart sky-agent
 sleep 2
 systemctl --no-pager --lines=5 status sky-agent || true
-echo "Selesai. Log: journalctl -u sky-agent -f"
+echo "Selesai. Saat start pertama agent mengunduh base image VM (beberapa ratus MB sampai GB);"
+echo "job baru diambil setelah unduhan selesai. Log: journalctl -u sky-agent -f"

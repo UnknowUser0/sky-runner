@@ -172,8 +172,10 @@ func serve() error {
 	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
 	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
-	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary, ImagesDir: cfg.ArtifactsDir}
-	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
+	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version)
+	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
+	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// /metrics hanya untuk Prometheus di jaringan Compose (Caddy memblokirnya dari luar).
 	mux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log})
 	// Konsol web control plane (login password admin); mati bila secret password kosong.
@@ -278,4 +280,21 @@ func hostCmd(args []string) error {
 	}
 	fmt.Println(tok) // satu baris saja, supaya bisa dipakai di $(...)
 	return nil
+}
+
+// baseImage menentukan versi base image yang diminta dari agent: SKY_BASE_IMAGE_VERSION
+// bila diisi, selain itu versi rilis controller ini (tag vX.Y.Z). Build dev tanpa
+// versi eksplisit tidak mengatur base image (agent memakai image lokal).
+func baseImage(explicit, urlTmpl, controllerVersion string) agentapi.BaseImage {
+	v := explicit
+	if v == "" && controllerVersion != "" && !strings.Contains(controllerVersion, "dev") {
+		v = controllerVersion
+		if c := v[0]; c >= '0' && c <= '9' {
+			v = "v" + v // SKY_VERSION ditulis tanpa "v", tag rilis memakai "v"
+		}
+	}
+	if v == "" {
+		return agentapi.BaseImage{}
+	}
+	return agentapi.BaseImage{Version: v, URL: strings.ReplaceAll(urlTmpl, "{version}", v)}
 }

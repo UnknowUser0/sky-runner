@@ -34,10 +34,14 @@ services:
       context: .
       args:
         VERSION: ${SKY_VERSION:-dev}
-    image: sky-runner/controller:${SKY_VERSION:-dev}
+    # Rilis: di-pull dari GHCR (dibangun CI). Versi "dev": dibangun lokal.
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-dev}
     restart: unless-stopped
     command: ["serve"]
     environment:
+      # Base image VM yang diunduh setiap host agent; kosong = ikut versi rilis controller.
+      SKY_BASE_IMAGE_VERSION: ${SKY_BASE_IMAGE_VERSION:-}
+      SKY_BASE_IMAGE_URL: ${SKY_BASE_IMAGE_URL:-https://github.com/UnknowUser0/sky-runner/releases/download/{version}}
       GITHUB_APP_ID: ${GITHUB_APP_ID:?isi GITHUB_APP_ID di .env}
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
       GITHUB_API_VERSION: ${GITHUB_API_VERSION:-2026-03-10}
@@ -49,8 +53,6 @@ services:
     secrets: [controller_db_password, webhook_secret, github_app_private_key, dashboard_password]
     volumes:
       - ./config/labels.yaml:/etc/sky-runner/labels.yaml:ro
-      # Base image VM hasil image-builder, disajikan ke host agent (read-only).
-      - ${SKY_STATE_DIR:-/var/lib/sky-runner}/images:/artifacts/images:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -29,8 +29,10 @@ type API struct {
 	// PollInterval: jeda antar percobaan claim saat long-poll.
 	// ponytail: polling 1 detik per agent -> bila host banyak, ganti dengan LISTEN/NOTIFY.
 	PollInterval time.Duration
-	// Artifacts: unduhan sky-agent + base image untuk installer; nil = route tidak dipasang.
+	// Artifacts: unduhan sky-agent untuk installer; nil = route tidak dipasang.
 	Artifacts *Artifacts
+	// Base: base image VM yang diminta dari semua agent (Version kosong = tidak diatur).
+	Base BaseImage
 }
 
 type ctxKey struct{}
@@ -44,6 +46,7 @@ func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.
 	mux.Handle("POST /agent/v1/claim", a.auth(a.claim))
 	mux.Handle("POST /agent/v1/vms/{id}/status", a.auth(a.status))
 	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
+	mux.Handle("POST /agent/v1/base-image", a.auth(a.baseImage))
 	if a.Artifacts != nil {
 		// Dibungkus limiter yang sama dengan register: join token bisa ditebak-tebak.
 		mux.Handle("GET /agent/v1/artifacts", wrapRegister(a.authInstaller(a.artifactManifest)))

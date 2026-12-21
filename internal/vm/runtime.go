@@ -95,7 +95,7 @@ func (f *Firecracker) Prepare(ctx context.Context) error {
 	}
 	for _, img := range []string{"vmlinux", "rootfs.ext4"} {
 		if _, err := os.Stat(filepath.Join(f.imagesDir(), img)); err != nil {
-			return fmt.Errorf("base image belum ada (%w); jalankan image-builder dulu", err)
+			return fmt.Errorf("base image belum ada (%w)", err)
 		}
 	}
 	f.cleanupOrphans()
