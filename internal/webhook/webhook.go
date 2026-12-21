@@ -47,6 +47,9 @@ type Store interface {
 // Handler adalah http.Handler untuk POST /webhook.
 type Handler struct {
 	Secret []byte
+	// SecretFunc, bila diisi, dipakai menggantikan Secret (kredensial yang bisa
+	// diubah dari konsol). Kosong = GitHub App belum dikonfigurasi (503).
+	SecretFunc func() []byte
 	Labels *labels.Holder
 	Store  Store
 	Log    *slog.Logger
@@ -80,13 +83,22 @@ type payload struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	secret := h.Secret
+	if h.SecretFunc != nil {
+		secret = h.SecretFunc()
+	}
+	// Secret kosong tidak boleh lolos: HMAC dengan kunci kosong bisa dipalsukan siapa saja.
+	if len(secret) == 0 {
+		http.Error(w, "GitHub App belum dikonfigurasi", http.StatusServiceUnavailable)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
 	if err != nil {
 		http.Error(w, "body terlalu besar", http.StatusRequestEntityTooLarge)
 		return
 	}
 	// Signature dulu, sebelum parse JSON atau menyentuh database.
-	if !VerifySignature(h.Secret, body, r.Header.Get("X-Hub-Signature-256")) {
+	if !VerifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
 		h.Log.Warn("webhook signature tidak valid", "remote", r.RemoteAddr)
 		http.Error(w, "signature tidak valid", http.StatusUnauthorized)
 		return

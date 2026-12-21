@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: diperbarui di tahap 7 (2026-12-21).
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: diperbarui setelah v0.2.0 (layanan bersama, penempatan VM, tanpa image-builder di Compose).
 
 ## Non-goals v1
 
@@ -32,6 +32,17 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - **Biaya GitHub untuk runner self-hosted.** Pemakaian runner self-hosted di repo publik gratis. GitHub sempat mengumumkan biaya platform USD 0,002 per menit untuk runner self-hosted di repo privat mulai 1 Maret 2026, lalu menundanya tanpa tanggal baru ([pengumuman GitHub](https://github.com/resources/insights/2026-pricing-changes-for-github-actions)). Status ini perlu dicek ulang sebelum memakai sky-runner untuk repo privat dalam jumlah besar.
 - **Repo publik di organisasi**: runner group *Default* secara bawaan tidak melayani repo publik (docs/install.md §4.4).
 
+## Layanan bersama (multi-tenant)
+
+- **Host dipakai bersama semua tenant.** Isolasi antar-tenant adalah microVM, bukan host terpisah. Host khusus untuk satu tenant (bawa mesin sendiri) belum ada.
+- **GitHub App tunggal.** Semua tenant memakai satu App milik operator, yang diisi di dashboard; private key dan webhook secret hanya di control plane operator. Pengguna tidak bisa menjalankan control plane sendiri dengan App itu; yang ingin mandiri menjalankan control plane sendiri dan mengisi App-nya sendiri (docs/install.md §4).
+- **Satu tingkat akun.** Dashboard punya akun super admin (dibuat saat setup), tanpa peran lain, tanpa undangan, tanpa SSO/2FA. Penambahan akun admin kedua belum ada di UI.
+- **Pengunjung pertama menjadi super admin.** Halaman setup tidak dilindungi kode undangan; buat akun segera setelah deploy (docs/install.md §5).
+- **Penempatan sederhana.** Job baru ke host dengan proporsi vCPU bebas terbesar, FIFO global, tanpa prioritas atau round-robin antar-tenant (tenant besar bisa menunda tenant kecil, dibatasi `max_parallel`). Request besar bisa menunggu lama saat host nyaris penuh karena request kecil di belakangnya boleh mendahului.
+- **Polling per host.** Setiap agent yang menunggu memicu satu query claim per detik. Nyaman untuk puluhan sampai ratusan host; di atas itu ganti dengan `LISTEN/NOTIFY` (`ponytail` di kode).
+- **Host milik tenant (BYO) belum ada.** Butuh token host yang terikat tenant dan filter claim per tenant (ADR-0006).
+- **Tidak ada penagihan, akun pengguna, atau pendaftaran mandiri.** Kuota per tenant diatur operator lewat CLI/konsol.
+
 ## Operasional
 
 - **Restart agent menghentikan semua VM di host itu.** VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
@@ -54,4 +65,5 @@ Ringkasan; detail di [security-model.md](security-model.md).
 ## Belum teruji (per tahap 7)
 
 - Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
-- `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image sudah dibangun CI rilis v0.1.0. Integration test memakai Postgres 16; CI memakai Postgres 18.
+- `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image dibangun CI rilis. Integration test (termasuk penempatan dan kapasitas antar-host di `internal/agentapi`) dijalankan di Postgres 16 secara lokal; CI memakai Postgres 18.
+- Penempatan dengan lebih dari satu host nyata dan beberapa VM bersamaan di KVM nyata hanya diuji dengan agent/hypervisor tiruan, belum di mesin KVM (test/e2e).

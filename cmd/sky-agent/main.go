@@ -246,6 +246,7 @@ func runAgent() error {
 		Log:     log,
 		Total:   total,
 		Version: version,
+		MaxVMs:  envInt("SKY_MAX_VMS", 64),
 	}
 	return m.Run(ctx)
 }

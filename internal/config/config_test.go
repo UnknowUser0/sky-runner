@@ -55,7 +55,9 @@ func TestSecretNeverPrinted(t *testing.T) {
 	}
 }
 
-func TestDashboardPasswordOptional(t *testing.T) {
+// Kredensial GitHub App opsional: tanpa GITHUB_APP_ID, controller tetap start dan
+// admin mengisinya di konsol web. Dengan GITHUB_APP_ID, file-nya wajib ada.
+func TestGitHubCredentialsOptional(t *testing.T) {
 	dir := t.TempDir()
 	put := func(name, body string) string {
 		p := filepath.Join(dir, name)
@@ -64,20 +66,28 @@ func TestDashboardPasswordOptional(t *testing.T) {
 		}
 		return p
 	}
-	t.Setenv("GITHUB_APP_ID", "1")
 	t.Setenv("SKY_DB_PASSWORD_FILE", put("db", "x"))
+	t.Setenv("SKY_MASTER_KEY_FILE", put("mk", "0123456789abcdef"))
+	t.Setenv("SKY_WEBHOOK_SECRET_FILE", filepath.Join(dir, "nope"))
+	t.Setenv("SKY_APP_PRIVATE_KEY_FILE", filepath.Join(dir, "nope"))
+
+	t.Setenv("GITHUB_APP_ID", "")
+	if _, err := LoadController(); err != nil {
+		t.Fatalf("tanpa GITHUB_APP_ID harus jalan: %v", err)
+	}
+	t.Setenv("GITHUB_APP_ID", "12")
+	if _, err := LoadController(); err == nil {
+		t.Fatal("GITHUB_APP_ID tanpa file secret harus gagal")
+	}
 	t.Setenv("SKY_WEBHOOK_SECRET_FILE", put("wh", "x"))
 	t.Setenv("SKY_APP_PRIVATE_KEY_FILE", put("key", "x"))
-	for _, tc := range []struct{ name, path, want string }{
-		{"tidak ada", filepath.Join(dir, "nope"), ""},
-		{"kosong", put("empty", ""), ""},
-		{"terisi", put("dash", "pw\n"), "pw"},
-	} {
-		t.Setenv("SKY_DASHBOARD_PASSWORD_FILE", tc.path)
-		c, err := LoadController()
-		if err != nil || c.DashboardPassword.Reveal() != tc.want {
-			t.Fatalf("%s: password %q, err %v", tc.name, c.DashboardPassword.Reveal(), err)
-		}
+	c, err := LoadController()
+	if err != nil || c.GitHubAppID != 12 {
+		t.Fatalf("app id %d, err %v", c.GitHubAppID, err)
+	}
+	t.Setenv("GITHUB_APP_ID", "abc")
+	if _, err := LoadController(); err == nil {
+		t.Fatal("GITHUB_APP_ID bukan angka harus gagal")
 	}
 }
 
@@ -90,10 +100,9 @@ func TestPublicURL(t *testing.T) {
 		}
 		return p
 	}
-	t.Setenv("GITHUB_APP_ID", "1")
+	t.Setenv("GITHUB_APP_ID", "")
 	t.Setenv("SKY_DB_PASSWORD_FILE", put("db"))
-	t.Setenv("SKY_WEBHOOK_SECRET_FILE", put("wh"))
-	t.Setenv("SKY_APP_PRIVATE_KEY_FILE", put("key"))
+	t.Setenv("SKY_MASTER_KEY_FILE", put("mk"))
 	for _, tc := range []struct {
 		in, want string
 		ok       bool

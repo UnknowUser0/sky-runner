@@ -38,6 +38,10 @@ type Manager struct {
 	Log     *slog.Logger
 	Total   Capacity // kapasitas host untuk VM (sudah dikurangi cadangan host)
 	Version string
+	// MaxVMs membatasi jumlah VM bersamaan (0 = hanya dibatasi kapasitas). Harus sama
+	// dengan jumlah slot runtime; tanpa ini claim bisa melebihi slot, Start gagal, dan
+	// request kehilangan jatah percobaannya.
+	MaxVMs int
 
 	HeartbeatEvery time.Duration // default 10 detik
 	BootTimeout    time.Duration // boot sampai guest mengambil JIT, default 5 menit
@@ -115,11 +119,17 @@ func (m *Manager) claimLoop(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		free := m.Free()
-		if free.VCPU < 1 || free.MemoryMiB < 512 {
+		if free.VCPU < 1 || free.MemoryMiB < 512 || (m.MaxVMs > 0 && len(m.Running()) >= m.MaxVMs) {
 			sleep(ctx, 2*time.Second) // penuh: tunggu VM selesai
 			continue
 		}
-		job, err := m.Ctrl.Claim(ctx, free, 25)
+		// Saat VM masih berjalan, kapasitas bisa lepas kapan saja; long-poll pendek
+		// supaya request yang baru muat tidak menunggu sampai 25 detik.
+		wait := 25
+		if len(m.Running()) > 0 {
+			wait = 5
+		}
+		job, err := m.Ctrl.Claim(ctx, free, wait)
 		if err != nil {
 			if ctx.Err() == nil {
 				m.Log.Warn("claim gagal", "err", err, "retry_in", backoff)

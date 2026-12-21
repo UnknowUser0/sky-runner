@@ -47,10 +47,12 @@ type Controller struct {
 	GitHubAppID      int64
 	GitHubAPIURL     string
 	GitHubAPIVersion string
-	WebhookSecret    Secret
-	AppPrivateKey    Secret // PEM
-	// DashboardPassword kosong bila file tidak ada: dashboard dimatikan.
-	DashboardPassword Secret
+	// WebhookSecret dan AppPrivateKey opsional: bila file ada, kredensial GitHub App
+	// dipakai dari sini (instalasi lama); bila tidak, admin mengisinya di konsol web.
+	WebhookSecret Secret
+	AppPrivateKey Secret // PEM
+	// MasterKey mengenkripsi kredensial yang disimpan di database.
+	MasterKey Secret
 }
 
 // LoadController membaca env. Secret dibaca dari file (*_FILE), bukan env,
@@ -81,13 +83,16 @@ func LoadController() (*Controller, error) {
 		}
 	}
 
-	id, err := strconv.ParseInt(os.Getenv("GITHUB_APP_ID"), 10, 64)
-	if err != nil || id <= 0 {
-		errs = append(errs, errors.New("GITHUB_APP_ID wajib berupa angka positif"))
+	// GITHUB_APP_ID opsional (kosong = diisi lewat konsol web).
+	if v := os.Getenv("GITHUB_APP_ID"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			errs = append(errs, errors.New("GITHUB_APP_ID harus berupa angka positif"))
+		}
+		c.GitHubAppID = id
 	}
-	c.GitHubAppID = id
 
-	dbPass, err := ReadSecretFile(env("SKY_DB_PASSWORD_FILE", "/run/secrets/controller_db_password"))
+	dbPass, err := ReadSecretFile(env("SKY_DB_PASSWORD_FILE", "/secrets/controller_db_password"))
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -100,15 +105,15 @@ func LoadController() (*Controller, error) {
 	}
 	c.DatabaseURL = Secret{u.String()}
 
-	if c.WebhookSecret, err = ReadSecretFile(env("SKY_WEBHOOK_SECRET_FILE", "/run/secrets/webhook_secret")); err != nil {
+	if c.MasterKey, err = ReadSecretFile(env("SKY_MASTER_KEY_FILE", "/secrets/master_key")); err != nil {
 		errs = append(errs, err)
 	}
-	if c.AppPrivateKey, err = ReadSecretFile(env("SKY_APP_PRIVATE_KEY_FILE", "/run/secrets/github_app_private_key")); err != nil {
-		errs = append(errs, err)
-	}
-	// Dashboard opsional: file tidak ada atau kosong = dashboard mati.
-	if p := env("SKY_DASHBOARD_PASSWORD_FILE", "/run/secrets/dashboard_password"); fileNonEmpty(p) {
-		if c.DashboardPassword, err = ReadSecretFile(p); err != nil {
+	// Kredensial GitHub App dari file hanya dipakai bila GITHUB_APP_ID dan keduanya ada.
+	if c.GitHubAppID > 0 {
+		if c.WebhookSecret, err = ReadSecretFile(env("SKY_WEBHOOK_SECRET_FILE", "/secrets/webhook_secret")); err != nil {
+			errs = append(errs, err)
+		}
+		if c.AppPrivateKey, err = ReadSecretFile(env("SKY_APP_PRIVATE_KEY_FILE", "/secrets/github_app_private_key")); err != nil {
 			errs = append(errs, err)
 		}
 	}

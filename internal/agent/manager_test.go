@@ -113,6 +113,58 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// Beberapa VM berjalan bersamaan di satu host selama kapasitas cukup; request yang
+// tidak muat menunggu sampai ada VM selesai, lalu langsung berjalan.
+func TestManagerRunsManyVMsWhileCapacityAllows(t *testing.T) {
+	job := func(id string, vcpu int) Job {
+		return Job{ID: id, VCPU: vcpu, MemoryMiB: 1024 * vcpu, DiskGiB: 10 * vcpu, TimeoutMinutes: 60}
+	}
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{job("sr-a", 2), job("sr-b", 2), job("sr-c", 2), job("sr-d", 4)}}
+	rt := newFakeRT()
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Total: Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 200}, HeartbeatEvery: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	running := func() []string { r := m.Running(); slices.Sort(r); return r }
+	waitFor(t, "tiga VM bersamaan", func() bool { return slices.Equal(running(), []string{"sr-a", "sr-b", "sr-c"}) })
+	if f := m.Free(); f.VCPU != 2 {
+		t.Fatalf("sisa vCPU = %d, mau 2", f.VCPU)
+	}
+	time.Sleep(50 * time.Millisecond) // sr-d butuh 4 vCPU: tidak boleh jalan selagi sisa 2
+	if len(ctrl.statuses("sr-d")) != 0 {
+		t.Fatalf("sr-d berjalan padahal kapasitas tidak cukup: %v", ctrl.statuses("sr-d"))
+	}
+	rt.exit("sr-a")
+	waitFor(t, "sr-d berjalan setelah sr-a selesai", func() bool { return slices.Contains(running(), "sr-d") })
+}
+
+// SKY_MAX_VMS membatasi VM bersamaan walau vCPU/RAM/disk masih lega.
+func TestManagerHonorsMaxVMs(t *testing.T) {
+	var jobs []Job
+	for _, id := range []string{"sr-a", "sr-b", "sr-c"} {
+		jobs = append(jobs, Job{ID: id, VCPU: 1, MemoryMiB: 1024, DiskGiB: 10, TimeoutMinutes: 60})
+	}
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: jobs}
+	rt := newFakeRT()
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), MaxVMs: 2,
+		Total: Capacity{VCPU: 16, MemoryMiB: 65536, DiskGiB: 500}, HeartbeatEvery: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, "dua VM berjalan", func() bool { return len(m.Running()) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if n := len(m.Running()); n != 2 || len(ctrl.statuses("sr-c")) != 0 {
+		t.Fatalf("MaxVMs dilanggar: running=%v sr-c=%v", m.Running(), ctrl.statuses("sr-c"))
+	}
+	rt.exit("sr-a")
+	waitFor(t, "sr-c berjalan setelah ada slot", func() bool { return len(ctrl.statuses("sr-c")) > 0 })
+}
+
 func TestManagerLifecycle(t *testing.T) {
 	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{
 		{ID: "sr-ok", VCPU: 2, MemoryMiB: 4096, DiskGiB: 20, TimeoutMinutes: 60},

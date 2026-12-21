@@ -20,10 +20,12 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/agentapi"
 	"github.com/UnknowUser0/sky-runner/internal/config"
 	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/httpx"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
+	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/update"
 	"github.com/UnknowUser0/sky-runner/internal/web"
@@ -42,11 +44,13 @@ Pemakaian:
                            buat token sekali pakai untuk mendaftarkan host agent
   sky-runner status        ringkasan antrean, VM, host, kapasitas
   sky-runner jobs [--limit 30] [--tenant ID]
-  sky-runner hosts [revoke <id|nama>]
+  sky-runner hosts [drain|undrain|revoke <id|nama>]
+                           drain = berhenti menerima job baru, VM berjalan dibiarkan selesai
   sky-runner tenants [set <installation-id> --max-parallel N --max-jobs-per-day N
                       --max-minutes-per-day N --max-job-timeout N --allow-fork-jobs BOOL
                       --runner-group-id N --suspended BOOL]
   sky-runner logs <job-id> riwayat VM sebuah job
+  sky-runner users [set-password <username>]  daftar akun admin / reset password (baca dari stdin)
   sky-runner doctor        cek konfigurasi, database, host, dan GitHub App
   sky-runner version
 
@@ -77,6 +81,8 @@ func main() {
 		err = cmdHosts(os.Args[2:])
 	case "tenants":
 		err = cmdTenants(os.Args[2:])
+	case "users":
+		err = cmdUsers(os.Args[2:])
 	case "logs":
 		err = cmdLogs(os.Args[2:])
 	case "doctor":
@@ -156,11 +162,24 @@ func serve() error {
 		return err
 	}
 	lh := labels.NewHolder(ls)
-	gh, err := github.New(cfg.GitHubAppID, []byte(cfg.AppPrivateKey.Reveal()), cfg.GitHubAPIURL, cfg.GitHubAPIVersion)
+	st := store.New(pool)
+	// Kredensial GitHub App: dari env/file bila ada (instalasi lama), selain itu dari
+	// database (diisi admin di konsol web). Tanpa keduanya controller tetap jalan dan
+	// UI mengarahkan admin ke halaman pengaturan GitHub.
+	box, err := secretbox.New(cfg.MasterKey.Reveal())
 	if err != nil {
 		return err
 	}
-	st := store.New(pool)
+	gh := &github.Holder{}
+	ghc := &ghconf.Manager{Store: st, Box: box, Holder: gh, APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion}
+	if cfg.GitHubAppID > 0 {
+		err = ghc.UseEnv(cfg.GitHubAppID, cfg.AppPrivateKey.Reveal(), cfg.WebhookSecret.Reveal())
+	} else {
+		err = ghc.Load(ctx)
+	}
+	if err != nil {
+		return err
+	}
 	go reloadLabelsOnHUP(ctx, cfg.LabelsFile, lh, log)
 
 	mux := http.NewServeMux()
@@ -177,7 +196,7 @@ func serve() error {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
-	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
+	hook := &webhook.Handler{SecretFunc: ghc.WebhookSecret, Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
 	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
 	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version)
@@ -197,9 +216,9 @@ func serve() error {
 	// ke host, jadi tidak ikut terekspos lewat reverse proxy.
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
-	// Konsol web control plane (login password admin); mati bila secret password kosong.
-	(&web.Console{A: st, Password: cfg.DashboardPassword.Reveal(), Version: version, Log: log,
-		LoginLimit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL}).Register(mux)
+	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
+	(&web.Console{A: st, GH: ghc, Version: version, Log: log, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL}).Register(mux)
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
@@ -232,12 +251,21 @@ func serve() error {
 	if cfg.PublicURL == "" {
 		log.Warn("SKY_PUBLIC_URL kosong: alamat untuk perintah pemasangan agent diambil dari header Host")
 	}
-	log.Info("controller berjalan", "addr", cfg.ListenAddr, "metrics", cfg.MetricsAddr, "public_url", cfg.PublicURL, "version", version, "app_id", cfg.GitHubAppID, "labels", ls.Names())
+	log.Info("controller berjalan", "addr", cfg.ListenAddr, "metrics", cfg.MetricsAddr, "public_url", cfg.PublicURL, "version", version, "github", ghc.Status().Configured, "labels", ls.Names())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	log.Info("controller berhenti")
 	return nil
+}
+
+// githubWebURL: alamat web GitHub dari alamat API (api.github.com -> github.com;
+// GitHub Enterprise: https://host/api/v3 -> https://host).
+func githubWebURL(api string) string {
+	if strings.HasPrefix(api, "https://api.github.com") {
+		return "https://github.com"
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(api, "/"), "/api/v3")
 }
 
 // healthcheck dipakai Docker karena image scratch tidak punya curl/wget.

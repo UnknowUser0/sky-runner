@@ -2,24 +2,58 @@
 # TLS dan domain diurus reverse proxy milikmu (nginx, Caddy, Traefik, Dokploy):
 # arahkan ke controller:8080 (jaringan Docker) atau 127.0.0.1:8080 (host).
 # Lihat docs/install.md. Host agent TIDAK ada di sini; ia berjalan sebagai
-# systemd service di mesin ber-KVM (ADR-0003). Profile "build" berisi
-# image-builder (kernel + rootfs guest). Profile "monitoring" berisi Prometheus + Grafana.
+# systemd service di mesin ber-KVM (ADR-0003). Base image VM (kernel + rootfs)
+# dibangun CI rilis dan diunduh langsung oleh setiap host agent; tidak ada
+# service untuknya di sini. Profile "monitoring" berisi Prometheus + Grafana.
 # Membangun image controller sendiri: tambahkan -f docker-compose.build.yml.
+#
+# Nilai yang wajib diisi hanya SKY_PUBLIC_URL. Secret (password database, kunci
+# enkripsi) dibuat otomatis oleh service secrets-init. Akun super admin dibuat di
+# browser saat pertama kali membuka SKY_PUBLIC_URL, lalu GitHub App diisi di menu
+# "GitHub App" (disimpan di database), jadi tidak ada file secret yang diisi manual.
 #
 # Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
 
 name: sky-runner
 
 services:
+  # Membuat secret acak sekali (idempoten) di volume sky_secrets, dengan pemilik uid
+  # tiap container dan mode 0400. Instalasi lama: SKY_SECRETS_DIR menunjuk ke folder
+  # secret yang sudah ada (mis. ./secrets); file yang sudah ada tidak diubah.
+  secrets-init:
+    image: busybox:1.37
+    restart: "no"
+    volumes:
+      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        cd /secrets
+        gen() { tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40; }
+        [ -s postgres_password ] || gen > postgres_password
+        [ -s controller_db_password ] || cp postgres_password controller_db_password
+        [ -s master_key ] || gen > master_key
+        [ -s grafana_admin_password ] || gen > grafana_admin_password
+        chown 999:999 postgres_password
+        chown 65532:65532 controller_db_password master_key
+        chown 472:472 grafana_admin_password
+        chmod 0400 postgres_password controller_db_password master_key grafana_admin_password
+    network_mode: none
+
   postgres:
     image: postgres:18.7-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
+      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
     volumes:
+      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
       # Image Postgres 18 menyimpan data di /var/lib/postgresql/18/docker,
       # jadi volume dipasang di /var/lib/postgresql (bukan .../data seperti versi lama).
       - pgdata:/var/lib/postgresql
@@ -35,7 +69,7 @@ services:
   controller:
     # Dibangun CI dan di-pull dari GHCR. Tidak ada "build:" di sini supaya
     # `docker compose up --build` (mis. Dokploy) tetap memakai image rilis.
-    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:?isi SKY_VERSION di .env}
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.3.0}
     restart: unless-stopped
     command: ["serve"]
     # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host
@@ -52,18 +86,22 @@ services:
       # Cek rilis terbaru di GitHub tiap 6 jam untuk pemberitahuan di konsol; "off" mematikan.
       SKY_UPDATE_CHECK: ${SKY_UPDATE_CHECK:-on}
       SKY_BASE_IMAGE_URL: ${SKY_BASE_IMAGE_URL:-https://github.com/UnknowUser0/sky-runner/releases/download/{version}}
-      GITHUB_APP_ID: ${GITHUB_APP_ID:?isi GITHUB_APP_ID di .env}
+      # Opsional. Kosong (disarankan) = GitHub App diisi lewat menu "GitHub App" di web.
+      # Diisi = App ID + file secret github_app_private_key dan webhook_secret di folder
+      # secret dipakai (instalasi lama, atau operator yang menyiapkan App lewat file).
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
       GITHUB_API_VERSION: ${GITHUB_API_VERSION:-2026-03-10}
       POSTGRES_DB: ${POSTGRES_DB:-skyrunner}
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
       SKY_DB_HOST: postgres:5432
       SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
-    # dashboard_password opsional: tanpa isi, konsol web mati (404).
-    secrets: [controller_db_password, webhook_secret, github_app_private_key, dashboard_password]
     volumes:
+      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
       - ${SKY_LABELS_FILE:-./config/labels.yaml}:/etc/sky-runner/labels.yaml:ro
     depends_on:
+      secrets-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     # backend: ke Postgres (internal). frontend: dari reverse proxy dan egress ke API GitHub.
@@ -78,21 +116,6 @@ services:
       timeout: 5s
       retries: 6
       start_period: 15s
-
-  # Sekali jalan: docker compose --profile build run --rm image-builder
-  # Rebuild (mis. update runner): docker compose --profile build build image-builder
-  image-builder:
-    profiles: [build]
-    build:
-      context: .
-      dockerfile: image/Dockerfile
-      target: image-builder
-    image: sky-runner/image-builder:${SKY_VERSION:-dev}
-    volumes:
-      # Path host yang dibaca agent; harus sama dengan SKY_STATE_DIR agent.
-      - ${SKY_STATE_DIR:-/var/lib/sky-runner}/images:/out
-    network_mode: none # hanya menyalin artefak, tidak butuh jaringan
-    restart: "no"      # one-shot, jadi tanpa healthcheck
 
   # docker compose --profile monitoring up -d
   # Prometheus hanya di jaringan internal; Grafana hanya di 127.0.0.1:3000
@@ -124,17 +147,19 @@ services:
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /secrets/grafana_admin_password
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
-    secrets: [grafana_admin_password]
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
+      - ${SKY_SECRETS_DIR:-sky_secrets}:/secrets:ro
       - ./deploy/monitoring/grafana:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
     depends_on:
+      secrets-init:
+        condition: service_completed_successfully
       prometheus:
         condition: service_healthy
     networks: [frontend]
@@ -146,23 +171,8 @@ services:
       timeout: 5s
       retries: 5
 
-secrets:
-  # Dibuat oleh scripts/init-secrets.sh dengan pemilik uid container masing-masing, mode 0400.
-  # SKY_SECRETS_DIR: path absolut bila folder secret di luar repo (mis. Dokploy).
-  postgres_password:
-    file: ${SKY_SECRETS_DIR:-./secrets}/postgres_password
-  controller_db_password:
-    file: ${SKY_SECRETS_DIR:-./secrets}/controller_db_password
-  webhook_secret:
-    file: ${SKY_SECRETS_DIR:-./secrets}/webhook_secret
-  github_app_private_key:
-    file: ${SKY_SECRETS_DIR:-./secrets}/github_app_private_key
-  dashboard_password:
-    file: ${SKY_SECRETS_DIR:-./secrets}/dashboard_password
-  grafana_admin_password:
-    file: ${SKY_SECRETS_DIR:-./secrets}/grafana_admin_password
-
 volumes:
+  sky_secrets:
   pgdata:
   prometheus_data:
   grafana_data:

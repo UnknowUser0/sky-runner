@@ -1,269 +1,234 @@
+// Package web melayani API JSON control plane (/api/v1) dan UI Svelte yang
+// di-embed (internal/web/dist, dibangun dari ui/ oleh Dockerfile/CI).
 package web
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"html/template"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/update"
 )
 
-// Admin adalah operasi yang dipakai konsol web (Store asli, atau fake di test).
+// Admin adalah operasi yang dipakai API (Store asli, atau fake di test).
 type Admin interface {
 	Reader
 	JobDetail(ctx context.Context, jobID int64) (*store.JobRow, []store.VMEvent, error)
 	CreateJoinToken(ctx context.Context, ttl time.Duration) (string, error)
 	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
 	RevokeHost(ctx context.Context, hostID string) error
+	SetHostDraining(ctx context.Context, host string, drain bool) error
 	UpdateTenant(ctx context.Context, installation int64, u store.TenantUpdate) error
+
+	UserCount(ctx context.Context) (int, error)
+	CreateFirstUser(ctx context.Context, username, hash string) (*store.User, error)
+	UserByName(ctx context.Context, username string) (*store.User, string, error)
+	CreateSession(ctx context.Context, userID int64, ttl time.Duration) (string, error)
+	SessionUser(ctx context.Context, tok string) (*store.User, error)
+	DeleteSession(ctx context.Context, tok string) error
 }
 
-//go:embed templates/*.html
-var templateFS embed.FS
-
-//go:embed assets
-var assetFS embed.FS
-
-var funcs = template.FuncMap{
-	"ago": func(t *time.Time) string {
-		if t == nil {
-			return "-"
-		}
-		return humanDur(time.Since(*t)) + " lalu"
-	},
-	"since": func(t time.Time) string { return humanDur(time.Since(t)) + " lalu" },
-	"dur": func(a *time.Time, b *time.Time) string {
-		if a == nil {
-			return "-"
-		}
-		end := time.Now()
-		if b != nil {
-			end = *b
-		}
-		return humanDur(end.Sub(*a))
-	},
-	"pct": func(a, b int) int {
-		if b <= 0 {
-			return 0
-		}
-		if a >= b {
-			return 100
-		}
-		return a * 100 / b
-	},
-	"pctf": func(a float64, b int) int {
-		if b <= 0 {
-			return 0
-		}
-		if a >= float64(b) {
-			return 100
-		}
-		return int(a * 100 / float64(b))
-	},
-	"fmt0":   func(f float64) string { return strconv.FormatFloat(f, 'f', 0, 64) },
-	"fmt1":   func(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) },
-	"tone":   tone,
-	"clock":  func(t *time.Time) string { return clock(t) },
-	"clockv": func(t time.Time) string { return clock(&t) },
-	"notes":  renderNotes,
+// GitHub adalah pengaturan GitHub App (ghconf.Manager, atau fake di test).
+type GitHub interface {
+	Status() ghconf.Status
+	WebhookSecretText(ctx context.Context) (string, error)
+	Connect(ctx context.Context, appID int64, pem string) (string, error)
 }
 
-// renderNotes mengubah catatan rilis (markdown dari GitHub) menjadi HTML
-// sederhana: judul, daftar, dan paragraf. Semua teks di-escape dulu; tidak ada
-// tautan atau HTML dari sumber yang diteruskan, jadi aman ditampilkan.
-func renderNotes(md string) template.HTML {
-	if len(md) > 20000 {
-		md = md[:20000] + "\n…"
-	}
-	var b strings.Builder
-	inList := false
-	closeList := func() {
-		if inList {
-			b.WriteString("</ul>")
-			inList = false
-		}
-	}
-	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		t = strings.ReplaceAll(t, "**", "")
-		switch {
-		case t == "":
-			closeList()
-		case strings.HasPrefix(t, "#"):
-			closeList()
-			b.WriteString("<h4>" + template.HTMLEscapeString(strings.TrimSpace(strings.TrimLeft(t, "#"))) + "</h4>")
-		case strings.HasPrefix(t, "- "), strings.HasPrefix(t, "* "):
-			if !inList {
-				b.WriteString("<ul>")
-				inList = true
-			}
-			b.WriteString("<li>" + template.HTMLEscapeString(t[2:]) + "</li>")
-		default:
-			closeList()
-			b.WriteString("<p>" + template.HTMLEscapeString(t) + "</p>")
-		}
-	}
-	closeList()
-	return template.HTML(b.String()) // aman: semua isi sudah di-escape di atas
-}
-
-// tone memetakan status ke warna pill.
-func tone(status string) string {
-	switch status {
-	case "active", "running", "ready", "completed", "success":
-		return "ok"
-	case "queued", "booting", "provisioning", "stopping", "draining", "pending":
-		return "wait"
-	case "failed", "rejected", "unhealthy", "revoked", "orphaned", "failure", "cancelled", "ditangguhkan":
-		return "bad"
-	}
-	return "idle"
-}
-
-func clock(t *time.Time) string {
-	if t == nil {
-		return "-"
-	}
-	return t.UTC().Format("02 Jan 15:04:05") + " UTC"
-}
-
-func humanDur(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%d dtk", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%d mnt", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d jam %d mnt", int(d.Hours()), int(d.Minutes())%60)
-	}
-	return fmt.Sprintf("%d hari", int(d.Hours()/24))
-}
-
-var pages = func() map[string]*template.Template {
-	m := map[string]*template.Template{}
-	for _, p := range []string{"login", "overview", "jobs", "job", "hosts", "host_new", "host_revoke", "tenants", "updates"} {
-		m[p] = template.Must(template.New(p).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+p+".html"))
-	}
-	return m
-}()
+//go:embed all:dist
+var distFS embed.FS
 
 const (
 	cookieName = "sky_session"
-	sessionTTL = 12 * time.Hour
+	sessionTTL = 7 * 24 * time.Hour
 	joinTTL    = time.Hour // masa berlaku join token dari konsol
 )
 
-// Console adalah web control plane: login dengan password admin, lalu halaman
-// ringkasan, job, host, dan tenant. Server-rendered; JavaScript hanya untuk
-// tombol salin. Tanpa aset eksternal (CSP 'self').
+var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,32}$`)
+
+// Console: API + UI. Akun pertama dibuat lewat halaman setup (hanya saat belum ada user).
 type Console struct {
-	A        Admin
-	Password string // kosong = konsol dimatikan (404)
-	Version  string
-	Log      *slog.Logger
-	// LoginLimit membungkus POST /login (rate limit per IP); nil = tanpa batas.
-	LoginLimit func(http.Handler) http.Handler
+	A       Admin
+	GH      GitHub
+	Version string
+	Log     *slog.Logger
+	// Limit membungkus endpoint login/setup (rate limit per IP); nil = tanpa batas.
+	Limit func(http.Handler) http.Handler
 	// Updates memberi status pemeriksaan rilis terbaru; nil = cek update mati.
 	Updates func() update.Status
-	// PublicURL: alamat control plane di balik reverse proxy (SKY_PUBLIC_URL),
-	// mis. https://runner.contoh.com. Kosong = dari header Host/X-Forwarded-Proto.
+	// PublicURL: alamat control plane (SKY_PUBLIC_URL). Kosong = dari header Host.
 	PublicURL string
-	now       func() time.Time
+	// GitHubWebURL: https://github.com (atau host GitHub Enterprise) untuk tautan instalasi.
+	GitHubWebURL string
+	// dist menggantikan UI yang di-embed (test).
+	dist fs.FS
 }
 
-// Register memasang semua route konsol di mux.
+// Register memasang semua route di mux.
 func (c *Console) Register(mux *http.ServeMux) {
-	limit := c.LoginLimit
+	limit := c.Limit
 	if limit == nil {
 		limit = func(h http.Handler) http.Handler { return h }
 	}
-	sub, _ := fs.Sub(assetFS, "assets")
-	mux.Handle("GET /assets/", c.enabled(http.StripPrefix("/assets/", cacheStatic(http.FileServerFS(sub)))))
-	mux.Handle("GET /login", c.enabled(http.HandlerFunc(c.loginPage)))
-	mux.Handle("POST /login", c.enabled(limit(c.sameOrigin(http.HandlerFunc(c.login)))))
-	mux.Handle("POST /logout", c.enabled(c.sameOrigin(http.HandlerFunc(c.logout))))
-	mux.Handle("GET /{$}", c.page(c.overview))
-	mux.Handle("GET /jobs", c.page(c.jobs))
-	mux.Handle("GET /jobs/{id}", c.page(c.job))
-	mux.Handle("GET /hosts", c.page(c.hosts))
-	mux.Handle("POST /hosts/new", c.action(c.hostNew))
-	mux.Handle("GET /join-status/{id}", c.enabled(http.HandlerFunc(c.joinStatus)))
-	mux.Handle("GET /hosts/{id}/revoke", c.page(c.hostRevokeConfirm))
-	mux.Handle("POST /hosts/{id}/revoke", c.action(c.hostRevoke))
-	mux.Handle("GET /tenants", c.page(c.tenants))
-	mux.Handle("GET /updates", c.page(c.updates))
-	mux.Handle("POST /tenants/{id}", c.action(c.tenantUpdate))
-	mux.Handle("GET /dashboard", http.RedirectHandler("/", http.StatusMovedPermanently)) // alamat lama
+	pub := func(f http.HandlerFunc) http.Handler { return c.api(http.HandlerFunc(f)) }
+	mux.Handle("GET /api/v1/state", pub(c.state))
+	mux.Handle("POST /api/v1/setup", limit(c.api(c.sameOrigin(http.HandlerFunc(c.setup)))))
+	mux.Handle("POST /api/v1/login", limit(c.api(c.sameOrigin(http.HandlerFunc(c.login)))))
+	mux.Handle("POST /api/v1/logout", c.api(c.sameOrigin(http.HandlerFunc(c.logout))))
+
+	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
+	mux.Handle("GET /api/v1/hosts", c.authed(c.hosts))
+	mux.Handle("POST /api/v1/hosts", c.authed(c.hostNew))
+	mux.Handle("GET /api/v1/hosts/join/{id}", c.authed(c.joinStatus))
+	mux.Handle("POST /api/v1/hosts/{id}/revoke", c.authed(c.hostRevoke))
+	mux.Handle("POST /api/v1/hosts/{id}/drain", c.authed(c.hostDrain(true)))
+	mux.Handle("POST /api/v1/hosts/{id}/undrain", c.authed(c.hostDrain(false)))
+	mux.Handle("GET /api/v1/jobs", c.authed(c.jobs))
+	mux.Handle("GET /api/v1/jobs/{id}", c.authed(c.job))
+	mux.Handle("GET /api/v1/tenants", c.authed(c.tenants))
+	mux.Handle("PATCH /api/v1/tenants/{id}", c.authed(c.tenantUpdate))
+	mux.Handle("GET /api/v1/github", c.authed(c.githubGet))
+	mux.Handle("PUT /api/v1/github", c.authed(c.githubPut))
+	mux.Handle("GET /api/v1/updates", c.authed(c.updates))
+	mux.Handle("GET /api/", c.api(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jsonErr(w, http.StatusNotFound, "endpoint tidak ada")
+	})))
+	mux.Handle("GET /{path...}", http.HandlerFunc(c.spa))
 }
 
-func (c *Console) clock() time.Time {
-	if c.now != nil {
-		return c.now()
+// --- UI statis -------------------------------------------------------------------
+
+func (c *Console) spa(w http.ResponseWriter, r *http.Request) {
+	root := c.dist
+	if root == nil {
+		root, _ = fs.Sub(distFS, "dist")
 	}
-	return time.Now()
-}
-
-func cacheStatic(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=300")
-		h.ServeHTTP(w, r)
-	})
-}
-
-func (c *Console) enabled(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c.Password == "" {
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if name == "" {
+		name = "index.html"
+	}
+	f, err := root.Open(name)
+	if err != nil || isDir(f) {
+		// Rute SPA (mis. /hosts) selalu dijawab index.html; file aset yang hilang tetap 404.
+		if path.Ext(name) != "" {
 			http.NotFound(w, r)
 			return
 		}
+		name = "index.html"
+		if f, err = root.Open(name); err != nil {
+			http.Error(w, "UI belum dibangun (jalankan `bun run build` di ui/, atau pakai image resmi). API tetap tersedia di /api/v1.", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	defer f.Close()
+	h := w.Header()
+	if strings.HasPrefix(name, "assets/") {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable") // nama file memuat hash isi
+	} else {
+		h.Set("Cache-Control", "no-store")
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	rs, ok := f.(readSeeker)
+	if !ok {
+		http.Error(w, "aset tidak bisa dibaca", http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, name, time.Time{}, rs)
+}
+
+type readSeeker interface {
+	Read([]byte) (int, error)
+	Seek(int64, int) (int64, error)
+}
+
+func isDir(f fs.File) bool { fi, err := f.Stat(); return err != nil || fi.IsDir() }
+
+// --- helper JSON / sesi -------------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func jsonErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		jsonErr(w, http.StatusBadRequest, "JSON tidak valid")
+		return false
+	}
+	return true
+}
+
+// api menambahkan header dasar pada semua jawaban API.
+func (c *Console) api(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		h.ServeHTTP(w, r)
 	})
 }
 
-// --- sesi ----------------------------------------------------------------------
-
-// Cookie sesi = "<unix-kedaluwarsa>.<hmac>". Kunci HMAC diturunkan dari password,
-// jadi mengganti password admin otomatis membatalkan semua sesi.
-// ponytail: tidak ada logout server-side per sesi (stateless) -> bila perlu,
-// simpan id sesi di Postgres.
-func (c *Console) mac(exp string) string {
-	k := sha256.Sum256([]byte("sky-runner/session/v1\x00" + c.Password))
-	m := hmac.New(sha256.New, k[:])
-	m.Write([]byte(exp))
-	return hex.EncodeToString(m.Sum(nil))
+func (c *Console) token(r *http.Request) string {
+	if ck, err := r.Cookie(cookieName); err == nil {
+		return ck.Value
+	}
+	return ""
 }
 
-func (c *Console) newSession() string {
-	exp := strconv.FormatInt(c.clock().Add(sessionTTL).Unix(), 10)
-	return exp + "." + c.mac(exp)
-}
-
-func (c *Console) validSession(r *http.Request) bool {
-	ck, err := r.Cookie(cookieName)
+func (c *Console) user(r *http.Request) *store.User {
+	tok := c.token(r)
+	if tok == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	u, err := c.A.SessionUser(ctx, tok)
 	if err != nil {
-		return false
+		return nil
 	}
-	exp, sig, ok := strings.Cut(ck.Value, ".")
-	if !ok || !hmac.Equal([]byte(sig), []byte(c.mac(exp))) {
-		return false
-	}
-	n, err := strconv.ParseInt(exp, 10, 64)
-	return err == nil && c.clock().Unix() < n
+	return u
+}
+
+// authed: wajib login; metode selain GET juga wajib lolos cek origin (CSRF).
+func (c *Console) authed(f http.HandlerFunc) http.Handler {
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.user(r) == nil {
+			jsonErr(w, http.StatusUnauthorized, "belum masuk")
+			return
+		}
+		f(w, r)
+	}))
+	safe := c.api(h)
+	unsafe := c.api(c.sameOrigin(h))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			safe.ServeHTTP(w, r)
+			return
+		}
+		unsafe.ServeHTTP(w, r)
+	})
 }
 
 func (c *Console) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
@@ -277,7 +242,7 @@ func (c *Console) setCookie(w http.ResponseWriter, r *http.Request, value string
 	})
 }
 
-// baseURL: alamat control plane untuk perintah pemasangan agent.
+// baseURL: alamat control plane untuk perintah pemasangan agent dan webhook GitHub.
 func (c *Console) baseURL(r *http.Request) (string, error) {
 	if c.PublicURL != "" {
 		return c.PublicURL, nil
@@ -310,17 +275,17 @@ func isLocal(host string) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "[::1]"
 }
 
-// sameOrigin menolak POST lintas situs (CSRF), di samping cookie SameSite=Strict.
+// sameOrigin menolak request lintas situs (CSRF), di samping cookie SameSite=Strict.
 func (c *Console) sameOrigin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" {
 			u, err := url.Parse(o)
 			if err != nil || (u.Host != r.Host && u.Host != c.publicHost()) {
-				http.Error(w, "origin ditolak", http.StatusForbidden)
+				jsonErr(w, http.StatusForbidden, "origin ditolak")
 				return
 			}
 		} else if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
-			http.Error(w, "origin ditolak", http.StatusForbidden)
+			jsonErr(w, http.StatusForbidden, "origin ditolak")
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -328,7 +293,7 @@ func (c *Console) sameOrigin(h http.Handler) http.Handler {
 }
 
 // publicHost: host dari PublicURL. Reverse proxy yang mengganti header Host
-// (mis. nginx tanpa proxy_set_header Host) tetap lolos cek Origin.
+// tetap lolos cek Origin.
 func (c *Console) publicHost() string {
 	if u, err := url.Parse(c.PublicURL); err == nil && u.Host != "" {
 		return u.Host
@@ -336,195 +301,164 @@ func (c *Console) publicHost() string {
 	return "\x00" // tidak pernah sama dengan host Origin
 }
 
-func (c *Console) loginPage(w http.ResponseWriter, r *http.Request) {
-	if c.validSession(r) {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+func (c *Console) fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
+	default:
+		c.Log.Error("api", "err", err)
+		jsonErr(w, http.StatusServiceUnavailable, "database error")
 	}
-	c.render(w, "login", view{Title: "Masuk", Next: r.URL.Query().Get("next")})
 }
 
-func (c *Console) login(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	pass := r.PostFormValue("password")
-	if subtle.ConstantTimeCompare([]byte(pass), []byte(c.Password)) != 1 {
-		w.WriteHeader(http.StatusUnauthorized)
-		c.render(w, "login", view{Title: "Masuk", Error: "Password salah.", Next: r.PostFormValue("next")})
+func timeout(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), 10*time.Second)
+}
+
+// --- state, setup, login ---------------------------------------------------------------
+
+// state dibaca UI pertama kali: perlu setup, sudah masuk, atau perlu login.
+func (c *Console) state(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	n, err := c.A.UserCount(ctx)
+	if err != nil {
+		c.fail(w, err)
 		return
 	}
-	c.setCookie(w, r, c.newSession(), int(sessionTTL.Seconds()))
-	next := r.PostFormValue("next")
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
-		next = "/" // hanya path lokal: cegah open redirect
+	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false}
+	if u := c.user(r); u != nil {
+		out["authenticated"], out["user"] = true, u
+		out["github_configured"] = c.GH.Status().Configured
+		if c.Updates != nil {
+			out["update"] = c.Updates()
+		}
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, out)
+}
+
+type creds struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (c *Console) startSession(w http.ResponseWriter, r *http.Request, u *store.User) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	tok, err := c.A.CreateSession(ctx, u.ID, sessionTTL)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	c.setCookie(w, r, tok, int(sessionTTL.Seconds()))
+	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+// setup membuat super admin pertama. Setelah ada satu user, endpoint ini selalu 409.
+func (c *Console) setup(w http.ResponseWriter, r *http.Request) {
+	var in creds
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Username = strings.TrimSpace(in.Username)
+	switch {
+	case !usernameRe.MatchString(in.Username):
+		jsonErr(w, http.StatusBadRequest, "username 3-32 karakter: huruf, angka, titik, minus, garis bawah")
+		return
+	case len(in.Password) < 10 || len(in.Password) > 256:
+		jsonErr(w, http.StatusBadRequest, "password minimal 10 karakter")
+		return
+	}
+	hash, err := HashPassword(in.Password)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	u, err := c.A.CreateFirstUser(ctx, in.Username, hash)
+	if errors.Is(err, store.ErrSetupDone) {
+		jsonErr(w, http.StatusConflict, "setup sudah selesai; masuk dengan akun yang ada")
+		return
+	}
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	c.Log.Info("super admin dibuat", "username", u.Username)
+	c.startSession(w, r, u)
+}
+
+// dummyHash menyamakan waktu respons login untuk username yang tidak ada.
+var dummyHash, _ = HashPassword("dummy-password")
+
+func (c *Console) login(w http.ResponseWriter, r *http.Request) {
+	var in creds
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	u, hash, err := c.A.UserByName(ctx, strings.TrimSpace(in.Username))
+	if errors.Is(err, store.ErrNotFound) {
+		checkPassword(in.Password, dummyHash)
+		jsonErr(w, http.StatusUnauthorized, "username atau password salah")
+		return
+	}
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	if !checkPassword(in.Password, hash) {
+		jsonErr(w, http.StatusUnauthorized, "username atau password salah")
+		return
+	}
+	c.startSession(w, r, u)
 }
 
 func (c *Console) logout(w http.ResponseWriter, r *http.Request) {
-	c.setCookie(w, r, "", -1)
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
-// --- kerangka halaman ------------------------------------------------------------
-
-type view struct {
-	Title   string
-	Nav     string
-	Version string
-	Error   string
-	Notice  string
-	Next    string
-	Refresh int
-	Data    any
-	Update  update.Status
-	// UpdateOn: pemeriksaan update aktif (halaman /updates menampilkan status).
-	UpdateOn bool
-}
-
-type pageFunc func(ctx context.Context, r *http.Request) (string, view, error)
-
-var errNotFound = errors.New("tidak ditemukan")
-
-func (c *Console) page(f pageFunc) http.Handler {
-	return c.enabled(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !c.validSession(r) {
-			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	if tok := c.token(r); tok != "" {
+		ctx, cancel := timeout(r)
 		defer cancel()
-		name, v, err := f(ctx, r)
-		if err != nil {
-			c.fail(w, err)
-			return
-		}
-		v.Notice = noticeText(r.URL.Query().Get("ok"))
-		c.render(w, name, v)
-	}))
+		_ = c.A.DeleteSession(ctx, tok)
+	}
+	c.setCookie(w, r, "", -1)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (c *Console) action(f http.HandlerFunc) http.Handler {
-	return c.enabled(c.sameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !c.validSession(r) {
-			http.Error(w, "sesi berakhir, silakan masuk lagi", http.StatusUnauthorized)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		f(w, r)
-	})))
-}
+// --- data ---------------------------------------------------------------------------------
 
-func (c *Console) fail(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, errNotFound), errors.Is(err, store.ErrNotFound):
-		http.Error(w, "tidak ditemukan", http.StatusNotFound)
-	default:
-		c.Log.Error("konsol", "err", err)
-		http.Error(w, "database error", http.StatusServiceUnavailable)
-	}
-}
-
-// noticeText: pesan sukses setelah redirect (kode tetap, bukan teks dari URL).
-func noticeText(code string) string {
-	return map[string]string{
-		"revoked": "Host dicabut. Hentikan service sky-agent di mesin itu.",
-		"tenant":  "Kuota tenant disimpan.",
-	}[code]
-}
-
-func (c *Console) render(w http.ResponseWriter, name string, v view) {
-	v.Version = c.Version
-	if c.Updates != nil {
-		v.Update, v.UpdateOn = c.Updates(), true
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "same-origin")
-	if err := pages[name].ExecuteTemplate(w, "layout", v); err != nil {
-		c.Log.Error("template", "page", name, "err", err)
-	}
-}
-
-// --- halaman ------------------------------------------------------------------------
-
-func (c *Console) overview(ctx context.Context, r *http.Request) (string, view, error) {
-	var d struct {
-		O       *store.Overview
-		Hosts   []store.HostRow
-		Tenants []store.TenantRow
-		Jobs    []store.JobRow
-	}
-	var err error
-	if d.O, err = c.A.Overview(ctx); err != nil {
-		return "", view{}, err
-	}
-	if d.Hosts, err = c.A.Hosts(ctx); err != nil {
-		return "", view{}, err
-	}
-	if d.Tenants, err = c.A.Tenants(ctx); err != nil {
-		return "", view{}, err
-	}
-	if d.Jobs, err = c.A.RecentJobs(ctx, 8, 0); err != nil {
-		return "", view{}, err
-	}
-	return "overview", view{Title: "Ringkasan", Nav: "overview", Refresh: 15, Data: d}, nil
-}
-
-func (c *Console) jobs(ctx context.Context, r *http.Request) (string, view, error) {
-	tenant, _ := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
-	jobs, err := c.A.RecentJobs(ctx, 100, tenant)
+func (c *Console) overview(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	o, err := c.A.Overview(ctx)
 	if err != nil {
-		return "", view{}, err
+		c.fail(w, err)
+		return
 	}
-	tenants, err := c.A.Tenants(ctx)
-	if err != nil {
-		return "", view{}, err
-	}
-	d := struct {
-		Jobs    []store.JobRow
-		Tenants []store.TenantRow
-		Tenant  int64
-	}{jobs, tenants, tenant}
-	return "jobs", view{Title: "Job", Nav: "jobs", Refresh: 15, Data: d}, nil
+	writeJSON(w, http.StatusOK, o)
 }
 
-func (c *Console) job(ctx context.Context, r *http.Request) (string, view, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func (c *Console) hosts(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	h, err := c.A.Hosts(ctx)
 	if err != nil {
-		return "", view{}, errNotFound
+		c.fail(w, err)
+		return
 	}
-	j, vms, err := c.A.JobDetail(ctx, id)
-	if err != nil {
-		return "", view{}, err
-	}
-	d := struct {
-		Job *store.JobRow
-		VMs []store.VMEvent
-	}{j, vms}
-	return "job", view{Title: fmt.Sprintf("Job %d", id), Nav: "jobs", Data: d}, nil
-}
-
-func (c *Console) hosts(ctx context.Context, r *http.Request) (string, view, error) {
-	hosts, err := c.A.Hosts(ctx)
-	if err != nil {
-		return "", view{}, err
-	}
-	return "hosts", view{Title: "Host", Nav: "hosts", Refresh: 30, Data: hosts}, nil
+	writeJSON(w, http.StatusOK, h)
 }
 
 // hostNew membuat join token dan langsung menampilkannya (sekali; tidak disimpan
-// dalam bentuk asli). Dari modal (fetch, Accept: application/json) jawabannya JSON
-// berisi perintah pemasangan dan id untuk menanyakan status; tanpa JavaScript
-// jawabannya halaman host_new. Keduanya tidak di-cache.
+// dalam bentuk asli).
 func (c *Console) hostNew(w http.ResponseWriter, r *http.Request) {
 	base, err := c.baseURL(r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := timeout(r)
 	defer cancel()
 	tok, err := c.A.CreateJoinToken(ctx, joinTTL)
 	if err != nil {
@@ -532,25 +466,14 @@ func (c *Console) hostNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Log.Info("join token dibuat lewat konsol") // tanpa token
-	d := struct {
-		ID        string `json:"id"`
-		Command   string `json:"command"`
-		ExpiresIn int    `json:"expires_in"`
-	}{store.JoinTokenID(tok), installCommand(base, tok), int(joinTTL.Seconds())}
-	if strings.Contains(r.Header.Get("Accept"), "application/json") {
-		writeJSON(w, http.StatusOK, d)
-		return
-	}
-	c.render(w, "host_new", view{Title: "Tambah host", Nav: "hosts", Data: d})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": store.JoinTokenID(tok), "command": installCommand(base, tok), "expires_in": int(joinTTL.Seconds()),
+	})
 }
 
-// joinStatus: dipanggil modal tiap beberapa detik sampai agent online.
+// joinStatus: dipanggil UI tiap beberapa detik sampai agent online.
 func (c *Console) joinStatus(w http.ResponseWriter, r *http.Request) {
-	if !c.validSession(r) {
-		http.Error(w, "sesi berakhir, silakan masuk lagi", http.StatusUnauthorized)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := timeout(r)
 	defer cancel()
 	st, err := c.A.JoinTokenStatus(ctx, r.PathValue("id"))
 	if err != nil {
@@ -560,95 +483,175 @@ func (c *Console) joinStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func (c *Console) hostRevokeConfirm(ctx context.Context, r *http.Request) (string, view, error) {
-	id := r.PathValue("id")
-	hosts, err := c.A.Hosts(ctx)
-	if err != nil {
-		return "", view{}, err
-	}
-	for _, h := range hosts {
-		if h.ID == id {
-			return "host_revoke", view{Title: "Cabut host", Nav: "hosts", Data: h}, nil
-		}
-	}
-	return "", view{}, errNotFound
-}
-
 func (c *Console) hostRevoke(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if r.PostFormValue("confirm") != id {
-		http.Error(w, "ketik id host untuk konfirmasi", http.StatusBadRequest)
-		return
-	}
-	if err := c.A.RevokeHost(r.Context(), id); err != nil {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	if err := c.A.RevokeHost(ctx, id); err != nil {
 		c.fail(w, err)
 		return
 	}
 	c.Log.Info("host dicabut lewat konsol", "host", id)
-	http.Redirect(w, r, "/hosts?ok=revoked", http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (c *Console) tenants(ctx context.Context, r *http.Request) (string, view, error) {
-	ts, err := c.A.Tenants(ctx)
-	if err != nil {
-		return "", view{}, err
+func (c *Console) hostDrain(drain bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := timeout(r)
+		defer cancel()
+		if err := c.A.SetHostDraining(ctx, r.PathValue("id"), drain); err != nil {
+			c.fail(w, err)
+			return
+		}
+		c.Log.Info("status drain host diubah lewat konsol", "host", r.PathValue("id"), "drain", drain)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
-	return "tenants", view{Title: "Tenant", Nav: "tenants", Data: ts}, nil
+}
+
+func (c *Console) jobs(w http.ResponseWriter, r *http.Request) {
+	tenant, _ := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
+	ctx, cancel := timeout(r)
+	defer cancel()
+	j, err := c.A.RecentJobs(ctx, 100, tenant)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (c *Console) job(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	j, vms, err := c.A.JobDetail(ctx, id)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": j, "vms": vms})
+}
+
+func (c *Console) tenants(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	t, err := c.A.Tenants(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (c *Console) tenantUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		http.NotFound(w, r)
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
 		return
 	}
-	var u store.TenantUpdate
-	num := func(key string) (*int, error) {
-		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(key)))
-		if err != nil {
-			return nil, fmt.Errorf("%s harus angka", key)
-		}
-		return &n, nil
+	var in struct {
+		MaxParallel   *int   `json:"max_parallel"`
+		MaxJobs       *int   `json:"max_jobs_per_day"`
+		MaxMinutes    *int   `json:"max_minutes_per_day"`
+		MaxTimeout    *int   `json:"max_job_timeout"`
+		RunnerGroupID *int64 `json:"runner_group_id"`
+		AllowForkJobs *bool  `json:"allow_fork_jobs"`
+		Suspended     *bool  `json:"suspended"`
 	}
-	var errs []error
-	var e1, e2, e3, e4 error
-	u.MaxParallel, e1 = num("max_parallel")
-	u.MaxJobs, e2 = num("max_jobs_per_day")
-	u.MaxMinutes, e3 = num("max_minutes_per_day")
-	u.MaxTimeout, e4 = num("max_job_timeout")
-	errs = append(errs, e1, e2, e3, e4)
-	if g := strings.TrimSpace(r.PostFormValue("runner_group_id")); g != "" {
-		n, err := strconv.ParseInt(g, 10, 64)
-		errs = append(errs, err)
-		u.RunnerGroupID = &n
-	}
-	fork := r.PostFormValue("allow_fork_jobs") == "on"
-	susp := r.PostFormValue("suspended") == "on"
-	u.AllowForkJobs, u.Suspended = &fork, &susp
-	if err := errors.Join(errs...); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := c.A.UpdateTenant(r.Context(), id, u); err != nil {
-		if errors.Is(err, store.ErrInvalidValue) {
-			http.Error(w, "nilai kuota di luar batas yang diizinkan", http.StatusBadRequest)
-			return
-		}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	err = c.A.UpdateTenant(ctx, id, store.TenantUpdate{MaxParallel: in.MaxParallel, MaxJobs: in.MaxJobs,
+		MaxMinutes: in.MaxMinutes, MaxTimeout: in.MaxTimeout, RunnerGroupID: in.RunnerGroupID,
+		AllowForkJobs: in.AllowForkJobs, Suspended: in.Suspended})
+	if errors.Is(err, store.ErrInvalidValue) {
+		jsonErr(w, http.StatusBadRequest, "nilai kuota di luar batas yang diizinkan")
+		return
+	}
+	if err != nil {
 		c.fail(w, err)
 		return
 	}
 	c.Log.Info("tenant diperbarui lewat konsol", "tenant", id)
-	http.Redirect(w, r, "/tenants?ok=tenant#t"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (c *Console) updates(ctx context.Context, r *http.Request) (string, view, error) {
-	return "updates", view{Title: "Pembaruan", Nav: "updates"}, nil
+func (c *Console) updates(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"enabled": c.Updates != nil, "current": c.Version}
+	if c.Updates != nil {
+		out["status"] = c.Updates()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// --- GitHub App -------------------------------------------------------------------------
+
+// githubGet memberi nilai yang disalin admin ke halaman pembuatan GitHub App.
+func (c *Console) githubGet(w http.ResponseWriter, r *http.Request) {
+	base, err := c.baseURL(r)
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	secret, err := c.GH.WebhookSecretText(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	st := c.GH.Status()
+	out := map[string]any{
+		"status":         st,
+		"homepage_url":   base,
+		"webhook_url":    base + "/webhook",
+		"callback_url":   base + "/auth/github/callback",
+		"webhook_secret": secret,
+		// GitHub tidak bisa mengirim webhook ke alamat lokal/http.
+		"public_reachable": strings.HasPrefix(base, "https://") && !isLocalURL(base),
+	}
+	if st.Slug != "" {
+		web := c.GitHubWebURL
+		if web == "" {
+			web = "https://github.com"
+		}
+		out["install_url"] = web + "/apps/" + st.Slug + "/installations/new"
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func isLocalURL(u string) bool {
+	p, err := url.Parse(u)
+	return err != nil || isLocal(p.Host)
+}
+
+func (c *Console) githubPut(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		AppID      int64  `json:"app_id"`
+		PrivateKey string `json:"private_key"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		jsonErr(w, http.StatusBadRequest, "JSON tidak valid")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	slug, err := c.GH.Connect(ctx, in.AppID, in.PrivateKey)
+	if errors.Is(err, ghconf.ErrLocked) {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error()) // pesan memuat alasan dari GitHub, bukan private key
+		return
+	}
+	c.Log.Info("github app terhubung lewat konsol", "app_id", in.AppID, "slug", slug)
+	writeJSON(w, http.StatusOK, map[string]any{"slug": slug})
 }

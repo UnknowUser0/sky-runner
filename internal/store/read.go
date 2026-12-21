@@ -15,15 +15,15 @@ import (
 
 // Overview adalah ringkasan kondisi sistem.
 type Overview struct {
-	HostsByStatus    map[string]int
-	VMsByStatus      map[string]int // VM yang belum destroyed
-	JobsByStatus24h  map[string]int
-	PendingRequests  int
-	OldestPendingSec float64
-	AvgBootSec1h     float64 // created_at -> booted_at, VM yang boot dalam 1 jam terakhir
-	FailedVMs1h      int     // VM yang berhenti dengan alasan kegagalan/timeout dalam 1 jam
-	CapacityVCPU     int     // total vCPU host aktif
-	UsedVCPU         int     // vCPU VM aktif
+	HostsByStatus    map[string]int `json:"hosts_by_status"`
+	VMsByStatus      map[string]int `json:"vms_by_status"` // VM yang belum destroyed
+	JobsByStatus24h  map[string]int `json:"jobs_by_status24h"`
+	PendingRequests  int            `json:"pending_requests"`
+	OldestPendingSec float64        `json:"oldest_pending_sec"`
+	AvgBootSec1h     float64        `json:"avg_boot_sec1h"` // created_at -> booted_at, VM yang boot dalam 1 jam terakhir
+	FailedVMs1h      int            `json:"failed_vms1h"`   // VM yang berhenti dengan alasan kegagalan/timeout dalam 1 jam
+	CapacityVCPU     int            `json:"capacity_vcpu"`  // total vCPU host aktif
+	UsedVCPU         int            `json:"used_vcpu"`      // vCPU VM aktif
 }
 
 func countBy(ctx context.Context, q pgx.Tx, sql string) (map[string]int, error) {
@@ -71,17 +71,17 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 
 // JobRow adalah satu baris daftar job.
 type JobRow struct {
-	ID           int64
-	Repo         string
-	Label        string
-	Status       string
-	Conclusion   string
-	RejectReason string
-	VMID         string
-	Host         string
-	QueuedAt     time.Time
-	StartedAt    *time.Time
-	CompletedAt  *time.Time
+	ID           int64      `json:"id"`
+	Repo         string     `json:"repo"`
+	Label        string     `json:"label"`
+	Status       string     `json:"status"`
+	Conclusion   string     `json:"conclusion"`
+	RejectReason string     `json:"reject_reason"`
+	VMID         string     `json:"vm_id"`
+	Host         string     `json:"host"`
+	QueuedAt     time.Time  `json:"queued_at"`
+	StartedAt    *time.Time `json:"started_at"`
+	CompletedAt  *time.Time `json:"completed_at"`
 }
 
 // RecentJobs: job terbaru, opsional difilter per tenant (installation 0 = semua).
@@ -108,16 +108,16 @@ func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) (
 
 // HostRow adalah satu host agent beserta pemakaiannya.
 type HostRow struct {
-	ID            string
-	Name          string
-	Status        string
-	VCPU          int
-	MemoryMiB     int
-	DiskGiB       int
-	AgentVersion  string
-	LastHeartbeat *time.Time
-	ActiveVMs     int
-	UsedVCPU      int
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Status        string     `json:"status"`
+	VCPU          int        `json:"vcpu"`
+	MemoryMiB     int        `json:"memory_mib"`
+	DiskGiB       int        `json:"disk_gib"`
+	AgentVersion  string     `json:"agent_version"`
+	LastHeartbeat *time.Time `json:"last_heartbeat"`
+	ActiveVMs     int        `json:"active_vms"`
+	UsedVCPU      int        `json:"used_vcpu"`
 }
 
 func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
@@ -135,19 +135,19 @@ func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 
 // TenantRow adalah tenant beserta pemakaian kuota hari ini (UTC).
 type TenantRow struct {
-	InstallationID int64
-	Login          string
-	Type           string
-	Suspended      bool
-	AllowForkJobs  bool
-	ActiveVMs      int
-	MaxParallel    int
-	JobsToday      int
-	MaxJobs        int
-	MinutesToday   float64
-	MaxMinutes     int
-	MaxTimeout     int
-	RunnerGroupID  int64
+	InstallationID int64   `json:"installation_id"`
+	Login          string  `json:"login"`
+	Type           string  `json:"type"`
+	Suspended      bool    `json:"suspended"`
+	AllowForkJobs  bool    `json:"allow_fork_jobs"`
+	ActiveVMs      int     `json:"active_vms"`
+	MaxParallel    int     `json:"max_parallel"`
+	JobsToday      int     `json:"jobs_today"`
+	MaxJobs        int     `json:"max_jobs"`
+	MinutesToday   float64 `json:"minutes_today"`
+	MaxMinutes     int     `json:"max_minutes"`
+	MaxTimeout     int     `json:"max_timeout"`
+	RunnerGroupID  int64   `json:"runner_group_id"`
 }
 
 func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
@@ -171,16 +171,16 @@ func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
 
 // VMEvent adalah riwayat satu VM yang pernah dibuat untuk (atau mengambil) sebuah job.
 type VMEvent struct {
-	ID            string
-	Host          string
-	Status        string
-	FailureReason string
-	CreatedAt     time.Time
-	BootedAt      *time.Time
-	StartedAt     *time.Time
-	StoppedAt     *time.Time
-	DestroyedAt   *time.Time
-	RunnerID      *int64
+	ID            string     `json:"id"`
+	Host          string     `json:"host"`
+	Status        string     `json:"status"`
+	FailureReason string     `json:"failure_reason"`
+	CreatedAt     time.Time  `json:"created_at"`
+	BootedAt      *time.Time `json:"booted_at"`
+	StartedAt     *time.Time `json:"started_at"`
+	StoppedAt     *time.Time `json:"stopped_at"`
+	DestroyedAt   *time.Time `json:"destroyed_at"`
+	RunnerID      *int64     `json:"runner_id"`
 }
 
 // JobDetail mengembalikan job dan semua VM yang terkait (untuk `sky-runner logs`).
@@ -211,6 +211,19 @@ func (s *Store) JobDetail(ctx context.Context, jobID int64) (*JobRow, []VMEvent,
 	}
 	vms, err := pgx.CollectRows(rows, pgx.RowToStructByPos[VMEvent])
 	return &j, vms, err
+}
+
+// SetHostDraining menghentikan (drain=true) atau melanjutkan penerimaan pekerjaan
+// baru di host. VM yang sedang berjalan tidak disentuh, jadi host bisa dikosongkan
+// pelan-pelan sebelum diperbarui atau dicabut.
+func (s *Store) SetHostDraining(ctx context.Context, host string, drain bool) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE hosts SET status = CASE WHEN $2 THEN 'draining' ELSE 'active' END
+		WHERE (id = $1 OR name = $1) AND status IN ('active', 'draining', 'unhealthy')`, host, drain)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
 }
 
 // RevokeHost mencabut token host; VM aktifnya ditandai gagal (agent tidak bisa lagi lapor).

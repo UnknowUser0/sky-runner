@@ -34,15 +34,13 @@ Hasilnya secara praktis setara `privileged: true` (CAP_SYS_ADMIN + host network 
 **Opsi B.** Alasannya: agent memang komponen root yang bekerja langsung dengan kernel host; berpura-pura ia terisolasi dalam container justru menyesatkan pembaca security model. Instalasi tetap pendek:
 
 ```bash
-sudo ./scripts/preflight.sh
-sudo ./scripts/init-secrets.sh /path/ke/app.private-key.pem
-cp .env.example .env && $EDITOR .env
-docker compose up -d
-docker compose --profile build run --rm image-builder
-sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"
+# control plane (satu kali):
+cp .env.example .env && $EDITOR .env        # hanya SKY_PUBLIC_URL
+sudo ./scripts/install-controller.sh /path/ke/app.private-key.pem
+# tiap host agent: satu perintah, disalin dari konsol web (modal "Tambah host")
 ```
 
-Total tetap di bawah 10 perintah (kriteria selesai).
+Tadinya instalasi memakai image-builder lokal dan sejumlah perintah terpisah; sekarang base image dibangun CI dan diunduh agent (architecture §11), jadi per host cukup satu perintah.
 
 ## Konsekuensi
 

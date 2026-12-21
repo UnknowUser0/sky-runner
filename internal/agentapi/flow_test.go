@@ -177,11 +177,15 @@ func (e *env) hook(guid, action string, jobID, runID int64, private bool, runner
 	return guid
 }
 
-func (e *env) claim() *store.ClaimedVM {
+func (e *env) claim() *store.ClaimedVM { return e.claimAs(e.token) }
+
+// claimAs: claim sebagai host tertentu. Agent sengaja melaporkan kapasitas bebas yang
+// besar; controller harus tetap memakai hitungannya sendiri.
+func (e *env) claimAs(token string) *store.ClaimedVM {
 	e.t.Helper()
 	req, _ := json.Marshal(map[string]any{"free": map[string]int{"vcpu": 30, "memory_mib": 60000, "disk_gib": 400}, "wait_seconds": 0})
 	r, _ := http.NewRequest("POST", e.srv.URL+"/agent/v1/claim", bytes.NewReader(req))
-	r.Header.Set("Authorization", "Bearer "+e.token)
+	r.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
 		e.t.Fatal(err)
@@ -631,5 +635,153 @@ func TestJoinTokenStatus(t *testing.T) {
 		if _, err := e.st.JoinTokenStatus(ctx, bad); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("%q: %v", bad, err)
 		}
+	}
+}
+
+// addHost mendaftarkan host kedua dengan kapasitas yang sama seperti host-1 dan
+// mengembalikan token-nya.
+func (e *env) addHost(name string) string {
+	e.t.Helper()
+	join, err := e.st.CreateJoinToken(context.Background(), time.Hour)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var reg struct {
+		HostToken string `json:"host_token"`
+	}
+	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
+		"host": map[string]any{"name": name, "vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 500}}, 201, &reg)
+	return reg.HostToken
+}
+
+func (e *env) openQuota() {
+	e.t.Helper()
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE tenants SET max_parallel = 1000, max_jobs_per_day = 1000, max_minutes_per_day = 100000`); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// Banyak VM di satu host selama muat; controller menolak yang melebihi kapasitas
+// terdaftar walau agent mengaku masih punya ruang.
+func TestManyVMsPerHostUntilFull(t *testing.T) {
+	e := setup(t)
+	e.hook("", "queued", 1000, 1, true, "")
+	e.openQuota()
+	for i := int64(1); i < 20; i++ { // label small = 2 vCPU / 4 GiB: host 32 vCPU / 64 GiB muat 16
+		e.hook("", "queued", 1000+i, 1, true, "")
+	}
+	got := 0
+	for e.claim() != nil {
+		got++
+		if got > 20 {
+			t.Fatal("claim tidak berhenti")
+		}
+	}
+	if got != 16 {
+		t.Fatalf("VM di satu host = %d, mau 16 (32 vCPU / 2 vCPU)", got)
+	}
+	if s := e.scalar(`SELECT count(DISTINCT host_id)::text FROM vms`); s != "1" {
+		t.Fatalf("host = %s", s)
+	}
+	// Satu VM selesai (destroyed) membebaskan ruang untuk request berikutnya.
+	var id string
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT id FROM vms LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/agent/v1/vms/"+id+"/status", e.token, map[string]string{"status": "failed", "reason": "uji"}, 204, nil)
+	if e.claim() != nil {
+		t.Fatal("VM failed belum destroyed masih memakai kapasitas host")
+	}
+	e.call("POST", "/agent/v1/vms/"+id+"/status", e.token, map[string]string{"status": "destroyed"}, 204, nil)
+	if e.claim() == nil {
+		t.Fatal("ruang yang dibebaskan harus bisa dipakai lagi")
+	}
+}
+
+// Host yang lebih lengang mendapat request baru lebih dulu; host yang sibuk mengalah
+// hanya selama request masih muda, sehingga antrean tidak pernah macet.
+func TestPlacementPrefersLeastLoadedHost(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	host2 := e.addHost("host-2")
+	e.hook("", "queued", 2000, 1, true, "")
+	e.openQuota()
+
+	// Sama-sama kosong: siapa pun yang datang lebih dulu boleh.
+	if e.claim() == nil {
+		t.Fatal("host-1 (sama lengang) harus mendapat request pertama")
+	}
+	// Sekarang host-1 lebih terisi; request baru milik host-2.
+	e.hook("", "queued", 2001, 1, true, "")
+	if e.claim() != nil {
+		t.Fatal("host-1 yang lebih sibuk harus mengalah selama ada host lebih lengang")
+	}
+	if vm := e.claimAs(host2); vm == nil {
+		t.Fatal("host-2 yang lengang harus mendapat request")
+	}
+	if s := e.scalar(`SELECT string_agg(h.name, ',' ORDER BY h.name) FROM vms v JOIN hosts h ON h.id = v.host_id`); s != "host-1,host-2" {
+		t.Fatalf("sebaran VM = %s", s)
+	}
+
+	// Host lengang mati (tanpa heartbeat): host sibuk tidak perlu mengalah.
+	e.hook("", "queued", 2002, 1, true, "")
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() - interval '5 minutes' WHERE name = 'host-2'`); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() == nil {
+		t.Fatal("host lain tanpa heartbeat tidak boleh menahan request")
+	}
+
+	// Request yang sudah tua tidak lagi ditahan, walau host lain lebih lengang.
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() WHERE name = 'host-2'`); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 2003, 1, true, "")
+	if e.claim() != nil {
+		t.Fatal("request muda harus ditahan untuk host-2 yang lebih lengang")
+	}
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE vm_requests SET created_at = now() - interval '1 minute' WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() == nil {
+		t.Fatal("request yang sudah tua harus bisa diambil host mana pun yang muat")
+	}
+}
+
+func TestDrainingHostGetsNoWork(t *testing.T) {
+	e := setup(t)
+	e.hook("", "queued", 3000, 1, true, "")
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE hosts SET status = 'draining'`); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() != nil {
+		t.Fatal("host draining tidak boleh menerima pekerjaan baru")
+	}
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE hosts SET status = 'active'`); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() == nil {
+		t.Fatal("host aktif harus menerima pekerjaan")
+	}
+
+	// Lewat API admin yang sama dengan CLI `sky-runner hosts drain|undrain`.
+	ctx := context.Background()
+	e.hook("", "queued", 3001, 1, true, "")
+	if err := e.st.SetHostDraining(ctx, "host-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() != nil || e.scalar(`SELECT status FROM hosts`) != "draining" {
+		t.Fatal("drain harus menghentikan claim")
+	}
+	// Heartbeat tidak boleh membatalkan drain.
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 200, nil)
+	if e.scalar(`SELECT status FROM hosts`) != "draining" {
+		t.Fatal("heartbeat menghapus status draining")
+	}
+	if err := e.st.SetHostDraining(ctx, "host-1", false); err != nil || e.claim() == nil {
+		t.Fatalf("undrain: %v", err)
+	}
+	if err := e.st.SetHostDraining(ctx, "tidak-ada", true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("host tidak ada: %v", err)
 	}
 }

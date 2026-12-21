@@ -24,4 +24,4 @@ Agent memakai long-poll HTTP (tahan sampai 25 detik). Selama menunggu, controlle
 - (+) Exactly-once claim lewat row lock, konsisten dengan state.
 - (+) Satu dependency infrastruktur.
 - (−) Throughput dibatasi Postgres. `// ponytail: SKIP LOCKED nyaman sampai ratusan claim/detik di satu Postgres -> bila jadi bottleneck, partisi antrean per label atau pindahkan antrean ke NATS JetStream; state tetap di Postgres.`
-- (−) Tabel antrean menumpuk dead tuple; reconciler menghapus request selesai > 7 hari dan autovacuum dibiarkan aktif.
+- (−) Tabel antrean menumpuk dead tuple; reconciler menghapus delivery webhook > 7 hari dan menandai request yang tidak ter-claim `expired`; baris `vm_requests` dan `vms` lama dipertahankan sebagai riwayat dan autovacuum dibiarkan aktif. (Pembersihan baris lama: belum ada; lihat docs/limitations.md.)

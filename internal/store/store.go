@@ -405,33 +405,87 @@ type ClaimedVM struct {
 // LeaseDuration: agent wajib melaporkan "booting" sebelum lease habis.
 const LeaseDuration = 90 * time.Second
 
-// Claim mengambil satu request yang muat di kapasitas host, menghormati
-// max_parallel tenant, lalu membuat baris VM berstatus provisioning.
-// Mengembalikan nil, nil bila tidak ada pekerjaan.
+const (
+	// placementGrace: selama request semuda ini, host yang kurang lengang
+	// mengalah kepada host lain yang hidup, muat, dan lebih lengang. Lewat itu siapa
+	// pun yang muat boleh mengambil, jadi host lengang yang lambat polling tidak
+	// menahan antrean.
+	placementGrace = 3 * time.Second
+	// liveWindow: host dianggap hidup (layak jadi pembanding) bila heartbeat-nya
+	// lebih baru dari ini. Agent mengirim heartbeat tiap 10 detik.
+	liveWindow = 30 * time.Second
+)
+
+// hostFreeSQL menghitung sisa kapasitas host menurut controller: total terdaftar
+// dikurangi semua VM yang belum destroyed (termasuk failed/stopping, karena agent
+// baru melepas sumber dayanya saat melaporkan destroyed).
+const hostFreeSQL = `
+	SELECT h.status, h.vcpu_total,
+	       h.vcpu_total - coalesce(u.vcpu, 0) AS vcpu_free,
+	       h.memory_mib_total - coalesce(u.mem, 0) AS mem_free,
+	       h.disk_gib_total - coalesce(u.disk, 0) AS disk_free
+	FROM hosts h
+	LEFT JOIN LATERAL (
+	  SELECT sum(v.vcpu) AS vcpu, sum(v.memory_mib) AS mem, sum(v.disk_gib) AS disk
+	  FROM vms v WHERE v.host_id = h.id AND v.status <> 'destroyed') u ON true`
+
+// Claim mengambil satu request untuk host ini, lalu membuat baris VM berstatus
+// provisioning. Controller yang memutuskan penempatan:
+//
+//   - kapasitas = yang lebih kecil antara laporan agent dan hitungan controller
+//     (total host - VM aktif), jadi host tidak pernah kelebihan beban walau agent
+//     salah hitung;
+//   - host "draining" tidak mendapat pekerjaan baru;
+//   - request muda ditahan untuk host lain yang lebih lengang (placementGrace);
+//   - max_parallel dan status tenant dihormati.
+//
+// Beberapa VM sekaligus di satu host wajar: selama masih muat, claim berikutnya
+// dari host yang sama tetap berhasil. Mengembalikan nil, nil bila tidak ada pekerjaan.
 func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*ClaimedVM, error) {
 	var out *ClaimedVM
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// Kunci baris host: dua claim dari host yang sama tidak bisa sama-sama
+		// melihat kapasitas lama.
+		var status string
+		var total int
+		var db Capacity
+		err := tx.QueryRow(ctx, hostFreeSQL+` WHERE h.id = $1 FOR UPDATE OF h`, hostID).
+			Scan(&status, &total, &db.VCPU, &db.MemoryMiB, &db.DiskGiB)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status == "draining" {
+			return nil
+		}
+		free = Capacity{VCPU: min(free.VCPU, db.VCPU), MemoryMiB: min(free.MemoryMiB, db.MemoryMiB), DiskGiB: min(free.DiskGiB, db.DiskGiB)}
+		ratio := float64(db.VCPU) / float64(total)
+
 		// ponytail: FIFO global + kandidat maksimal 10 per claim -> bila tenant besar
 		// memonopoli antrean, ganti ORDER BY dengan round-robin per tenant.
 		rows, err := tx.Query(ctx, `
-			SELECT r.id, r.installation_id, r.label, r.vcpu, r.memory_mib, r.disk_gib, r.timeout_minutes
+			SELECT r.id, r.installation_id, r.label, r.vcpu, r.memory_mib, r.disk_gib, r.timeout_minutes,
+			       r.created_at > now() - $4::interval
 			FROM vm_requests r
 			WHERE r.status = 'pending' AND r.admitted
 			  AND r.vcpu <= $1 AND r.memory_mib <= $2 AND r.disk_gib <= $3
 			ORDER BY r.created_at
 			LIMIT 10
-			FOR UPDATE SKIP LOCKED`, free.VCPU, free.MemoryMiB, free.DiskGiB)
+			FOR UPDATE SKIP LOCKED`, free.VCPU, free.MemoryMiB, free.DiskGiB, interval(placementGrace))
 		if err != nil {
 			return err
 		}
 		type cand struct {
 			id, inst int64
+			fresh    bool
 			vm       ClaimedVM
 		}
 		var cands []cand
 		for rows.Next() {
 			var c cand
-			if err := rows.Scan(&c.id, &c.inst, &c.vm.Label, &c.vm.VCPU, &c.vm.MemoryMiB, &c.vm.DiskGiB, &c.vm.TimeoutMinutes); err != nil {
+			if err := rows.Scan(&c.id, &c.inst, &c.vm.Label, &c.vm.VCPU, &c.vm.MemoryMiB, &c.vm.DiskGiB, &c.vm.TimeoutMinutes, &c.fresh); err != nil {
 				return err
 			}
 			cands = append(cands, c)
@@ -440,6 +494,18 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			return err
 		}
 		for _, c := range cands {
+			if c.fresh {
+				var better bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (`+hostFreeSQL+`
+					WHERE h.id <> $1 AND h.status = 'active' AND h.last_heartbeat_at > now() - $2::interval) o
+					WHERE o.vcpu_free >= $3 AND o.mem_free >= $4 AND o.disk_free >= $5 AND o.vcpu_free::float8 / o.vcpu_total > $6)`,
+					hostID, interval(liveWindow), c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB, ratio).Scan(&better); err != nil {
+					return err
+				}
+				if better {
+					continue // host lain yang lebih lengang akan mengambilnya
+				}
+			}
 			// Lock baris tenant: dua host yang claim bersamaan untuk tenant sama
 			// tidak bisa sama-sama melewati max_parallel.
 			var allowed bool
@@ -456,7 +522,7 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			if _, err := tx.Exec(ctx, `
 				UPDATE vm_requests SET status = 'claimed', claimed_by_host = $2, attempts = attempts + 1,
 				  lease_expires_at = now() + $3::interval, updated_at = now() WHERE id = $1`,
-				c.id, hostID, fmt.Sprintf("%d seconds", int(LeaseDuration.Seconds()))); err != nil {
+				c.id, hostID, interval(LeaseDuration)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `

@@ -1,10 +1,13 @@
-# Image builder sky-runner: kernel + rootfs guest microVM.
+# Base image sky-runner: kernel + rootfs guest microVM.
 #
-#   docker compose --profile build run --rm image-builder
+# Dibangun CI rilis (.github/workflows/release.yml) menjadi aset GitHub Release;
+# host agent mengunduhnya sendiri. Tidak ada service Compose untuk ini.
+# Build manual (mis. base image kustom, lihat docs/install.md):
+#   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
 #
 # Semua langkah berjalan di dalam `docker build` (BuildKit). Tidak ada container
-# yang me-mount Docker socket. Hasil akhirnya hanya menyalin artefak ke volume.
-# Build pertama memakan waktu (kompilasi kernel); berikutnya memakai cache layer.
+# yang me-mount Docker socket. Build pertama memakan waktu (kompilasi kernel);
+# berikutnya memakai cache layer.
 
 ARG UBUNTU_IMAGE=ubuntu:noble-20261214
 
@@ -101,15 +104,10 @@ RUN size_mb=$(du -sm /rootfs | cut -f1) \
 RUN rc=0; e2fsck -fy /rootfs.ext4 >/dev/null || rc=$?; [ "$rc" -le 1 ]
 RUN resize2fs -M /rootfs.ext4 >/dev/null && chmod 0444 /rootfs.ext4
 
-# --- target yang dijalankan compose ----------------------------------------
-# Artefak saja, untuk diekspor CI rilis:
+# --- target akhir ------------------------------------------------------------
+# Artefak saja, diekspor CI rilis:
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
 FROM scratch AS artifacts
 COPY --from=kernel /build/vmlinux /vmlinux
 COPY --from=ext4 /rootfs.ext4 /rootfs.ext4
 COPY --from=rootfs /etc/sky-runner/software-list.txt /software-list.txt
-
-FROM busybox:1.38.0 AS image-builder
-COPY --from=artifacts / /artifacts/
-COPY image/install-artifacts.sh /install-artifacts.sh
-ENTRYPOINT ["/bin/sh", "/install-artifacts.sh"]

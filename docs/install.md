@@ -2,6 +2,18 @@
 
 Status: lengkap untuk semua komponen, tetapi alur host agent + guest image **belum diuji di mesin KVM nyata**. Laporkan langkah yang tidak cocok lewat issue.
 
+## 0. Garis besar
+
+Seluruh pengaturan dilakukan di browser; di server hanya ada dua langkah (jalankan Compose dan isi satu nilai):
+
+1. **Server**: jalankan control plane dengan Docker Compose. Satu-satunya nilai yang wajib adalah `SKY_PUBLIC_URL` (alamat yang kamu buka di browser). Password database dan kunci enkripsi dibuat otomatis.
+2. **Browser, pertama kali**: buka `SKY_PUBLIC_URL`. Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
+3. **Browser, menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah disediakan, lalu tempel App ID dan private key. Tersimpan terenkripsi di database (§4).
+4. **Tambah host** (mesin ber-KVM): satu perintah dari modal **Hosts → Tambah** (§5b). Tambah host sebanyak yang dibutuhkan (§5d).
+5. **Pengguna** memasang GitHub App itu di akun/organisasinya dan menulis `runs-on: sky-runner-medium`.
+
+Tidak ada file secret yang diisi manual, tidak ada skrip secret, dan tidak ada CLI yang wajib dipakai. CLI (`sky ...`) tetap tersedia untuk otomasi dan pemeriksaan cepat ([operations.md](operations.md)).
+
 ## 1. Prasyarat
 
 - Mesin x86_64 **bare metal**, atau VM dengan **nested virtualization aktif** (§6).
@@ -81,33 +93,27 @@ runner.contoh.com {
 
 Kalau domain lewat Cloudflare dengan proxy (awan oranye), set SSL/TLS mode ke **Full (strict)**. Mode Flexible membuat redirect loop.
 
-## 4. Membuat GitHub App
+## 4. Menghubungkan GitHub App (dari dashboard)
 
-Satu GitHub App melayani semua akun/organisasi tempat ia dipasang. Setiap instalasi menjadi satu tenant sky-runner.
+Satu GitHub App melayani semua akun/organisasi tempat ia dipasang; setiap instalasi menjadi satu tenant. Halaman **GitHub App** di dashboard memandu langkahnya dan menampilkan semua nilai yang perlu disalin, jadi kamu tidak perlu membuka file apa pun di server.
 
-### 4.1 Buat webhook secret dulu
+### 4.1 Buat App di GitHub
 
-Webhook secret dibuat oleh skrip bersama secret lain. Private key belum ada, jadi jalankan dulu tanpa argumen; skrip akan berhenti dengan pesan bahwa private key belum ada, tetapi webhook secret sudah dibuat:
+Buka halaman **GitHub App** di dashboard, lalu klik tautan **New GitHub App**:
 
-```bash
-sudo ./scripts/init-secrets.sh || true
-sudo cat secrets/webhook_secret
-```
+- Akun pribadi: **Settings → Developer settings → GitHub Apps → New GitHub App**.
+- Organisasi: **Organization settings → Developer settings → GitHub Apps → New GitHub App**.
 
-### 4.2 Daftarkan App
+Isi dengan nilai dari dashboard (tombol **Salin** di tiap kolom):
 
-- Untuk organisasi: **Organization settings → Developer settings → GitHub Apps → New GitHub App**.
-- Untuk akun pribadi: **Settings → Developer settings → GitHub Apps → New GitHub App**.
-
-Isi:
-
-| Field | Nilai |
+| Field di GitHub | Nilai |
 |---|---|
-| GitHub App name | bebas, misalnya `sky-runner-<namamu>` |
-| Homepage URL | `https://runner.contoh.com` |
+| GitHub App name | bebas, mis. `SkyXRunner` (muncul di URL publik App) |
+| Homepage URL | disalin dari dashboard (= `SKY_PUBLIC_URL`) |
+| Callback URL / Redirect URI | disalin dari dashboard. Dipakai GitHub untuk login pengguna lewat OAuth; sky-runner memakai akun lokal, jadi biarkan **Request user authorization (OAuth) during installation**, **Enable Device Flow**, dan **Expire user authorization tokens** tidak dicentang |
 | Webhook → Active | dicentang |
-| Webhook URL | `https://runner.contoh.com/webhook` |
-| Webhook secret | isi dari `secrets/webhook_secret` |
+| Webhook URL | disalin dari dashboard (`.../webhook`) |
+| Webhook secret | disalin dari dashboard (dibuat otomatis oleh controller) |
 | SSL verification | Enable |
 
 **Permissions** (selain ini biarkan *No access*):
@@ -115,32 +121,35 @@ Isi:
 | Permission | Akses | Kenapa |
 |---|---|---|
 | Repository → Actions | Read-only | Membaca workflow run untuk kebijakan fork |
-| Repository → Administration | Read and write | **Hanya perlu bila dipasang di akun pribadi**: JIT runner level repo |
+| Repository → Administration | Read and write | JIT runner level repo; perlu bila dipasang di akun pribadi |
 | Repository → Metadata | Read-only | Wajib untuk semua App |
 | Organization → Self-hosted runners | Read and write | JIT runner level organisasi |
 
 **Subscribe to events**: centang **Workflow job** saja. Event `installation` (App dihapus/ditangguhkan) dikirim GitHub ke semua App tanpa perlu dicentang.
 
-> Perlu dicek ulang: izin persis yang membuat kotak **Workflow job** muncul. Kalau kotak itu tidak tampil setelah izin di atas dipilih, berarti izin yang diminta GitHub berbeda; pilih izin yang disebut di halaman tersebut, lalu laporkan supaya dokumen ini diperbaiki.
+> Perlu dicek ulang: izin persis yang membuat kotak **Workflow job** muncul. Kalau kotak itu tidak tampil setelah izin di atas dipilih, pilih izin yang disebut di halaman tersebut, lalu laporkan supaya dokumen ini diperbaiki.
 
-**Where can this GitHub App be installed?** pilih *Only on this account*, kecuali kamu memang menyediakan sky-runner untuk akun lain.
+**Where can this GitHub App be installed?** pilih *Any account* bila layanan dipakai akun/organisasi lain, atau *Only on this account* bila hanya untuk dirimu sendiri (bisa diubah kapan saja).
 
-Klik **Create GitHub App**. Catat **App ID** (angka di bagian atas halaman, bukan Client ID).
+Klik **Create GitHub App**.
 
-### 4.3 Private key
+### 4.2 Hubungkan ke controller
 
-Di halaman App, bagian **Private keys → Generate a private key**. Browser mengunduh file `.pem`.
+Di halaman App yang baru dibuat: catat **App ID** (angka di bagian atas, bukan Client ID), lalu **Private keys → Generate a private key** (browser mengunduh `.pem`). Kembali ke dashboard, isi **App ID** dan tempel isi file `.pem`, lalu klik **Simpan dan hubungkan**.
 
-```bash
-sudo ./scripts/init-secrets.sh ~/Downloads/<nama-app>.<tanggal>.private-key.pem
-shred -u ~/Downloads/<nama-app>.*.private-key.pem   # salinan unduhan tidak dibutuhkan lagi
-```
+Controller memeriksa pasangan App ID + private key ke GitHub (`GET /app`) sebelum menyimpan. Bila salah, pesan error tampil di halaman dan tidak ada yang tersimpan. Private key dan webhook secret disimpan **terenkripsi** (AES-256-GCM) di Postgres; kuncinya (`master_key`) ada di volume secret terpisah, jadi dump database saja tidak cukup untuk membacanya. Hapus file `.pem` hasil unduhan setelah ini (`shred -u`).
 
-### 4.4 Pasang App
+Mengganti kunci (rotasi) atau App: kembali ke halaman yang sama dan isi ulang.
 
-Halaman App → **Install App** → pilih akun/organisasi → *All repositories* atau pilih repo tertentu.
+Instalasi lama yang menyediakan kredensial lewat `GITHUB_APP_ID` dan file `github_app_private_key` / `webhook_secret` tetap berjalan; halaman GitHub App menandainya terkunci.
 
-Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan tidak mengizinkan repo publik. Kalau job dari repo publik tetap `queued` walau VM sudah siap, buka **Organization settings → Actions → Runner groups → Default** dan izinkan repo publik, atau buat runner group khusus lalu isi `runner_group_id` tenant (perlu dicek ulang: nama menu persis di UI GitHub saat ini).
+Uji webhook: di halaman App di GitHub → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. `401` berarti webhook secret di GitHub berbeda dengan yang ditampilkan dashboard; `503` berarti App belum dihubungkan (§4.2).
+
+### 4.3 Pasang App (pengguna)
+
+Setelah terhubung, dashboard menampilkan tautan instalasi (`https://github.com/apps/<nama-app>/installations/new`). Bagikan ke pengguna: pilih akun/organisasi → *All repositories* atau repo tertentu → **Install**. Setelah terpasang, workflow cukup memakai `runs-on: sky-runner-medium`. Setiap instalasi otomatis menjadi tenant dengan kuota default (ubah di dashboard **Tenants**).
+
+Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan tidak mengizinkan repo publik. Kalau job dari repo publik tetap `queued` walau VM sudah siap, buka **Organization settings → Actions → Runner groups → Default** dan izinkan repo publik, atau buat runner group khusus dan isi `runner_group_id` tenant itu.
 
 ## 5. Jalankan control plane (Docker Compose, tanpa KVM)
 
@@ -148,19 +157,20 @@ Control plane (controller + Postgres) berjalan di Docker Compose dan **tidak but
 
 ```bash
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-cp .env.example .env && nano .env     # SKY_PUBLIC_URL, GITHUB_APP_ID (SKY_VERSION sudah terisi)
-sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem
+cp .env.example .env && nano .env     # hanya SKY_PUBLIC_URL=https://runner.contoh.com
+sudo ./scripts/install-controller.sh
 ```
 
 `install-controller.sh` melakukan, dan aman dijalankan ulang:
 
 1. memasang Docker Engine + Compose plugin dari repo apt resmi Docker bila belum ada (Debian/Ubuntu; distro lain: pasang manual dulu);
-2. memeriksa `.env` (berhenti dan memberi tahu bila `SKY_VERSION`, `SKY_PUBLIC_URL`, atau `GITHUB_APP_ID` kosong; `SKY_PUBLIC_URL` harus https);
+2. memeriksa `.env` (berhenti bila `SKY_PUBLIC_URL` kosong; wajib `https://`, kecuali `http://localhost...` untuk mencoba lokal);
 3. preflight `--role controller` (Docker dan port `SKY_HTTP_PORT` bebas);
-4. membuat secret (`init-secrets.sh`, mode 0400, di `SKY_SECRETS_DIR` atau `./secrets`);
-5. menarik image controller versi `SKY_VERSION` dari GitHub Container Registry (dibangun CI rilis), lalu `docker compose up --wait`, `sky-runner doctor`, dan mengecek `http://127.0.0.1:8080/healthz`.
+4. menarik image controller (versi `SKY_VERSION`, default versi rilis di `docker-compose.yml`) dari GitHub Container Registry (dibangun CI rilis, sudah berisi UI), lalu `docker compose up --wait`, `sky-runner doctor`, dan mengecek `http://127.0.0.1:8080/healthz`.
 
-Bila image versi itu belum ada di registry, atau `SKY_VERSION` berisi `dev`, skrip membangunnya di mesin ini (`docker-compose.build.yml`). Opsi `--build` memaksa build lokal. Upgrade dari versi yang masih memakai Caddy: skrip menjalankan `docker compose up --remove-orphans`, jadi container caddy lama ikut dihapus; pasang reverse proxy milikmu dulu supaya webhook tidak terputus lama.
+Service `secrets-init` di Compose membuat password database, kunci enkripsi, dan password Grafana secara acak sekali, di volume Docker `sky_secrets` (mode 0400, pemilik uid tiap container). Instalasi v0.2.0 yang menyimpan secret di `./secrets` terdeteksi otomatis dan tetap memakai folder itu (dicatat ke `.env` sebagai `SKY_SECRETS_DIR`), supaya password database yang sudah ada tidak berubah.
+
+Bila image versi itu belum ada di registry, atau `SKY_VERSION` berisi `dev`, skrip membangunnya di mesin ini (`docker-compose.build.yml`, termasuk UI). Opsi `--build` memaksa build lokal. Upgrade dari versi yang masih memakai Caddy: skrip menjalankan `docker compose up --remove-orphans`, jadi container caddy lama ikut dihapus; pasang reverse proxy milikmu dulu supaya webhook tidak terputus lama.
 
 Setelah itu, arahkan reverse proxy (§3) ke `http://127.0.0.1:8080`.
 
@@ -170,11 +180,13 @@ Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci
 
 `doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
 
-**Konsol web:** buka `SKY_PUBLIC_URL` (misalnya `https://runner.contoh.com/`) dan masuk dengan password di `secrets/dashboard_password` (`sudo cat secrets/dashboard_password`). Dari konsol kamu bisa melihat antrean, job, dan host, menambah host, mencabut host, dan mengubah kuota tenant. Untuk mematikan konsol, kosongkan file itu (`sudo truncate -s 0 secrets/dashboard_password`) lalu `docker compose up -d controller`.
+**Pertama kali membuka dashboard:** buka `SKY_PUBLIC_URL` (misalnya `https://runner.contoh.com/`). Karena database masih kosong, kamu langsung diarahkan ke **Buat akun super admin**: isi username dan password (minimal 10 karakter), lalu masuk ke dashboard. Halaman setup hanya ada selama belum ada satu pun akun; sesudahnya selalu menampilkan halaman masuk.
 
-Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`. Respon `502`/`504` berarti reverse proxy belum bisa menjangkau controller.
+> **Buka dan buat akun segera setelah control plane hidup.** Siapa pun yang mencapai alamat itu lebih dulu bisa membuat akun super admin. Bila control plane sudah terbuka ke internet sebelum kamu sempat membuat akun, buat akun sekarang, atau batasi akses ke proxy lebih dulu (mis. IP allowlist) sampai akun dibuat.
 
-Base image kustom (misalnya setelah mengubah `image/packages.txt`): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam 10 menit.
+Dari dashboard kamu bisa menghubungkan GitHub App (§4), melihat antrean dan job, menambah, mengosongkan, dan mencabut host, serta mengubah kuota tenant. Lupa password? Lihat [operations.md](operations.md) (reset akun).
+
+Base image kustom (misalnya setelah mengubah `image/packages.txt`; base image normal dibangun CI rilis, tidak ada service Compose untuk itu): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` (opsi lanjutan, dikomentari di `.env.example`) dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam 10 menit.
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
@@ -214,41 +226,40 @@ Base image diperbarui agent sendiri saat versi di control plane berubah. Rollbac
 
 Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 
+## 5d. Menambah host sebanyak-banyaknya
+
+Tidak ada batas jumlah host di kode. Setiap host adalah mesin ber-KVM yang menjalankan `sky-agent`; menambah kapasitas berarti mengulangi §5b di mesin baru (satu join token per host, sekali pakai). Control plane yang membagi pekerjaan, bukan kamu:
+
+- **Banyak VM per mesin.** Satu host menjalankan beberapa VM sekaligus selama vCPU, RAM, dan disknya cukup (batas atas `SKY_MAX_VMS`, default 64). Host 32 vCPU dengan cadangan 2 menjalankan 15 VM `small`, 7 `medium`, atau 3 `large` bersamaan, atau campurannya.
+- **Controller yang menempatkan.** Ia menghitung sisa kapasitas tiap host dari VM yang masih hidup, tidak menerima klaim yang melebihi total host, dan memberi job baru ke host yang paling lengang lebih dulu (host yang sibuk mengalah 3 detik, lalu siapa pun yang muat boleh mengambil). Detailnya di [architecture.md §6](architecture.md#6-scheduler).
+- **Tanpa konfigurasi di controller.** Host baru langsung ikut menerima job begitu agent online.
+- **Mengosongkan host** sebelum diperbarui atau dihapus: `sky hosts drain <nama>` (tidak ada job baru, VM berjalan dibiarkan selesai), tunggu `sky hosts` menunjukkan 0 VM, lalu upgrade atau `sky hosts revoke <nama>`. `sky hosts undrain <nama>` membuka lagi. Alias `sky` ada di [operations.md](operations.md).
+- **Kapasitas total** terlihat di `sky status`, konsol web, dan metric `sky_runner_capacity_vcpu` / `sky_runner_used_vcpu`.
+
 ## 5c. Control plane di Dokploy
 
 > Belum diuji di Dokploy sungguhan; langkah ini disusun dari dokumentasi Dokploy (Desember 2026) dan perlu dicek ulang. Laporkan bila ada yang berbeda.
 
-Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diurus Traefik milik Dokploy.
+Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diurus Traefik milik Dokploy. Tidak ada langkah SSH: secret dibuat otomatis oleh service `secrets-init` di compose.
 
-1. **Secret di server Dokploy** (lewat SSH). Secret harus berupa file mode 0400 dengan pemilik uid container, jadi dibuat dengan skrip, bukan lewat UI:
-
-   ```bash
-   git clone https://github.com/UnknowUser0/sky-runner.git /opt/sky-runner-setup && cd /opt/sky-runner-setup
-   sudo SKY_SECRETS_DIR=/etc/sky-runner/secrets ./scripts/init-secrets.sh ~/app.private-key.pem
-   sudo cat /etc/sky-runner/secrets/webhook_secret      # untuk pengaturan GitHub App
-   sudo cat /etc/sky-runner/secrets/dashboard_password  # password konsol web
-   ```
-
-2. **Buat service**: Project → Create Service → **Compose**. Sumber: Git, repo `https://github.com/UnknowUser0/sky-runner.git`, branch `main` (atau tag rilis), Compose Path `./docker-compose.yml`. Pilih tipe Docker Compose, bukan Stack (secret file 0400 hanya berlaku di Compose biasa).
-3. **Environment** (tab Environment; Dokploy menulisnya ke `.env` di sebelah compose file, dan compose membacanya untuk `${...}`):
+1. **Buat service**: Project → Create Service → **Compose**. Sumber: Git, repo `https://github.com/UnknowUser0/sky-runner.git`, branch `main` (atau tag rilis), Compose Path `./docker-compose.yml`. Pilih tipe Docker Compose, bukan Stack.
+2. **Environment** (tab Environment; Dokploy menulisnya ke `.env` di sebelah compose file). Hanya satu baris:
 
    ```env
-   SKY_VERSION=0.2.0
    SKY_PUBLIC_URL=https://runner.contoh.com
-   GITHUB_APP_ID=123456
-   SKY_SECRETS_DIR=/etc/sky-runner/secrets
    ```
 
-   Opsional: `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai aplikasi lain (port ini hanya di 127.0.0.1 dan tidak dibutuhkan Traefik).
-4. **Label runner** (opsional, bila ingin mengubah `config/labels.yaml`): Advanced → Mounts → File Mount bernama `labels.yaml` berisi salinan `config/labels.yaml`, lalu tambahkan `SKY_LABELS_FILE=../files/labels.yaml` di Environment. Tanpa ini, file dari repo yang dipakai.
-5. **Domain**: tab Domains → Add Domain → service `controller`, port `8080`, HTTPS dengan Let's Encrypt. Isi host yang sama dengan `SKY_PUBLIC_URL`.
-6. **Deploy**, lalu cek log service `controller` (harus ada `controller berjalan`). Buka `SKY_PUBLIC_URL`, masuk, dan lanjutkan ke §5b untuk menambah host.
+   Jangan menyalin seluruh `.env.example`; baris lain di sana berkomentar karena sudah punya default. Opsional: `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai aplikasi lain; `SKY_VERSION` untuk menahan versi tertentu.
+3. **Domain**: tab Domains → Add Domain → service `controller`, port `8080`, HTTPS dengan Let's Encrypt. Isi host yang sama dengan `SKY_PUBLIC_URL`.
+4. **Deploy**, lalu buka `SKY_PUBLIC_URL` di browser: buat akun super admin, lalu isi GitHub App di menu **GitHub App** (§4) dan tambah host (§5b). Cek log service `controller` bila halaman tidak muncul (harus ada `controller berjalan`).
 
 Catatan:
 
-- Dokumentasi Dokploy menyarankan File Mount (`../files/...`) daripada path absolut di host. Secret tetap memakai path absolut karena File Mount tidak bisa mengatur mode 0400 dan pemilik uid yang diperiksa controller dan Postgres.
-- Upgrade: ubah `SKY_VERSION` di Environment, lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
+- **Label runner kustom** (opsional): Advanced → Mounts → File Mount bernama `labels.yaml` berisi salinan `config/labels.yaml`, lalu tambahkan `SKY_LABELS_FILE=../files/labels.yaml` di Environment. Tanpa ini, `config/labels.yaml` dari repo yang dipakai.
+- **Upgrade dari v0.2.0 di Dokploy** yang menyimpan secret di `/etc/sky-runner/secrets`: tambahkan `SKY_SECRETS_DIR=/etc/sky-runner/secrets` di Environment supaya password database lama tetap dipakai, dan `GITHUB_APP_ID=<id lama>` bila kamu ingin kredensial App tetap dari file (atau kosongkan dan isi ulang di menu GitHub App; file `dashboard_password` tidak dipakai lagi, akun dibuat di browser).
+- Upgrade: ubah `SKY_VERSION` di Environment (atau tarik `main`/tag baru bila tidak dipin), lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
 - Traefik Dokploy menyambung ke controller dari jaringan Docker (alamat privat), jadi `X-Forwarded-For` darinya dipercaya tanpa pengaturan tambahan.
+- Service `secrets-init` berhenti setelah selesai (status *exited 0*); itu normal.
 
 ## 6. Nested virtualization
 
@@ -309,14 +320,18 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 
 | Gejala | Penyebab umum | Langkah |
 |---|---|---|
-| Controller restart terus, log `mode ... terlalu terbuka` | File secret bisa dibaca semua user | `sudo ./scripts/init-secrets.sh` |
-| Controller log `secret ... permission denied` | Pemilik file salah | `sudo ./scripts/init-secrets.sh` (mengatur uid 65532/999) |
+| Controller restart terus, log `mode ... terlalu terbuka` | File di folder secret bisa dibaca semua user (hanya bila `SKY_SECRETS_DIR` menunjuk folder buatan sendiri) | `chmod 0400` pada file itu, atau hapus `SKY_SECRETS_DIR` agar memakai volume otomatis |
+| Controller log `secret ... permission denied` | Pemilik file salah di folder `SKY_SECRETS_DIR` buatan sendiri | `docker compose up -d secrets-init` mengatur ulang pemilik (uid 65532/999/472) |
+| `secrets-init` gagal: `Permission denied`/`not a directory` | `SKY_SECRETS_DIR` menunjuk file atau folder yang tidak bisa ditulis | Kosongkan `SKY_SECRETS_DIR`, atau arahkan ke folder yang ada | 
 | Recent Deliveries `502`/`504`, atau konsol tidak terbuka | Reverse proxy tidak menjangkau controller | `curl http://127.0.0.1:8080/healthz` di host control plane; cek alamat upstream proxy (§3) |
 | Login konsol ditolak `origin ditolak` | Proxy mengganti header Host dan `SKY_PUBLIC_URL` tidak cocok dengan alamat di browser | Samakan `SKY_PUBLIC_URL` dengan alamat yang dibuka, atau teruskan header Host di proxy |
 | Perintah di modal Tambah host memakai alamat yang salah | `SKY_PUBLIC_URL` kosong atau salah | Isi `SKY_PUBLIC_URL`, lalu `docker compose up -d controller` |
 | Modal tetap di "Host terdaftar" lebih dari 15 menit | Agent belum selesai mengunduh base image, atau gagal | `journalctl -u sky-agent -f` di mesin agent |
-| Recent Deliveries `401` | Webhook secret berbeda | Samakan isi `secrets/webhook_secret` dengan pengaturan App |
-| Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
+| Recent Deliveries `401` | Webhook secret berbeda | Salin ulang Webhook secret dari halaman GitHub App di dashboard ke pengaturan App di GitHub |
+| Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
+| Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
+| Lupa password super admin | - | `docker compose exec -T controller /sky-runner users set-password <username>` (password baru dari stdin) |
+| Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
 | Log agent: `base image belum siap, coba lagi 30 detik` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION`/`SKY_BASE_IMAGE_*` di control plane dan koneksi keluar mesin agent |

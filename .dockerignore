@@ -3,3 +3,6 @@
 secrets
 bin
 docs
+.idea/
+ui/node_modules
+internal/web/dist

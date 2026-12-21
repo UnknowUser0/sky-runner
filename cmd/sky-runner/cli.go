@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -15,9 +16,12 @@ import (
 
 	"github.com/UnknowUser0/sky-runner/internal/config"
 	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/web"
 )
 
 // CLI admin dijalankan di dalam container controller, memakai koneksi database
@@ -137,8 +141,20 @@ func cmdHosts(args []string) error {
 		fmt.Printf("host %s dicabut; agent-nya tidak bisa lagi mengambil job. Hentikan service di host itu.\n", args[1])
 		return nil
 	}
+	if len(args) == 2 && (args[0] == "drain" || args[0] == "undrain") {
+		drain := args[0] == "drain"
+		if err := st.SetHostDraining(ctx, args[1], drain); err != nil {
+			return err
+		}
+		if drain {
+			fmt.Printf("host %s tidak menerima job baru; VM yang berjalan dibiarkan selesai.\n", args[1])
+		} else {
+			fmt.Printf("host %s menerima job lagi.\n", args[1])
+		}
+		return nil
+	}
 	if len(args) > 0 {
-		return errors.New("pemakaian: sky-runner hosts [revoke <id|nama>]")
+		return errors.New("pemakaian: sky-runner hosts [drain|undrain|revoke <id|nama>]")
 	}
 	hosts, err := st.Hosts(ctx)
 	if err != nil {
@@ -150,6 +166,46 @@ func cmdHosts(args []string) error {
 			fmt.Sprintf("%d/%d", h.UsedVCPU, h.VCPU), strconv.Itoa(h.MemoryMiB), ago(h.LastHeartbeat), h.AgentVersion})
 	}
 	table(os.Stdout, "ID\tNAMA\tSTATUS\tVM\tVCPU\tRAM MiB\tHEARTBEAT\tAGENT", rows)
+	return nil
+}
+
+// cmdUsers: daftar akun admin, atau reset password (baru dibaca dari stdin supaya
+// tidak muncul di riwayat shell atau daftar proses).
+func cmdUsers(args []string) error {
+	st, _, closeFn, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	ctx := context.Background()
+	if len(args) == 2 && args[0] == "set-password" {
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		pw := strings.TrimRight(line, "\r\n")
+		if len(pw) < 10 {
+			return errors.New("password baru (baris pertama stdin) minimal 10 karakter")
+		}
+		hash, err := web.HashPassword(pw)
+		if err != nil {
+			return err
+		}
+		if err := st.SetUserPassword(ctx, args[1], hash); err != nil {
+			return err
+		}
+		fmt.Println("password diganti; semua sesi user itu dicabut")
+		return nil
+	}
+	if len(args) > 0 {
+		return errors.New("pemakaian: sky-runner users [set-password <username>]")
+	}
+	us, err := st.Users(ctx)
+	if err != nil {
+		return err
+	}
+	var rows [][]string
+	for _, u := range us {
+		rows = append(rows, []string{strconv.FormatInt(u.ID, 10), u.Username})
+	}
+	table(os.Stdout, "ID\tUSERNAME", rows)
 	return nil
 }
 
@@ -275,6 +331,9 @@ func cmdDoctor(args []string) error {
 	defer cancel()
 	pool, err := db.Connect(ctx, cfg.DatabaseURL.Reveal())
 	check("koneksi Postgres", err, "")
+	if err != nil {
+		pool = nil
+	}
 	if err == nil {
 		defer pool.Close()
 		var v string
@@ -300,12 +359,29 @@ func cmdDoctor(args []string) error {
 			check("antrean", nil, fmt.Sprintf("%d menunggu", o.PendingRequests))
 		}
 	}
-	gh, err := github.New(cfg.GitHubAppID, []byte(cfg.AppPrivateKey.Reveal()), cfg.GitHubAPIURL, cfg.GitHubAPIVersion)
-	if err == nil {
-		slug, n, aerr := gh.AppInfo(ctx)
-		check("GitHub App (App ID + private key)", aerr, fmt.Sprintf("%s, %d instalasi", slug, n))
-	} else {
-		check("private key GitHub App", err, "")
+	// Kredensial GitHub App: dari env/file bila ada, selain itu dari database (konsol web).
+	if pool != nil {
+		box, berr := secretbox.New(cfg.MasterKey.Reveal())
+		check("master key", berr, "")
+		if berr == nil {
+			h := &github.Holder{}
+			m := &ghconf.Manager{Store: store.New(pool), Box: box, Holder: h, APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion}
+			var cerr error
+			if cfg.GitHubAppID > 0 {
+				cerr = m.UseEnv(cfg.GitHubAppID, cfg.AppPrivateKey.Reveal(), cfg.WebhookSecret.Reveal())
+			} else {
+				cerr = m.Load(ctx)
+			}
+			switch {
+			case cerr != nil:
+				check("kredensial GitHub App", cerr, "")
+			case !m.Status().Configured:
+				check("GitHub App", errors.New("belum diisi: buka konsol web, menu GitHub"), "")
+			default:
+				slug, n, aerr := m.AppInfo(ctx)
+				check("GitHub App (App ID + private key)", aerr, fmt.Sprintf("%s, %d instalasi", slug, n))
+			}
+		}
 	}
 	if fails > 0 {
 		return fmt.Errorf("%d pemeriksaan gagal", fails)

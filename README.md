@@ -10,6 +10,8 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
+**Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
+
 > **Status: rilis [v0.2.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.2.0) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
@@ -28,7 +30,7 @@ flowchart LR
 
 1. GitHub mengirim webhook `workflow_job` (queued) ke sky-runner. Signature HMAC diverifikasi, delivery duplikat diabaikan.
 2. Controller memvalidasi label `sky-runner*` dan kuota tenant, lalu memasukkan permintaan ke antrean Postgres.
-3. Host agent mengambil permintaan sesuai kapasitas dan membuat microVM lewat Firecracker jailer.
+3. Host agent meminta pekerjaan sesuai kapasitas bebasnya; controller memutuskan host mana yang boleh mengambilnya (kapasitas dihitung controller, host paling lengang lebih dulu) dan agent membuat microVM lewat Firecracker jailer. Satu host menjalankan banyak VM sekaligus selama sumber dayanya cukup, dan host bisa ditambah tanpa batas.
 4. Controller meminta JIT runner config ke GitHub, agent mengirimkannya ke VM lewat vsock.
 5. Runner di VM mengambil satu job, lalu VM dihancurkan beserta disk, jaringan, dan cgroup-nya.
 
@@ -50,24 +52,34 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh 
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
+Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
+
+Hanya `SKY_PUBLIC_URL` yang diisi di server. Sisanya dilakukan di browser.
 
 ```bash
 # 1. Mesin control plane (tanpa KVM):
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
-cp .env.example .env && nano .env                                    # SKY_PUBLIC_URL, GITHUB_APP_ID
-sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # Docker, secret, control plane di 127.0.0.1:8080
+cp .env.example .env && nano .env        # hanya SKY_PUBLIC_URL=https://runner.contoh.com
+sudo ./scripts/install-controller.sh     # Docker, control plane di 127.0.0.1:8080 (secret dibuat otomatis)
 
 # 2. Arahkan reverse proxy ber-TLS milikmu (https://runner.contoh.com) ke 127.0.0.1:8080.
+```
 
-# 3. Buka https://runner.contoh.com → Host → Tambah host. Modal menampilkan satu perintah
-#    untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online:
+3. **Buka `https://runner.contoh.com`** (atau `http://localhost:8080` untuk mencoba). Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
+4. **Menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah tersedia, lalu isi App ID dan tempel private key. Tersimpan terenkripsi di database ([docs/install.md §4](docs/install.md#4-menghubungkan-github-app-dari-dashboard)).
+5. **Hosts → Tambah**: modal menampilkan satu perintah untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online:
+
+```bash
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
 ```
 
-Memakai **Dokploy**: deploy `docker-compose.yml` repo ini sebagai service Compose, tambahkan domain ke service `controller` port 8080. Langkahnya di [docs/install.md §5c](docs/install.md#5c-control-plane-di-dokploy).
+6. **Pengguna** memasang GitHub App itu di akun/organisasinya (tautan instalasi ada di dashboard) dan menulis `runs-on: sky-runner-medium`.
 
-Panduan lengkap (GitHub App, reverse proxy, Dokploy, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
+Mau lebih banyak kapasitas? Ulangi langkah 5 di mesin ber-KVM lain (satu perintah per host). Tidak ada konfigurasi tambahan di controller; lihat [docs/install.md §5d](docs/install.md#5d-menambah-host-sebanyak-banyaknya).
+
+Memakai **Dokploy**: deploy `docker-compose.yml` repo ini sebagai service Compose, isi `SKY_PUBLIC_URL` di Environment (hanya itu), tambahkan domain ke service `controller` port 8080. Langkahnya di [docs/install.md §5c](docs/install.md#5c-control-plane-di-dokploy).
+
+Panduan lengkap (peran, GitHub App, reverse proxy, Dokploy, banyak host, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
 
 ## Label
 
@@ -103,16 +115,18 @@ alias sky='docker compose exec controller /sky-runner'
 sky status                     # antrean, VM, host, kapasitas
 sky jobs --limit 20            # job terbaru beserta VM dan host-nya
 sky logs 123456789             # riwayat VM untuk satu job
-sky hosts                      # host agent; sky hosts revoke <nama> untuk mencabut
+sky hosts                      # host agent, VM, dan vCPU terpakai
+sky hosts drain <nama>         # berhenti menerima job baru (VM berjalan dibiarkan selesai); undrain membukanya lagi
+sky hosts revoke <nama>        # cabut host sepenuhnya
 sky tenants                    # kuota dan pemakaian per instalasi GitHub App
 sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
 sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
-- **Konsol web:** alamat `SKY_PUBLIC_URL`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal; tetap bisa dipakai tanpa JavaScript.
+- **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu GitHub App menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal; tetap bisa dipakai tanpa JavaScript.
 - **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap 6 jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis. Matikan dengan `SKY_UPDATE_CHECK=off`.
 - **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).
-- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
+- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `volume secret (`docker compose run --rm --no-deps -v sky_secrets:/s busybox cat /s/grafana_admin_password`; lihat docs/operations.md)`. Dashboard "sky-runner" sudah terpasang.
 
 ## Keamanan singkat
 
@@ -144,9 +158,10 @@ Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: memba
 | 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
 | 4 | Host agent + lifecycle microVM | kode selesai |
-| 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
+| 5 | Guest image + base image (dibangun CI rilis) | kode selesai, uji e2e KVM belum |
 | 6 | CLI, konsol web, observability | selesai |
 | 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
+| 8 | Layanan bersama: GitHub App milik operator, install hanya `SKY_PUBLIC_URL`, penempatan VM oleh controller, drain host | selesai (belum dirilis); belum ada host milik tenant |
 
 ## FAQ
 
@@ -162,7 +177,7 @@ Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: memba
 
 - [Arsitektur](docs/architecture.md)
 - [Security model](docs/security-model.md)
-- ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md), [tanpa reverse proxy bawaan](docs/adr/0005-no-bundled-reverse-proxy.md)
+- ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md), [tanpa reverse proxy bawaan](docs/adr/0005-no-bundled-reverse-proxy.md), [GitHub App operator dan penempatan VM](docs/adr/0006-operator-owned-app-and-placement.md)
 - [Instalasi](docs/install.md)
 - [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
 - [Uji e2e](test/e2e/README.md)

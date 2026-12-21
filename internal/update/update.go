@@ -18,20 +18,20 @@ import (
 
 // Release adalah ringkasan rilis dari API GitHub.
 type Release struct {
-	Version     string    // tag, mis. v0.2.0
-	Name        string    // judul rilis
-	Notes       string    // isi catatan rilis (markdown mentah)
-	URL         string    // halaman rilis di github.com
-	PublishedAt time.Time // waktu terbit
+	Version     string    `json:"version"` // tag, mis. v0.2.0
+	Name        string    `json:"name"` // judul rilis
+	Notes       string    `json:"notes"` // isi catatan rilis (markdown mentah)
+	URL         string    `json:"url"` // halaman rilis di github.com
+	PublishedAt time.Time `json:"published_at"` // waktu terbit
 }
 
 // Status adalah hasil pemeriksaan terakhir.
 type Status struct {
-	Current   string
-	Latest    *Release
-	Available bool // Latest lebih baru dari Current
-	CheckedAt time.Time
-	Err       string
+	Current   string    `json:"current"`
+	Latest    *Release  `json:"latest"`
+	Available bool      `json:"available"` // Latest lebih baru dari Current
+	CheckedAt time.Time `json:"checked_at"`
+	Err       string    `json:"err"`
 }
 
 // Checker memeriksa GET {APIBase}/repos/{Repo}/releases/latest. Endpoint ini

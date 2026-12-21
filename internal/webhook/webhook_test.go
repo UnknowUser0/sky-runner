@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -115,5 +116,22 @@ func TestHandler(t *testing.T) {
 	inst := `{"action":"suspend","installation":{"id":77}}`
 	if c := send("installation", inst, sign("s3cret", inst), guid); c != 202 || !fs.suspended[77] {
 		t.Fatalf("installation suspend: %d %v", c, fs.suspended)
+	}
+}
+
+// Secret kosong (GitHub App belum dikonfigurasi) harus ditolak, bukan dianggap valid:
+// HMAC dengan kunci kosong bisa dipalsukan siapa saja.
+func TestEmptySecretRejected(t *testing.T) {
+	body := []byte(`{}`)
+	mac := hmac.New(sha256.New, nil)
+	mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	h := &Handler{SecretFunc: func() []byte { return nil }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	req := httptest.NewRequest("POST", "/webhook", bytes.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", sig)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, mau 503", rec.Code)
 	}
 }

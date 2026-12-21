@@ -12,6 +12,13 @@ Terima kasih sudah mau membantu. Dokumen ini singkat; detail desain ada di [docs
 
 Butuh Go (versi di `go.mod`), Postgres 16+ untuk integration test, `shellcheck`, dan opsional `hadolint` serta Docker.
 
+Dashboard ada di `ui/` (Svelte 5 + Vite, dibangun dengan [Bun](https://bun.sh)). Hasil build masuk `internal/web/dist` dan di-embed ke binary; folder itu tidak di-commit. Tanpa build UI, `go build` tetap jalan dan controller hanya melayani API plus pesan "UI belum dibangun".
+
+```bash
+cd ui && bun install && bun run build   # produksi (image Docker melakukan ini sendiri)
+cd ui && bun run dev                     # dev server; /api diteruskan ke 127.0.0.1:8080
+```
+
 ```bash
 go vet ./...
 go test -race ./...                          # unit test + cek statis compose
@@ -19,7 +26,7 @@ go test -race ./...                          # unit test + cek statis compose
 SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disable' go test -race -p 1 ./...
 shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
 hadolint --ignore DL3008 --ignore DL3003 Dockerfile image/Dockerfile
-docker compose --profile build --profile monitoring config -q
+docker compose --profile monitoring config -q
 ```
 
 Bagian yang butuh KVM (agent nyata, guest image) diuji manual dengan [test/e2e](test/e2e/README.md). Tulis di PR apakah kamu sudah menjalankannya.

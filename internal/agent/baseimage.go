@@ -20,8 +20,7 @@ import (
 // BaseImage adalah versi base image VM yang diminta controller. URL adalah
 // direktori berisi SHA256SUMS, vmlinux, rootfs.ext4.gz, dan software-list.txt
 // (layout aset GitHub Release sky-runner). Version kosong = controller tidak
-// mengatur base image; agent memakai yang sudah ada di disk (mis. hasil
-// image-builder lokal).
+// mengatur base image (build dev); agent memakai yang sudah ada di disk.
 type BaseImage struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`

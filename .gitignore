@@ -3,3 +3,8 @@ secrets/*
 !secrets/.gitkeep
 /bin/
 *.pem
+
+# UI hasil build (dibangun Dockerfile/CI; dist/.gitkeep menjaga go:embed)
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+ui/node_modules
