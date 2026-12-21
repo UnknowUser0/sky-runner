@@ -4,6 +4,7 @@
   import { href } from '../lib/router.svelte.js'
   import Status from '../lib/Status.svelte'
   import SlotMap from '../lib/SlotMap.svelte'
+  import Chart from '../lib/Chart.svelte'
 
   let { st } = $props()
   let o = $state(null)
@@ -27,6 +28,24 @@
     const t = setInterval(load, 10000)
     return () => clearInterval(t)
   })
+
+  let range = $state('24h')
+  let stats = $state(null)
+  async function loadStats() {
+    try {
+      stats = await get('/stats?range=' + range)
+    } catch {}
+  }
+  $effect(() => {
+    range // muat ulang saat rentang berganti, lalu tiap menit
+    loadStats()
+    const t = setInterval(loadStats, 60000)
+    return () => clearInterval(t)
+  })
+  const rate = $derived(stats && stats.totals.jobs ? Math.round(((stats.totals.jobs - stats.totals.failed) * 100) / stats.totals.jobs) : null)
+  const ranges = [['24h', '24 jam'], ['7d', '7 hari'], ['30d', '30 hari']]
+  const hrs = (m) => (m >= 120 ? Math.round(m / 60) + ' jam' : Math.round(m) + ' mnt')
+  const dec = (n) => n.toFixed(1).replace('.', ',')
 
   const sum = (m) => Object.values(m ?? {}).reduce((a, b) => a + b, 0)
   const active = $derived(hosts.filter((h) => h.status === 'active'))
@@ -58,12 +77,6 @@
     return l
   })
 
-  const day = $derived.by(() => {
-    const m = o?.jobs_by_status24h ?? {}
-    const order = [['completed', 'selesai', 'var(--cobalt)'], ['running', 'berjalan', 'color-mix(in srgb, var(--cobalt) 45%, var(--sheet))'], ['queued', 'antre', 'var(--amber)'], ['failed', 'gagal', 'var(--red)'], ['rejected', 'ditolak', 'var(--rule-strong)']]
-    return order.map(([k, label, color]) => ({ k, label, color, n: m[k] ?? 0 })).filter((x) => x.n > 0)
-  })
-  const dayTotal = $derived(day.reduce((a, b) => a + b.n, 0))
 </script>
 
 <div class="page">
@@ -97,18 +110,41 @@
     {/if}
   </section>
 
-  {#if dayTotal > 0}
-    <section aria-labelledby="h-day">
-      <div class="sec"><h2 id="h-day">Job 24 jam terakhir</h2><a href="#/jobs">Semua job</a></div>
-      <div class="bar" role="img" aria-label={day.map((d) => `${d.n} ${d.label}`).join(', ')}>
-        {#each day as d}<span style:flex={d.n} style:background={d.color} title="{d.n} {d.label}"></span>{/each}
+  <section aria-labelledby="h-act">
+    <div class="sec">
+      <h2 id="h-act">Aktivitas</h2>
+      <div class="chips" role="group" aria-label="Rentang waktu">
+        {#each ranges as [k, label]}<button class="chip" aria-pressed={range === k} onclick={() => (range = k)}>{label}</button>{/each}
       </div>
-      <p class="legend">
-        {#each day as d}<a href={href('/jobs', { status: d.k })}><i style:background={d.color}></i>{d.n} {d.label}</a>{/each}
-      </p>
-      <p class="hint">Boot rata-rata {o.avg_boot_sec1h ? o.avg_boot_sec1h.toFixed(1).replace('.', ',') + ' detik' : 'belum ada data'} dalam sejam terakhir. {o.failed_vms1h ? `${o.failed_vms1h} VM gagal dalam sejam terakhir.` : 'Tidak ada VM gagal dalam sejam terakhir.'}</p>
-    </section>
-  {/if}
+    </div>
+    {#if stats}
+      <dl class="kpis">
+        <div><dt>Job</dt><dd>{stats.totals.jobs}</dd></div>
+        <div><dt>Berhasil</dt><dd>{rate === null ? '-' : rate + '%'}</dd></div>
+        <div><dt>Ditolak</dt><dd>{stats.totals.rejected}</dd></div>
+        <div><dt>Waktu VM</dt><dd>{hrs(stats.totals.minutes)}</dd></div>
+        <div><dt>Boot rata-rata</dt><dd>{stats.totals.avg_boot_sec ? dec(stats.totals.avg_boot_sec) + ' dtk' : '-'}</dd></div>
+        <div><dt>Tunggu VM</dt><dd>{stats.totals.avg_wait_sec ? dec(stats.totals.avg_wait_sec) + ' dtk' : '-'}</dd></div>
+      </dl>
+      <div class="charts">
+        <figure><figcaption>Job per periode</figcaption><Chart kind="jobs" data={stats.jobs} step={stats.step_sec} label="Grafik batang job per periode menurut hasil" /></figure>
+        <figure><figcaption>VM dan vCPU yang aktif</figcaption><Chart kind="fleet" data={stats.vms} step={stats.step_sec} label="Grafik area vCPU dan jumlah VM aktif" /></figure>
+        <figure><figcaption>Waktu boot VM</figcaption><Chart kind="boot" data={stats.vms} step={stats.step_sec} label="Grafik garis waktu boot rata-rata" /></figure>
+        <figure>
+          <figcaption>Tenant tersibuk (job)</figcaption>
+          {#if stats.top_tenants.length}<Chart kind="rank" data={stats.top_tenants.map((t) => ({ name: t.login, value: t.jobs, failed: t.failed }))} unit="job" label="Peringkat tenant menurut jumlah job" />
+          {:else}<p class="empty">Belum ada job pada rentang ini.</p>{/if}
+        </figure>
+        <figure class="wide">
+          <figcaption>Repo tersibuk (job)</figcaption>
+          {#if stats.top_repos.length}<Chart kind="rank" height={Math.max(160, stats.top_repos.length * 32)} data={stats.top_repos.map((t) => ({ name: t.repo, value: t.jobs, failed: t.failed }))} unit="job" label="Peringkat repo menurut jumlah job" />
+          {:else}<p class="empty">Belum ada job pada rentang ini.</p>{/if}
+        </figure>
+      </div>
+    {:else}
+      <p class="soft">Memuat statistik…</p>
+    {/if}
+  </section>
 
   <div class="two">
     <section aria-labelledby="h-live">
@@ -155,18 +191,21 @@
   .host { grid-template-columns: 200px 1fr 150px; }
   .name { display: grid; gap: 2px; }
   .num { text-align: right; }
-  .bar { display: flex; height: 22px; gap: 2px; border: 1px solid var(--ink); padding: 2px; }
-  .bar span { min-width: 3px; }
-  .legend { display: flex; gap: 6px 22px; flex-wrap: wrap; margin: 10px 0 8px; }
-  .legend a { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
-  .legend i { width: 10px; height: 10px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; margin: 0 0 20px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); }
+  .kpis div { padding: 12px 12px 12px 0; }
+  .kpis dt { color: var(--soft); font-size: 13px; }
+  .kpis dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; font-stretch: 112%; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 36px; }
+  figure { margin: 0; min-width: 0; }
+  figcaption { font-weight: 600; margin-bottom: 8px; }
+  .wide { grid-column: 1 / -1; }
   .two { display: grid; grid-template-columns: 3fr 2fr; gap: 40px; }
   .job { grid-template-columns: 1fr auto; }
   .right { text-align: right; display: grid; justify-items: end; }
   .todo { grid-template-columns: auto 1fr; align-items: start; }
   .todo :global(.st) { margin-top: 5px; }
   .stamp { margin-top: -12px; }
-  @media (max-width: 860px) { .two { grid-template-columns: 1fr; gap: 0; } }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; gap: 0; } .charts { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(3, 1fr); } }
   @media (max-width: 720px) {
     .verdict h1 { font-size: 26px; }
     .host { grid-template-columns: 1fr auto; gap: 8px 12px; }

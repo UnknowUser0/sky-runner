@@ -22,7 +22,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 | `sudo` | Tanpa password | Tanpa password (batas isolasi = VM) |
 | systemd | Ada | **Tidak ada**; init adalah `sky-guest`. `systemctl` tidak berfungsi |
 | IPv6 | Ada | **Mati** |
-| Label | `ubuntu-latest` | `sky-runner-*` sesuai `config/labels.yaml` |
+| Label | `ubuntu-latest` | `sky-runner-*` sesuai daftar di Pengaturan → Label runs-on |
 | Service containers (`services:`) | Didukung | Seharusnya berjalan karena Docker ada di VM; **belum diuji** |
 
 ## Perilaku GitHub yang perlu diketahui

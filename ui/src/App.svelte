@@ -1,7 +1,11 @@
 <script>
   import { get } from './lib/api.js'
+  import { route } from './lib/router.svelte.js'
+  import Invite from './pages/Invite.svelte'
   import Auth from './pages/Auth.svelte'
   import Shell from './Shell.svelte'
+  import UserApp from './UserApp.svelte'
+  import ConfirmHost from './lib/ConfirmHost.svelte'
 
   let st = $state(null)
   let failed = $state('')
@@ -21,14 +25,18 @@
   <div class="boot"><p class="error">Tidak bisa menghubungi controller: {failed}</p><button class="btn" onclick={load}>Coba lagi</button></div>
 {:else if !st}
   <div class="boot soft">Memuat…</div>
+{:else if route.seg[0] === 'invite' && route.seg[1] && !st.authenticated}
+  <Invite token={route.seg[1]} version={st.version} ondone={load} />
 {:else if st.needs_setup}
   <Auth mode="setup" version={st.version} ondone={load} />
 {:else if !st.authenticated}
   <Auth mode="login" version={st.version} ondone={load} />
 {:else}
-  <Shell {st} reload={load} />
+  {#if st.user?.role === 'admin'}<Shell {st} reload={load} />{:else}<UserApp {st} reload={load} />{/if}
 {/if}
 
+<ConfirmHost />
+
 <style>
-  .boot { height: 100%; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; }
+  .boot { min-height: 100vh; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; }
 </style>

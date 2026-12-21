@@ -18,7 +18,6 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/db"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
-	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/web"
@@ -181,8 +180,8 @@ func cmdUsers(args []string) error {
 	if len(args) == 2 && args[0] == "set-password" {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		pw := strings.TrimRight(line, "\r\n")
-		if len(pw) < 10 {
-			return errors.New("password baru (baris pertama stdin) minimal 10 karakter")
+		if p := web.PasswordProblem(pw); p != "" {
+			return errors.New("password baru (baris pertama stdin): " + p)
 		}
 		hash, err := web.HashPassword(pw)
 		if err != nil {
@@ -194,8 +193,19 @@ func cmdUsers(args []string) error {
 		fmt.Println("password diganti; semua sesi user itu dicabut")
 		return nil
 	}
+	if len(args) == 3 && args[0] == "set-email" {
+		email := strings.ToLower(strings.TrimSpace(args[2]))
+		if !strings.Contains(email, "@") {
+			return errors.New("email tidak valid")
+		}
+		if err := st.SetUserEmail(ctx, args[1], email); err != nil {
+			return err
+		}
+		fmt.Println("email diganti; masuk dengan email baru")
+		return nil
+	}
 	if len(args) > 0 {
-		return errors.New("pemakaian: sky-runner users [set-password <username>]")
+		return errors.New("pemakaian: sky-runner users [set-password <email>] [set-email <lama> <email-baru>]")
 	}
 	us, err := st.Users(ctx)
 	if err != nil {
@@ -205,7 +215,7 @@ func cmdUsers(args []string) error {
 	for _, u := range us {
 		rows = append(rows, []string{strconv.FormatInt(u.ID, 10), u.Username})
 	}
-	table(os.Stdout, "ID\tUSERNAME", rows)
+	table(os.Stdout, "ID\tEMAIL", rows)
 	return nil
 }
 
@@ -264,11 +274,19 @@ func cmdTenants(args []string) error {
 			state = "ditangguhkan"
 		}
 		rows = append(rows, []string{strconv.FormatInt(t.InstallationID, 10), t.Login, t.Type, state,
-			fmt.Sprintf("%d/%d", t.ActiveVMs, t.MaxParallel), fmt.Sprintf("%d/%d", t.JobsToday, t.MaxJobs),
-			fmt.Sprintf("%.0f/%d", t.MinutesToday, t.MaxMinutes), strconv.FormatBool(t.AllowForkJobs)})
+			fmt.Sprintf("%d/%s", t.ActiveVMs, lim(t.MaxParallel)), fmt.Sprintf("%d/%s", t.JobsToday, lim(t.MaxJobs)),
+			fmt.Sprintf("%.0f/%s", t.MinutesToday, lim(t.MaxMinutes)), strconv.FormatBool(t.AllowForkJobs)})
 	}
 	table(os.Stdout, "INSTALLATION\tAKUN\tTIPE\tSTATUS\tVM\tJOB HARI INI\tMENIT HARI INI\tFORK", rows)
 	return nil
+}
+
+// lim menampilkan nilai limit; 0 berarti limit dimatikan.
+func lim(n int) string {
+	if n == 0 {
+		return "tanpa batas"
+	}
+	return strconv.Itoa(n)
 }
 
 // cmdLogs menampilkan riwayat satu job. Log konsol guest ada di host agent.
@@ -320,13 +338,6 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return errors.New("perbaiki konfigurasi dulu")
 	}
-	ls, err := labels.Load(cfg.LabelsFile)
-	names := ""
-	if ls != nil {
-		names = strings.Join(ls.Names(), ", ")
-	}
-	check("labels.yaml", err, names)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	pool, err := db.Connect(ctx, cfg.DatabaseURL.Reveal())
@@ -340,6 +351,12 @@ func cmdDoctor(args []string) error {
 		err = pool.QueryRow(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&v)
 		check("migrasi", err, v)
 		st := store.New(pool)
+		ls, err := st.LabelSet(ctx)
+		names := ""
+		if ls != nil {
+			names = strings.Join(ls.Names(), ", ")
+		}
+		check("label runs-on", err, names)
 		if hosts, err := st.Hosts(ctx); err == nil {
 			active := 0
 			for _, h := range hosts {

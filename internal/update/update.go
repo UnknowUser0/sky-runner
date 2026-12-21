@@ -18,10 +18,10 @@ import (
 
 // Release adalah ringkasan rilis dari API GitHub.
 type Release struct {
-	Version     string    `json:"version"` // tag, mis. v0.2.0
-	Name        string    `json:"name"` // judul rilis
-	Notes       string    `json:"notes"` // isi catatan rilis (markdown mentah)
-	URL         string    `json:"url"` // halaman rilis di github.com
+	Version     string    `json:"version"`      // tag, mis. v0.2.0
+	Name        string    `json:"name"`         // judul rilis
+	Notes       string    `json:"notes"`        // isi catatan rilis (markdown mentah)
+	URL         string    `json:"url"`          // halaman rilis di github.com
 	PublishedAt time.Time `json:"published_at"` // waktu terbit
 }
 

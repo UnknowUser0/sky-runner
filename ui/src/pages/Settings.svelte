@@ -3,11 +3,13 @@
   import GitHub from './GitHub.svelte'
   import Updates from './Updates.svelte'
   import Account from './Account.svelte'
+  import Labels from './Labels.svelte'
 
   let { st, reload, onlogout } = $props()
   const tab = $derived(route.seg[1] ?? 'github')
   const items = $derived([
-    ['github', 'GitHub App', !st.github_configured],
+    ['github', 'GitHub App', !st.github_configured || !st.github_login],
+    ['labels', 'Label runs-on', false],
     ['updates', 'Pembaruan', !!st.update?.available],
     ['account', 'Akun', false],
   ])
@@ -23,6 +25,7 @@
     </nav>
     <div class="panel">
       {#if tab === 'github'}<GitHub reloadState={reload} />
+      {:else if tab === 'labels'}<Labels />
       {:else if tab === 'updates'}<Updates />
       {:else if tab === 'account'}<Account {st} {onlogout} />
       {:else}<p class="soft">Bagian pengaturan <code>{tab}</code> tidak ada.</p>{/if}
@@ -32,7 +35,7 @@
 
 <style>
   .grid { display: grid; grid-template-columns: 180px 1fr; gap: 48px; align-items: start; }
-  nav { display: grid; gap: 2px; position: sticky; top: 80px; }
+  nav { display: grid; gap: 2px; position: sticky; top: 24px; }
   nav a { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; text-decoration: none; border-left: 3px solid transparent; color: var(--soft); font-weight: 500; }
   nav a:hover { color: var(--ink); }
   nav a[aria-current='page'] { color: var(--ink); border-left-color: var(--cobalt); background: color-mix(in srgb, var(--ink) 6%, transparent); }

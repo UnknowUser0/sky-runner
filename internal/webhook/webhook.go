@@ -50,9 +50,9 @@ type Handler struct {
 	// SecretFunc, bila diisi, dipakai menggantikan Secret (kredensial yang bisa
 	// diubah dari konsol). Kosong = GitHub App belum dikonfigurasi (503).
 	SecretFunc func() []byte
-	Labels *labels.Holder
-	Store  Store
-	Log    *slog.Logger
+	Labels     *labels.Holder
+	Store      Store
+	Log        *slog.Logger
 }
 
 var guidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

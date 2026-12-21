@@ -1,12 +1,12 @@
 <script>
+  import Select from '../lib/Select.svelte'
   import { get, post } from '../lib/api.js'
-  import { ago, clock, duration, gib } from '../lib/format.js'
+  import { ago, clock, copy, duration, gib } from '../lib/format.js'
   import { route, go, href, replaceQuery } from '../lib/router.svelte.js'
   import Status from '../lib/Status.svelte'
   import SlotMap from '../lib/SlotMap.svelte'
   import Drawer from '../lib/Drawer.svelte'
   import Modal from '../lib/Modal.svelte'
-  import CopyField from '../lib/CopyField.svelte'
 
   let hosts = $state([])
   let jobs = $state([])
@@ -61,13 +61,34 @@
   async function newHost() {
     try {
       const r = await post('/hosts')
-      add = { command: r.command, id: r.id, state: 'waiting', name: '' }
+      add = { command: r.command, register: r.register_command, id: r.id, state: 'waiting', name: '', until: Date.now() + (r.expires_in ?? 3600) * 1000 }
       poll(r.id)
     } catch (e) {
       err = e.message
       replaceQuery({ add: '' })
     }
   }
+  let now = $state(Date.now())
+  $effect(() => {
+    if (!add) return
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
+  })
+  const left = $derived.by(() => {
+    const sec = Math.max(0, Math.floor(((add?.until ?? 0) - now) / 1000))
+    return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0')
+  })
+  let copied = $state(false)
+  let mode = $state('install') // 'install' mesin baru, 'register' mesin yang sudah punya sky-agent
+  const cmd = $derived(mode === 'register' ? add?.register : add?.command)
+  async function copyCmd() {
+    await copy(cmd)
+    copied = true
+    setTimeout(() => (copied = false), 1500)
+  }
+  // Langkah aktif: 1 salin, 2 jalankan, 3 tunggu agent online.
+  const step = $derived(add?.state === 'online' ? 4 : add?.state === 'registered' ? 3 : 2)
+  const failed = $derived(add && ['expired', 'revoked'].includes(add.state))
   function closeAdd() {
     add = null
     replaceQuery({ add: '' })
@@ -109,9 +130,7 @@
     <div><h1>Host</h1><p class="soft">{hosts.length} host, {totals.u} dari {totals.v} vCPU terpakai.</p></div>
     <div class="tools">
       <input class="input" style="width:200px" type="search" bind:value={q} placeholder="Cari host" aria-label="Cari host" />
-      <select class="select" style="width:auto" bind:value={sort} aria-label="Urutkan">
-        <option value="name">Urut nama</option><option value="load">Urut beban</option><option value="beat">Urut heartbeat</option>
-      </select>
+      <Select auto bind:value={sort} label="Urutkan" options={[{ value: 'name', label: 'Urut nama' }, { value: 'load', label: 'Urut beban' }, { value: 'beat', label: 'Urut heartbeat' }]} />
       <a class="btn primary" href={href('/hosts', { add: 1 })}>Tambah host</a>
     </div>
   </div>
@@ -198,16 +217,46 @@
 
 {#if add}
   <Modal title="Tambah host" onclose={closeAdd}>
-    <p class="soft">Jalankan sebagai root di mesin Linux ber-KVM. Token berlaku 1 jam dan hanya bisa dipakai sekali. Biarkan jendela ini terbuka sampai host online.</p>
-    <CopyField label="Perintah pemasangan" value={add.command} multiline />
-    <p class="state" aria-live="polite"><Status status={stateTone[add.state] ?? 'queued'} bare />{stateText[add.state] ?? add.state}{add.name ? ` (${add.name})` : ''}</p>
-    {#if add.state === 'online'}<button class="btn primary" onclick={closeAdd}>Selesai</button>{/if}
+    <p class="soft lead">Pasang agent di satu mesin Linux. Perintah ini sekali pakai dan mendaftarkan mesin ke controller.</p>
+    <div class="chips" role="group" aria-label="Cara pemasangan">
+      <button class="chip" aria-pressed={mode === 'install'} onclick={() => (mode = 'install')}>Mesin baru</button>
+      <button class="chip" aria-pressed={mode === 'register'} onclick={() => (mode = 'register')}>Sudah ada sky-agent</button>
+    </div>
+    {#if mode === 'register'}<p class="hint reg">Hanya mendaftarkan mesin ini ke controller lalu me-restart service <code>sky-agent</code>. Tidak mengunduh atau memasang ulang apa pun.</p>{/if}
+    <ul class="reqs" aria-label="Syarat mesin"><li>Linux x86_64</li><li>KVM aktif (<code>/dev/kvm</code>)</li><li>Akses root</li></ul>
+
+    <div class="term">
+      <div class="tbar">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="tname">root@mesin-anda</span>
+        <button class="tcopy" onclick={copyCmd} aria-label="Salin perintah pemasangan">{copied ? 'Tersalin' : 'Salin'}</button>
+      </div>
+      <pre class="tbody"><span class="ps" aria-hidden="true">$ </span>{cmd}</pre>
+    </div>
+
+    <ol class="steps" aria-label="Langkah pemasangan">
+      <li class:done={step > 1} class:on={step === 1}><span class="n">{step > 1 ? '✓' : '1'}</span>Salin perintah</li>
+      <li class:done={step > 2} class:on={step === 2}><span class="n">{step > 2 ? '✓' : '2'}</span>Jalankan di mesin</li>
+      <li class:done={step > 3} class:on={step === 3}><span class="n">{step > 3 ? '✓' : '3'}</span>Host online</li>
+    </ol>
+
+    <div class="status" class:ok={add.state === 'online'} class:bad={failed} aria-live="polite">
+      {#if add.state === 'online'}<Status status="active" bare />
+      {:else if failed}<Status status="failed" bare />
+      {:else}<span class="pulse" aria-hidden="true"></span>{/if}
+      <span>{stateText[add.state] ?? add.state}{add.name ? ` (${add.name})` : ''}</span>
+    </div>
+
+    <div class="foot">
+      <span class="hint">{failed ? 'Token tidak berlaku lagi.' : add.state === 'online' ? '' : `Token berlaku ${left} lagi. Biarkan jendela ini terbuka.`}</span>
+      {#if add.state === 'online'}<button class="btn primary" onclick={closeAdd}>Selesai</button>{:else}<button class="btn" onclick={closeAdd}>Tutup</button>{/if}
+    </div>
   </Modal>
 {/if}
 
 {#if revoke}
   <Modal title="Cabut host {revoke.name}" onclose={() => { revoke = null; confirmText = '' }}>
-    <p class="soft">VM yang masih berjalan di host ini ditandai gagal dan tokennya dicabut. Hentikan service <code>sky-agent</code> di mesinnya setelah ini. Ketik nama host untuk mengonfirmasi.</p>
+    <p class="soft">VM yang masih berjalan di host ini ditandai gagal dan tokennya dicabut. Di mesinnya, jalankan <code>sudo sky-agent unregister</code> untuk mematikan service dan menghapus kredensial. Ketik nama host untuk mengonfirmasi.</p>
     <input class="input" bind:value={confirmText} placeholder={revoke.name} aria-label="Ketik nama host untuk konfirmasi" />
     <button class="btn danger" disabled={confirmText !== revoke.name} onclick={doRevoke}>Cabut {revoke.name}</button>
   </Modal>
@@ -223,7 +272,31 @@
   .blk { display: grid; gap: 12px; }
   h3 { font-size: 15px; }
   .jr { grid-template-columns: 1fr auto; }
-  .state { display: flex; align-items: center; gap: 10px; }
+  .lead, .reg { margin: 0; }
+  .reqs { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+  .reqs li { padding: 3px 10px; border: 1px solid var(--rule-strong); border-radius: 99px; font-size: 13px; }
+  .term { border: 1px solid var(--ink); background: #0b100d; color: #dfe8dc; }
+  .tbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid #26332b; }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: #3a4a40; }
+  .tname { flex: 1; font: 12.5px 'IBM Plex Mono', monospace; color: #8fa196; }
+  .tcopy { background: transparent; color: #dfe8dc; border: 1px solid #46544a; border-radius: 4px; padding: 3px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .tcopy:hover { border-color: #dfe8dc; }
+  .tbody { margin: 0; padding: 14px 14px 16px; font: 13px/1.6 'IBM Plex Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ps { color: #8399ff; user-select: none; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; list-style: none; margin: 0; padding: 0; counter-reset: x; }
+  .steps li { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 3px solid var(--rule); color: var(--soft); font-size: 13.5px; transition: color 200ms, border-color 200ms; }
+  .steps li.on { color: var(--ink); border-top-color: var(--cobalt); font-weight: 600; }
+  .steps li.done { color: var(--ink); border-top-color: var(--cobalt); }
+  .n { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; }
+  .done .n { background: var(--cobalt); border-color: var(--cobalt); color: var(--cobalt-ink); }
+  .status { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--ink) 5%, transparent); border-left: 3px solid var(--amber); }
+  .status.ok { border-left-color: var(--cobalt); }
+  .status.bad { border-left-color: var(--red); }
+  .pulse { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--amber); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; transform: scale(0.7); } }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
   @media (max-width: 720px) {
     .hostrow { grid-template-columns: 1fr auto; gap: 6px 12px; }
     .hostrow.head { display: none; }

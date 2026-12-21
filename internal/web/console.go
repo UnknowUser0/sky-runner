@@ -12,12 +12,15 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
+	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/mailer"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/update"
 )
@@ -38,6 +41,33 @@ type Admin interface {
 	CreateSession(ctx context.Context, userID int64, ttl time.Duration) (string, error)
 	SessionUser(ctx context.Context, tok string) (*store.User, error)
 	DeleteSession(ctx context.Context, tok string) error
+
+	Stats(ctx context.Context, rng string) (*store.Stats, error)
+	GlobalLimits(ctx context.Context) (store.LimitSet, error)
+	SetGlobalLimits(ctx context.Context, in store.LimitSet) error
+	ListUsers(ctx context.Context) ([]store.UserRow, error)
+	CreateUser(ctx context.Context, username, hash, role string) (*store.User, error)
+	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
+	DeleteUser(ctx context.Context, id int64) error
+	Labels(ctx context.Context) ([]store.LabelRow, error)
+	LabelSet(ctx context.Context) (*labels.Set, error)
+	CreateLabel(ctx context.Context, r store.LabelRow) error
+	UpdateLabel(ctx context.Context, old string, r store.LabelRow) error
+	DeleteLabel(ctx context.Context, name string) error
+	LinkGitHub(ctx context.Context, userID, ghID int64, login, avatar string) error
+	CreateInvite(ctx context.Context, email, role string, invitedBy int64) (string, error)
+	ListInvites(ctx context.Context) ([]store.Invite, error)
+	RevokeInvite(ctx context.Context, id int64) error
+	InviteEmail(ctx context.Context, tok string) (string, error)
+	AcceptInvite(ctx context.Context, tok, hash string) (*store.User, error)
+	Notifications(ctx context.Context, userID int64, role string) ([]store.Notification, int, error)
+	MarkNotificationsRead(ctx context.Context, userID int64) error
+	SyncUserInstallations(ctx context.Context, userID int64, in []store.Install) error
+	UserTenants(ctx context.Context, userID int64) ([]store.TenantRow, error)
+	UserOwns(ctx context.Context, userID, installation int64) (bool, error)
+	UserJobs(ctx context.Context, userID int64, limit int) ([]store.JobRow, error)
+	TenantRepos(ctx context.Context, installation int64) (string, []string, error)
+	SetTenantRepos(ctx context.Context, installation int64, mode string, repos []string) error
 }
 
 // GitHub adalah pengaturan GitHub App (ghconf.Manager, atau fake di test).
@@ -45,6 +75,9 @@ type GitHub interface {
 	Status() ghconf.Status
 	WebhookSecretText(ctx context.Context) (string, error)
 	Connect(ctx context.Context, appID int64, pem string) (string, error)
+	ConnectOAuth(ctx context.Context, clientID, secret string) error
+	OAuthCreds() (id, secret string, ok bool)
+	Repos(ctx context.Context, installation int64) ([]github.Repo, error)
 }
 
 //go:embed all:dist
@@ -55,8 +88,6 @@ const (
 	sessionTTL = 7 * 24 * time.Hour
 	joinTTL    = time.Hour // masa berlaku join token dari konsol
 )
-
-var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,32}$`)
 
 // Console: API + UI. Akun pertama dibuat lewat halaman setup (hanya saat belum ada user).
 type Console struct {
@@ -72,6 +103,15 @@ type Console struct {
 	PublicURL string
 	// GitHubWebURL: https://github.com (atau host GitHub Enterprise) untuk tautan instalasi.
 	GitHubWebURL string
+	// OAuth: mengaitkan akun GitHub ke pengguna; nil = pengaitan mati.
+	OAuth *github.OAuth
+	// Labels: label yang dipakai webhook; diperbarui saat admin mengubah label. nil = tidak diperbarui (test).
+	Labels *labels.Holder
+	// Mail: SMTP untuk email undangan; tidak aktif = tautan undangan ditampilkan ke admin.
+	Mail mailer.Config
+	// oauthPending: state OAuth -> user yang memulainya (cookie sesi Strict tidak ikut
+	// saat GitHub mengalihkan balik). shortcut: di memori, hilang saat restart; ulangi saja.
+	oauthPending sync.Map
 	// dist menggantikan UI yang di-embed (test).
 	dist fs.FS
 }
@@ -87,6 +127,12 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/setup", limit(c.api(c.sameOrigin(http.HandlerFunc(c.setup)))))
 	mux.Handle("POST /api/v1/login", limit(c.api(c.sameOrigin(http.HandlerFunc(c.login)))))
 	mux.Handle("POST /api/v1/logout", c.api(c.sameOrigin(http.HandlerFunc(c.logout))))
+
+	mux.Handle("GET /auth/github/start", limit(http.HandlerFunc(c.githubStart)))
+	mux.Handle("GET /auth/github/callback", limit(http.HandlerFunc(c.githubCallback)))
+	mux.Handle("POST /api/v1/invite/lookup", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteLookup)))))
+	mux.Handle("POST /api/v1/invite/accept", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteAccept)))))
+	c.registerWorkspaces(mux)
 
 	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
 	mux.Handle("GET /api/v1/hosts", c.authed(c.hosts))
@@ -139,7 +185,7 @@ func (c *Console) spa(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.Set("Cache-Control", "no-store")
 	}
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	rs, ok := f.(readSeeker)
@@ -173,6 +219,11 @@ func jsonErr(w http.ResponseWriter, code int, msg string) {
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	return readJSONLimited(w, r, v)
+}
+
+// readJSONLimited membaca body yang batas ukurannya sudah dipasang pemanggil.
+func readJSONLimited(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
@@ -211,11 +262,22 @@ func (c *Console) user(r *http.Request) *store.User {
 	return u
 }
 
-// authed: wajib login; metode selain GET juga wajib lolos cek origin (CSRF).
-func (c *Console) authed(f http.HandlerFunc) http.Handler {
+// authed: wajib login sebagai admin (workspace admin).
+func (c *Console) authed(f http.HandlerFunc) http.Handler { return c.guard("admin", f) }
+
+// authedAny: wajib login, role apa pun (workspace user: /api/v1/me/...).
+func (c *Console) authedAny(f http.HandlerFunc) http.Handler { return c.guard("", f) }
+
+// guard: wajib login (dan role bila diisi); metode selain GET juga wajib lolos cek origin (CSRF).
+func (c *Console) guard(role string, f http.HandlerFunc) http.Handler {
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c.user(r) == nil {
+		u := c.user(r)
+		if u == nil {
 			jsonErr(w, http.StatusUnauthorized, "belum masuk")
+			return
+		}
+		if role != "" && u.Role != role {
+			jsonErr(w, http.StatusForbidden, "hanya untuk admin")
 			return
 		}
 		f(w, r)
@@ -265,6 +327,16 @@ func installCommand(base, token string) string {
 		cmd += " --allow-http" // hanya untuk uji lokal; token lewat koneksi tanpa TLS
 	}
 	return cmd
+}
+
+// registerCommand: untuk mesin yang sudah punya sky-agent. Hanya mendaftarkan host
+// dengan token ini, lalu me-restart service supaya memakai kredensial baru.
+func registerCommand(base, token string) string {
+	env := ""
+	if strings.HasPrefix(base, "http://") {
+		env = "SKY_ALLOW_HTTP=1 " // hanya untuk uji lokal
+	}
+	return "sudo " + env + "sky-agent register --controller " + base + " --join " + token + " && sudo systemctl restart sky-agent"
 }
 
 func isLocal(host string) bool {
@@ -326,11 +398,13 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false}
+	st := c.GH.Status()
+	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false,
+		"github_link": c.OAuth != nil && st.OAuthConfigured && st.Configured}
 	if u := c.user(r); u != nil {
 		out["authenticated"], out["user"] = true, u
-		out["github_configured"] = c.GH.Status().Configured
-		if c.Updates != nil {
+		out["github_configured"] = st.Configured
+		if u.Role == "admin" && c.Updates != nil {
 			out["update"] = c.Updates()
 		}
 	}
@@ -338,7 +412,7 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 }
 
 type creds struct {
-	Username string `json:"username"`
+	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
@@ -360,13 +434,13 @@ func (c *Console) setup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	in.Username = strings.TrimSpace(in.Username)
-	switch {
-	case !usernameRe.MatchString(in.Username):
-		jsonErr(w, http.StatusBadRequest, "username 3-32 karakter: huruf, angka, titik, minus, garis bawah")
+	email, ok := normEmail(in.Email)
+	if !ok {
+		jsonErr(w, http.StatusBadRequest, "isi alamat email yang valid")
 		return
-	case len(in.Password) < 10 || len(in.Password) > 256:
-		jsonErr(w, http.StatusBadRequest, "password minimal 10 karakter")
+	}
+	if p := PasswordProblem(in.Password); p != "" {
+		jsonErr(w, http.StatusBadRequest, p)
 		return
 	}
 	hash, err := HashPassword(in.Password)
@@ -376,7 +450,7 @@ func (c *Console) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	u, err := c.A.CreateFirstUser(ctx, in.Username, hash)
+	u, err := c.A.CreateFirstUser(ctx, email, hash)
 	if errors.Is(err, store.ErrSetupDone) {
 		jsonErr(w, http.StatusConflict, "setup sudah selesai; masuk dengan akun yang ada")
 		return
@@ -385,7 +459,7 @@ func (c *Console) setup(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	c.Log.Info("super admin dibuat", "username", u.Username)
+	c.Log.Info("super admin dibuat", "id", u.ID)
 	c.startSession(w, r, u)
 }
 
@@ -399,10 +473,10 @@ func (c *Console) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	u, hash, err := c.A.UserByName(ctx, strings.TrimSpace(in.Username))
+	u, hash, err := c.A.UserByName(ctx, strings.TrimSpace(in.Email))
 	if errors.Is(err, store.ErrNotFound) {
 		checkPassword(in.Password, dummyHash)
-		jsonErr(w, http.StatusUnauthorized, "username atau password salah")
+		jsonErr(w, http.StatusUnauthorized, "email atau password salah")
 		return
 	}
 	if err != nil {
@@ -410,7 +484,7 @@ func (c *Console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !checkPassword(in.Password, hash) {
-		jsonErr(w, http.StatusUnauthorized, "username atau password salah")
+		jsonErr(w, http.StatusUnauthorized, "email atau password salah")
 		return
 	}
 	c.startSession(w, r, u)
@@ -467,7 +541,7 @@ func (c *Console) hostNew(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Log.Info("join token dibuat lewat konsol") // tanpa token
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": store.JoinTokenID(tok), "command": installCommand(base, tok), "expires_in": int(joinTTL.Seconds()),
+		"id": store.JoinTokenID(tok), "command": installCommand(base, tok), "register_command": registerCommand(base, tok), "expires_in": int(joinTTL.Seconds()),
 	})
 }
 
@@ -512,7 +586,11 @@ func (c *Console) jobs(w http.ResponseWriter, r *http.Request) {
 	tenant, _ := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
 	ctx, cancel := timeout(r)
 	defer cancel()
-	j, err := c.A.RecentJobs(ctx, 100, tenant)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit < 1 || limit > 500 {
+		limit = 100
+	}
+	j, err := c.A.RecentJobs(ctx, limit, tenant)
 	if err != nil {
 		c.fail(w, err)
 		return
@@ -554,21 +632,17 @@ func (c *Console) tenantUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		MaxParallel   *int   `json:"max_parallel"`
-		MaxJobs       *int   `json:"max_jobs_per_day"`
-		MaxMinutes    *int   `json:"max_minutes_per_day"`
-		MaxTimeout    *int   `json:"max_job_timeout"`
-		RunnerGroupID *int64 `json:"runner_group_id"`
-		AllowForkJobs *bool  `json:"allow_fork_jobs"`
-		Suspended     *bool  `json:"suspended"`
+		Limits        map[string]store.LimitOverride `json:"limits"`
+		RunnerGroupID *int64                         `json:"runner_group_id"`
+		AllowForkJobs *bool                          `json:"allow_fork_jobs"`
+		Suspended     *bool                          `json:"suspended"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	err = c.A.UpdateTenant(ctx, id, store.TenantUpdate{MaxParallel: in.MaxParallel, MaxJobs: in.MaxJobs,
-		MaxMinutes: in.MaxMinutes, MaxTimeout: in.MaxTimeout, RunnerGroupID: in.RunnerGroupID,
+	err = c.A.UpdateTenant(ctx, id, store.TenantUpdate{Limits: in.Limits, RunnerGroupID: in.RunnerGroupID,
 		AllowForkJobs: in.AllowForkJobs, Suspended: in.Suspended})
 	if errors.Is(err, store.ErrInvalidValue) {
 		jsonErr(w, http.StatusBadRequest, "nilai kuota di luar batas yang diizinkan")

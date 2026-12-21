@@ -12,7 +12,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.3.2](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.3.2) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.4.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.4.0) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -83,7 +83,7 @@ Panduan lengkap (peran, GitHub App, reverse proxy, Dokploy, banyak host, nested 
 
 ## Label
 
-Label didefinisikan di [`config/labels.yaml`](config/labels.yaml) dan bisa diubah, ditambah, atau dihapus tanpa rebuild.
+Label `runs-on` dan ukuran VM-nya diatur di konsol (Pengaturan → Label runs-on): tambah, ubah, atau hapus tanpa rebuild. [`config/labels.yaml`](config/labels.yaml) hanya mengisi daftar awal.
 
 | Label | vCPU | RAM | Disk scratch |
 |---|---|---|---|
@@ -119,11 +119,11 @@ sky hosts                      # host agent, VM, dan vCPU terpakai
 sky hosts drain <nama>         # berhenti menerima job baru (VM berjalan dibiarkan selesai); undrain membukanya lagi
 sky hosts revoke <nama>        # cabut host sepenuhnya
 sky tenants                    # kuota dan pemakaian per instalasi GitHub App
-sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
+sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200   # menimpa limit global untuk tenant ini
 sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
-- **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu GitHub App menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal; tetap bisa dipakai tanpa JavaScript.
+- **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu GitHub App menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah limit tenant. Konsol punya dua workspace: **admin** (ringkasan dengan grafik recharts, host, job, tenant, limit global yang bisa dinonaktifkan satu per satu, pengguna, pengaturan GitHub App) dan **user** (diundang admin lewat email, membuat password, mengaitkan GitHub, memilih repo atau organisasi, melihat pemakaian). Login memakai email; password minimal 8 karakter dengan huruf kecil, kapital, angka, dan simbol. Lonceng notifikasi untuk admin (host mati, versi baru, pengguna baru) dan pengguna (job gagal atau ditolak, kuota hampir habis, runner gagal). Tema gelap, tanpa aset eksternal.
 - **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap jam. Bila ada versi baru, konsol menampilkan widget "Update tersedia"; menekannya membuka detail versi, catatan perubahan, dan perintah upgrade. Tidak ada yang dipasang otomatis.
 - **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).
 - **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password dari `GRAFANA_ADMIN_PASSWORD` di `.env``. Dashboard "sky-runner" sudah terpasang.

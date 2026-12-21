@@ -1,8 +1,11 @@
 <script>
+  import Select from '../lib/Select.svelte'
+  const MODES = [{ value: 'inherit', label: 'Ikuti global' }, { value: 'custom', label: 'Atur sendiri' }, { value: 'off', label: 'Matikan' }]
   import { get, api } from '../lib/api.js'
   import { route, go } from '../lib/router.svelte.js'
   import Status from '../lib/Status.svelte'
   import Drawer from '../lib/Drawer.svelte'
+  import { LIMITS, showLimit } from '../lib/limits.js'
 
   let tenants = $state([])
   let loaded = $state(false)
@@ -26,6 +29,7 @@
   const shown = $derived(tenants.filter((t) => t.login.toLowerCase().includes(q.toLowerCase())))
   const current = $derived(route.seg[1] ? tenants.find((t) => String(t.installation_id) === route.seg[1]) : null)
   const pct = (a, b) => Math.min(100, b ? Math.round((a * 100) / b) : 0)
+  const of = (u, m) => (m ? `${u} dari ${m}` : `${u}, tanpa batas`)
   const meters = (t) => [
     ['VM paralel', t.active_vms, t.max_parallel],
     ['Job hari ini', t.jobs_today, t.max_jobs],
@@ -38,7 +42,10 @@
   $effect(() => {
     // Formulir diisi ulang hanya saat pindah tenant, bukan tiap polling.
     if (current && form?.installation_id !== current.installation_id) {
-      form = { ...current }
+      form = { ...current, modes: Object.fromEntries(LIMITS.map(([k]) => {
+        const o = current.overrides?.[k]
+        return [k, { mode: !o ? 'inherit' : o.enabled ? 'custom' : 'off', value: o?.enabled ? o.value : current.limits[k].value }]
+      })) }
       formErr = ''
       saved = false
     }
@@ -49,8 +56,8 @@
     saved = false
     try {
       await api('PATCH', '/tenants/' + form.installation_id, {
-        max_parallel: +form.max_parallel, max_jobs_per_day: +form.max_jobs, max_minutes_per_day: +form.max_minutes,
-        max_job_timeout: +form.max_timeout, allow_fork_jobs: !!form.allow_fork_jobs, suspended: !!form.suspended,
+        limits: Object.fromEntries(LIMITS.map(([k]) => [k, { mode: form.modes[k].mode, value: Number(form.modes[k].value) || 0 }])),
+        allow_fork_jobs: !!form.allow_fork_jobs, suspended: !!form.suspended,
       })
       saved = true
       await load()
@@ -62,7 +69,7 @@
 
 <div class="page">
   <div class="pagehead">
-    <div><h1>Tenant</h1><p class="soft">Setiap akun atau organisasi yang memasang GitHub App. Kuota dihitung per hari (UTC).</p></div>
+    <div><h1>Tenant</h1><p class="soft">Setiap akun atau organisasi yang memasang GitHub App. Pemakaian dan limit dihitung per hari (UTC).</p></div>
     <input class="input" style="width:220px" type="search" bind:value={q} placeholder="Cari tenant" aria-label="Cari tenant" />
   </div>
   {#if err}<p class="error" role="alert">{err}</p>{/if}
@@ -77,7 +84,7 @@
           <span><b>{t.login}</b><small class="soft">{t.type === 'Organization' ? 'organisasi' : 'pribadi'}</small></span>
           <span class="ms">
             {#each meters(t) as [label, u, m]}
-              <span class="m" title="{label}: {u} dari {m}"><small class="soft">{label} {u}/{m}</small><span class="bar"><i style:width={pct(u, m) + '%'} class:hot={pct(u, m) >= 90}></i></span></span>
+              <span class="m" title="{label}: {of(u, m)}"><small class="soft">{label} {u}/{m || '∞'}</small><span class="bar"><i style:width={pct(u, m) + '%'} class:hot={pct(u, m) >= 90}></i></span></span>
             {/each}
           </span>
           <span class="r">{#if t.suspended}<Status status="rejected" label="ditangguhkan" />{:else}<Status status="active" label="aktif" />{/if}</span>
@@ -92,20 +99,26 @@
     <Drawer title={current.login} sub={`installation ${current.installation_id}`} onclose={() => go('/tenants')}>
       <section class="ms big">
         {#each meters(current) as [label, u, m]}
-          <div class="m"><span class="line"><span>{label}</span><span>{u} dari {m}</span></span><span class="bar"><i style:width={pct(u, m) + '%'} class:hot={pct(u, m) >= 90}></i></span></div>
+          <div class="m"><span class="line"><span>{label}</span><span>{of(u, m)}</span></span><span class="bar"><i style:width={pct(u, m) + '%'} class:hot={pct(u, m) >= 90}></i></span></div>
         {/each}
       </section>
       <form onsubmit={save} class="form">
-        <h3>Kuota</h3>
-        <label class="field">VM paralel maksimum<input class="input" type="number" min="1" bind:value={form.max_parallel} required /></label>
-        <label class="field">Job per hari<input class="input" type="number" min="1" bind:value={form.max_jobs} required /></label>
-        <label class="field">Menit per hari<input class="input" type="number" min="1" bind:value={form.max_minutes} required /></label>
-        <label class="field">Batas waktu satu job (menit)<input class="input" type="number" min="1" bind:value={form.max_timeout} required /></label>
+        <h3>Limit</h3>
+        <p class="hint" style="margin-top:-8px">“Ikuti global” memakai nilai di halaman <a href="#/limits">Limit</a>. “Matikan” membuat limit itu tanpa batas untuk tenant ini.</p>
+        {#each LIMITS as [key, label, unit]}
+          <div class="lrow">
+            <span class="lname">{label}<span class="hint" style="display:block">Efektif: {showLimit(current.limits[key], unit)}</span></span>
+            <Select bind:value={form.modes[key].mode} label="Mode {label}" options={MODES} />
+            <input class="input" type="number" min="1" bind:value={form.modes[key].value} disabled={form.modes[key].mode !== 'custom'} required={form.modes[key].mode === 'custom'} aria-label="{label} ({unit})" />
+          </div>
+        {/each}
+        <h3>Akses</h3>
+        <p class="soft">{current.repo_mode === 'selected' ? `Hanya ${current.repo_count} repo yang dipilih pemilik akun yang boleh memakai runner.` : 'Semua repo di akun ini boleh memakai runner.'}</p>
         <label class="check"><input type="checkbox" bind:checked={form.allow_fork_jobs} /><span>Izinkan job dari fork<span class="hint" style="display:block">Berisiko untuk repo publik: kode orang asing berjalan di VM.</span></span></label>
         <label class="check"><input type="checkbox" bind:checked={form.suspended} /><span>Tangguhkan tenant<span class="hint" style="display:block">Tidak ada job baru yang diterima. VM yang berjalan dibiarkan selesai.</span></span></label>
         {#if formErr}<p class="error" role="alert">{formErr}</p>{/if}
-        {#if saved}<p role="status">Kuota disimpan.</p>{/if}
-        <button class="btn primary" style="justify-self:start">Simpan kuota</button>
+        {#if saved}<p role="status">Tersimpan.</p>{/if}
+        <button class="btn primary" style="justify-self:start">Simpan</button>
       </form>
     </Drawer>
   {:else if !current}
@@ -127,6 +140,8 @@
   .bar i.hot { background: var(--red); }
   .form { display: grid; gap: 16px; }
   h3 { font-size: 15px; }
+  .lrow { display: grid; grid-template-columns: 1fr 130px 90px; gap: 10px; align-items: center; }
+  .lname { font-weight: 500; }
   @media (max-width: 720px) {
     .trow { grid-template-columns: 1fr auto; gap: 8px 12px; }
     .trow.head { display: none; }

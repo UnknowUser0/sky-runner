@@ -64,7 +64,7 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 | `vms` | id internal (dipakai juga sebagai nama runner) | Satu microVM. Terhubung ke `vm_requests`, dan ke `jobs` setelah runner mengambil job |
 | `hosts` | id internal | Host agent terdaftar: kapasitas vCPU/RAM/disk (setelah cadangan host), heartbeat terakhir, versi, status `active` / `unhealthy` / `draining` / `revoked` |
 | `host_join_tokens` | hash token | Token sekali pakai untuk mendaftarkan host baru |
-| `labels` | nama label | Bukan tabel: label dibaca dari file konfigurasi (lihat §8) |
+| `labels` | nama label | Tabel `labels` (migrasi 0007), diatur admin di konsol; diisi awal dari `config/labels.yaml` (lihat §8) |
 
 Kenapa ada `vm_requests` terpisah dari `jobs`: GitHub **tidak** mengikat runner JIT ke job tertentu. Runner yang terdaftar dengan label `sky-runner-medium` akan mengambil job `queued` mana pun di scope yang sama dengan label cocok. Jadi job yang memicu VM belum tentu job yang dijalankan VM itu. Pemetaan job ↔ VM yang benar baru diketahui dari webhook `workflow_job` action `in_progress`, field `runner_name`. Ini perilaku umum semua autoscaler runner (ARC, philips-labs, myshoes), bukan bug.
 
@@ -202,14 +202,17 @@ Catatan:
 
 ## 7. Kuota
 
-Per tenant (installation):
+Limit punya nilai **global** (tabel `settings`, kunci `limits`, diubah admin di halaman Limit) dan bisa ditimpa **per tenant** (`tenants.limits`, JSON). Tiap limit bisa dimatikan sendiri-sendiri (`enabled: false` = tanpa batas); di tenant ada tiga mode: ikuti global, atur sendiri, atau matikan. Nilai efektif = global ditimpa override tenant (`store.Effective`).
 
-| Kuota | Default | Dicek kapan |
+| Limit | Default global | Dicek kapan |
 |---|---|---|
-| `max_parallel` | 4 VM | Saat claim (VM aktif milik tenant) |
-| `max_jobs_per_day` | 200 | Saat webhook `queued` |
-| `max_minutes_per_day` | 600 | Saat webhook `queued` (menit terpakai hari ini, zona UTC) |
-| `max_job_timeout` | 360 menit | Dipaksakan agent (kill VM) |
+| `max_parallel` | 4 VM, aktif | Saat claim (VM aktif milik tenant). Melebihi batas **tidak menolak**: request tetap `pending` dan menunggu sampai ada VM tenant yang selesai |
+| `max_jobs_per_day` | 200, aktif | Saat webhook `queued` |
+| `max_minutes_per_day` | 600, aktif | Saat webhook `queued` (menit terpakai hari ini, zona UTC) |
+| `max_job_timeout_minutes` | 360, aktif | Disimpan di `vm_requests` saat `queued` dan dipaksakan agent (kill VM). Dimatikan = 4320 menit (batas GitHub) |
+| `max_vcpu`, `max_memory_mib`, `max_disk_gib` | 8 / 16384 / 100, **mati** | Saat webhook `queued`: label yang ukurannya melebihi batas ditolak |
+
+Selain itu tenant punya `repo_mode` (`all` atau `selected`) dan tabel `tenant_repos`: pada mode `selected`, job dari repo yang tidak dipilih ditolak saat `queued`. Pemilik akun mengaturnya sendiri di workspace user.
 
 Batas penting yang harus jujur didokumentasikan: sky-runner **tidak bisa menolak job di sisi GitHub**. Job yang ditolak tetap berstatus `queued` di GitHub sampai GitHub sendiri membatalkannya (24 jam untuk self-hosted). Alasan penolakan terlihat di `sky-runner jobs` dan log controller. Opsi membatalkan workflow run lewat API (butuh izin Actions write) dicatat sebagai fitur opsional, default mati, karena memperluas izin App.
 
@@ -217,7 +220,7 @@ Karena runner JIT bisa mengambil job selain yang memicunya (§3), menit dihitung
 
 ## 8. Label dan ukuran
 
-Label dibaca dari `config/labels.yaml` (di-mount read-only ke controller), bukan hardcode, supaya bisa ditambah, diubah, dan dihapus tanpa rebuild:
+Label disimpan di tabel `labels` dan diatur admin di konsol (tambah, ubah, hapus tanpa rebuild atau restart). Saat tabel masih kosong, controller mengisinya dari `config/labels.yaml` bawaan image:
 
 ```yaml
 labels:

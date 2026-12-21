@@ -15,12 +15,14 @@ import (
 
 	"github.com/UnknowUser0/sky-runner/internal/db"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
+	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 )
 
 type fakeGH struct {
 	secret    string
 	connected bool
+	repos     []github.Repo
 }
 
 func (f *fakeGH) Status() ghconf.Status { return ghconf.Status{Configured: f.connected} }
@@ -34,6 +36,12 @@ func (f *fakeGH) Connect(_ context.Context, id int64, pem string) (string, error
 	f.connected = true
 	return "skyx", nil
 }
+
+func (f *fakeGH) ConnectOAuth(context.Context, string, string) error { return nil }
+func (f *fakeGH) OAuthCreds() (string, string, bool) {
+	return "cid-12345678", "secret-1234567890", true
+}
+func (f *fakeGH) Repos(context.Context, int64) ([]github.Repo, error) { return f.repos, nil }
 
 func newConsole(t *testing.T) (*httptest.Server, *fakeGH, *store.Store) {
 	url := os.Getenv("SKY_TEST_DATABASE_URL")
@@ -55,8 +63,23 @@ func newConsole(t *testing.T) (*httptest.Server, *fakeGH, *store.Store) {
 	}
 	gh := &fakeGH{secret: "whsec-abc"}
 	st := store.New(pool)
+	// GitHub palsu untuk alur login: user "octo" (id 5) dengan satu instalasi.
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
+			_, _ = io.WriteString(w, `{"access_token":"tok"}`)
+		case "/user":
+			_, _ = io.WriteString(w, `{"id":5,"login":"octo","avatar_url":"x"}`)
+		case "/user/installations":
+			_, _ = io.WriteString(w, `{"installations":[{"id":900,"account":{"login":"octo","type":"User"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fake.Close)
 	c := &Console{A: st, GH: gh, Version: "test", Log: log,
-		dist: fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
+		OAuth: &github.OAuth{WebURL: fake.URL, APIURL: fake.URL, APIVersion: "test"},
+		dist:  fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
 	mux := http.NewServeMux()
 	c.Register(mux)
 	srv := httptest.NewServer(mux)
@@ -104,17 +127,17 @@ func TestSetupLoginFlow(t *testing.T) {
 	if code, _, _ := c.do("GET", "/api/v1/overview", nil); code != 401 {
 		t.Fatalf("overview tanpa login = %d, mau 401", code)
 	}
-	for _, bad := range []creds{{"ab", "password-panjang"}, {"admin", "pendek"}, {"bad name", "password-panjang"}} {
+	for _, bad := range []creds{{"ab", "Password-Panjang1"}, {"admin@contoh.com", "pendek"}, {"bad name@x.co", "Password-Panjang1"}, {"admin@contoh.com", "password-panjang1!"}, {"admin@contoh.com", "Password-Panjang!"}} {
 		if code, _, _ := c.do("POST", "/api/v1/setup", bad); code != 400 {
 			t.Fatalf("setup %+v = %d, mau 400", bad, code)
 		}
 	}
 	// Origin lintas situs ditolak, termasuk untuk setup.
-	if code, _, _ := c.do("POST", "/api/v1/setup", creds{"admin", "password-panjang"}, "Origin", "https://evil.example"); code != 403 {
+	if code, _, _ := c.do("POST", "/api/v1/setup", creds{"admin@contoh.com", "Password-Panjang1!"}, "Origin", "https://evil.example"); code != 403 {
 		t.Fatalf("setup lintas origin = %d, mau 403", code)
 	}
 
-	code, _, cookies := c.do("POST", "/api/v1/setup", creds{"admin", "password-panjang"})
+	code, _, cookies := c.do("POST", "/api/v1/setup", creds{"admin@contoh.com", "Password-Panjang1!"})
 	if code != 200 || len(cookies) == 0 {
 		t.Fatalf("setup = %d", code)
 	}
@@ -127,18 +150,18 @@ func TestSetupLoginFlow(t *testing.T) {
 	}
 	// Setup tidak bisa diulang, bahkan oleh pengunjung baru.
 	anon := &client{t: t, srv: srv}
-	if code, _, _ := anon.do("POST", "/api/v1/setup", creds{"hacker", "password-panjang"}); code != 409 {
+	if code, _, _ := anon.do("POST", "/api/v1/setup", creds{"hacker@contoh.com", "Password-Panjang1!"}); code != 409 {
 		t.Fatalf("setup kedua = %d, mau 409", code)
 	}
 
 	// Login: salah ditolak, benar masuk.
-	if code, _, _ := anon.do("POST", "/api/v1/login", creds{"admin", "salah-salah-salah"}); code != 401 {
+	if code, _, _ := anon.do("POST", "/api/v1/login", creds{"admin@contoh.com", "salah-salah-salah"}); code != 401 {
 		t.Fatalf("login salah = %d", code)
 	}
-	if code, _, _ := anon.do("POST", "/api/v1/login", creds{"nobody", "password-panjang"}); code != 401 {
+	if code, _, _ := anon.do("POST", "/api/v1/login", creds{"nobody@contoh.com", "Password-Panjang1!"}); code != 401 {
 		t.Fatalf("login user tak ada = %d", code)
 	}
-	code, _, ck2 := anon.do("POST", "/api/v1/login", creds{"admin", "password-panjang"})
+	code, _, ck2 := anon.do("POST", "/api/v1/login", creds{"admin@contoh.com", "Password-Panjang1!"})
 	if code != 200 {
 		t.Fatalf("login benar = %d", code)
 	}
@@ -206,19 +229,19 @@ func TestSPAFallback(t *testing.T) {
 func TestPasswordReset(t *testing.T) {
 	srv, _, st := newConsole(t)
 	c := &client{t: t, srv: srv}
-	_, _, ck := c.do("POST", "/api/v1/setup", creds{"admin", "password-lama-1"})
+	_, _, ck := c.do("POST", "/api/v1/setup", creds{"admin@contoh.com", "Password-Lama-1!"})
 	c.jar = ck
-	h, _ := HashPassword("password-baru-22")
-	if err := st.SetUserPassword(context.Background(), "admin", h); err != nil {
+	h, _ := HashPassword("Password-Baru-22!")
+	if err := st.SetUserPassword(context.Background(), "admin@contoh.com", h); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, _ := c.do("GET", "/api/v1/overview", nil); code != 401 {
 		t.Fatalf("sesi lama setelah reset = %d, mau 401", code)
 	}
-	if code, _, _ := c.do("POST", "/api/v1/login", creds{"admin", "password-lama-1"}); code != 401 {
+	if code, _, _ := c.do("POST", "/api/v1/login", creds{"admin@contoh.com", "Password-Lama-1!"}); code != 401 {
 		t.Fatalf("password lama = %d, mau 401", code)
 	}
-	if code, _, _ := c.do("POST", "/api/v1/login", creds{"admin", "password-baru-22"}); code != 200 {
+	if code, _, _ := c.do("POST", "/api/v1/login", creds{"admin@contoh.com", "Password-Baru-22!"}); code != 200 {
 		t.Fatalf("password baru = %d, mau 200", code)
 	}
 	if err := st.SetUserPassword(context.Background(), "nobody", h); err == nil {

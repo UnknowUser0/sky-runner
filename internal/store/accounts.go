@@ -16,9 +16,14 @@ var ErrSetupDone = errors.New("setup sudah selesai")
 
 // User adalah akun admin konsol.
 type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+	ID          int64  `json:"id"`
+	Username    string `json:"email"` // kolom users.username berisi email (huruf kecil)
+	Role        string `json:"role"`  // "admin" atau "user"
+	GitHubLogin string `json:"github_login,omitempty"`
+	Avatar      string `json:"avatar,omitempty"`
 }
+
+const userCols = `id, username, role, coalesce(github_login, ''), coalesce(github_avatar, '')`
 
 // UserCount dipakai untuk menentukan apakah konsol masih perlu setup.
 func (s *Store) UserCount(ctx context.Context) (int, error) {
@@ -42,7 +47,7 @@ func (s *Store) CreateFirstUser(ctx context.Context, username, hash string) (*Us
 		if n > 0 {
 			return ErrSetupDone
 		}
-		u.Username = username
+		u.Username, u.Role = username, "admin"
 		return tx.QueryRow(ctx, `INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id`, username, hash).Scan(&u.ID)
 	})
 	if err != nil {
@@ -55,7 +60,9 @@ func (s *Store) CreateFirstUser(ctx context.Context, username, hash string) (*Us
 func (s *Store) UserByName(ctx context.Context, username string) (*User, string, error) {
 	var u User
 	var hash string
-	err := s.Pool.QueryRow(ctx, `SELECT id, username, password_hash FROM users WHERE username = $1`, username).Scan(&u.ID, &u.Username, &hash)
+	err := s.Pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users
+		WHERE lower(username) = lower($1) AND password_hash IS NOT NULL AND NOT disabled`, username).
+		Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
@@ -81,8 +88,10 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Durati
 func (s *Store) SessionUser(ctx context.Context, tok string) (*User, error) {
 	var u User
 	err := s.Pool.QueryRow(ctx, `
-		SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, hashSession(tok)).Scan(&u.ID, &u.Username)
+		SELECT u.id, u.username, u.role, coalesce(u.github_login, ''), coalesce(u.github_avatar, '')
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashSession(tok)).
+		Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -120,7 +129,7 @@ func (s *Store) PutSettings(ctx context.Context, kv map[string][]byte) error {
 
 // Users mengembalikan daftar akun admin (untuk CLI).
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, username FROM users ORDER BY id`)
+	rows, err := s.Pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +140,7 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 func (s *Store) SetUserPassword(ctx context.Context, username, hash string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var id int64
-		err := tx.QueryRow(ctx, `UPDATE users SET password_hash = $2 WHERE username = $1 RETURNING id`, username, hash).Scan(&id)
+		err := tx.QueryRow(ctx, `UPDATE users SET password_hash = $2 WHERE lower(username) = lower($1) RETURNING id`, username, hash).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

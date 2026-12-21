@@ -4,6 +4,7 @@ package labels
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -38,15 +39,42 @@ func Parse(b []byte) (*Set, error) {
 	if len(f.Labels) == 0 {
 		return nil, fmt.Errorf("labels: tidak ada label")
 	}
-	for name, s := range f.Labels {
-		if !strings.HasPrefix(name, Prefix) {
-			return nil, fmt.Errorf("labels: %q harus diawali %q", name, Prefix)
-		}
-		if s.VCPU < 1 || s.VCPU > 64 || s.MemoryMiB < 512 || s.DiskGiB < 5 {
-			return nil, fmt.Errorf("labels: ukuran %q tidak valid (vcpu 1-64, memory_mib >= 512, disk_gib >= 5)", name)
+	return New(f.Labels)
+}
+
+var nameRe = regexp.MustCompile(`^` + Prefix + `[a-z0-9-]*$`)
+
+// Validate memeriksa nama (huruf kecil, diawali "sky-runner") dan ukuran satu label.
+func Validate(name string, s Size) error {
+	if !nameRe.MatchString(name) || len(name) > 64 {
+		return fmt.Errorf("nama label harus diawali %q, huruf kecil, angka, atau minus (maks 64 karakter)", Prefix)
+	}
+	if s.VCPU < 1 || s.VCPU > 64 || s.MemoryMiB < 512 || s.DiskGiB < 5 {
+		return fmt.Errorf("ukuran %q tidak valid (vcpu 1-64, memory_mib >= 512, disk_gib >= 5)", name)
+	}
+	return nil
+}
+
+// New membangun Set dari peta nama ke ukuran dan memvalidasinya.
+func New(m map[string]Size) (*Set, error) {
+	if len(m) == 0 {
+		return nil, fmt.Errorf("labels: tidak ada label")
+	}
+	for name, s := range m {
+		if err := Validate(name, s); err != nil {
+			return nil, fmt.Errorf("labels: %w", err)
 		}
 	}
-	return &Set{m: f.Labels}, nil
+	return &Set{m: m}, nil
+}
+
+// Sizes mengembalikan salinan peta nama ke ukuran (untuk mengisi database dari file).
+func (s *Set) Sizes() map[string]Size {
+	out := make(map[string]Size, len(s.m))
+	for k, v := range s.m {
+		out[k] = v
+	}
+	return out
 }
 
 // Load membaca dan memvalidasi file.

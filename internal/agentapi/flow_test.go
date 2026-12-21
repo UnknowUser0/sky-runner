@@ -70,6 +70,7 @@ type env struct {
 	rec   *reconcile.Reconciler
 	token string
 	seq   int
+	concl string // conclusion pada webhook completed (default success)
 }
 
 const secret = "whsec-test"
@@ -156,10 +157,14 @@ func (e *env) hook(guid, action string, jobID, runID int64, private bool, runner
 	if runner != "" {
 		rn = `"` + runner + `"`
 	}
+	concl := e.concl
+	if concl == "" {
+		concl = "success"
+	}
 	body := fmt.Sprintf(`{"action":%q,"workflow_job":{"id":%d,"run_id":%d,"run_attempt":1,"workflow_name":"ci","name":"build",
-		"labels":["sky-runner-small"],"runner_name":%s,"conclusion":"success"},
+		"labels":["sky-runner-small"],"runner_name":%s,"conclusion":%q},
 		"repository":{"full_name":"acme/app","private":%v,"owner":{"login":"acme","type":"Organization"}},
-		"installation":{"id":77}}`, action, jobID, runID, rn, private)
+		"installation":{"id":77}}`, action, jobID, runID, rn, concl, private)
 	m := hmac.New(sha256.New, []byte(secret))
 	m.Write([]byte(body))
 	req, _ := http.NewRequest("POST", e.srv.URL+"/webhook", strings.NewReader(body))
@@ -273,7 +278,7 @@ func TestQuotaForkAndLease(t *testing.T) {
 
 	// max_parallel = 1: job kedua menunggu sampai VM pertama selesai.
 	e.hook("", "queued", 21, 600, true, "")
-	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET max_parallel = 1, max_jobs_per_day = 3`); err != nil {
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET limits = '{"max_parallel":{"enabled":true,"value":1},"max_jobs_per_day":{"enabled":true,"value":3}}'`); err != nil {
 		t.Fatal(err)
 	}
 	e.hook("", "queued", 22, 600, true, "")
@@ -302,7 +307,7 @@ func TestQuotaForkAndLease(t *testing.T) {
 	}
 
 	// Repo publik: job dari fork ditolak, job dari repo sendiri diterima.
-	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET max_parallel = 10, max_jobs_per_day = 100`); err != nil {
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET limits = '{"max_parallel":{"enabled":true,"value":10},"max_jobs_per_day":{"enabled":true,"value":100}}'`); err != nil {
 		t.Fatal(err)
 	}
 	e.gh.fork[700] = true
@@ -466,7 +471,7 @@ func TestAdminReads(t *testing.T) {
 	}
 	neg := -1
 	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{MaxParallel: &neg}); err == nil {
-		t.Fatal("nilai negatif harus ditolak CHECK constraint")
+		t.Fatal("nilai negatif harus ditolak")
 	}
 	if err := e.st.UpdateTenant(ctx, 12345, store.TenantUpdate{MaxParallel: &four}); err == nil {
 		t.Fatal("tenant tidak ada harus error")
@@ -656,7 +661,7 @@ func (e *env) addHost(name string) string {
 
 func (e *env) openQuota() {
 	e.t.Helper()
-	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE tenants SET max_parallel = 1000, max_jobs_per_day = 1000, max_minutes_per_day = 100000`); err != nil {
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE tenants SET limits = '{"max_parallel":{"enabled":false},"max_jobs_per_day":{"enabled":false},"max_minutes_per_day":{"enabled":false}}'`); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -808,5 +813,136 @@ func TestHeartbeatUpdatesSpecsAndGoodbye(t *testing.T) {
 	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 200, nil)
 	if hosts, _ = e.st.Hosts(ctx); hosts[0].Status != "active" {
 		t.Fatalf("agent yang kembali harus aktif lagi: %q", hosts[0].Status)
+	}
+}
+
+func TestSpecAndRepoLimits(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.hook("", "queued", 91, 600, true, "") // membuat tenant 77
+	e.openQuota()
+
+	// Batas spesifikasi per tenant: label small (2 vCPU) melebihi max_vcpu = 1.
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{Limits: map[string]store.LimitOverride{"max_vcpu": {Mode: "custom", Value: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 92, 600, true, "")
+	if s := e.scalar(`SELECT status || ':' || reject_reason FROM jobs WHERE id = 92`); !strings.HasPrefix(s, "rejected:ukuran VM") {
+		t.Fatalf("job 92 = %s", s)
+	}
+	// Dimatikan: job diterima lagi.
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{Limits: map[string]store.LimitOverride{"max_vcpu": {Mode: "off"}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 93, 600, true, "")
+	if s := e.scalar(`SELECT status FROM jobs WHERE id = 93`); s == "rejected" {
+		t.Fatal("limit dimatikan, job tidak boleh ditolak")
+	}
+
+	// Repo hanya yang dipilih.
+	if err := e.st.SetTenantRepos(ctx, 77, "selected", []string{"acme/lain"}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 94, 600, true, "")
+	if s := e.scalar(`SELECT status || ':' || reject_reason FROM jobs WHERE id = 94`); !strings.HasPrefix(s, "rejected:repo ini belum") {
+		t.Fatalf("job 94 = %s", s)
+	}
+	if err := e.st.SetTenantRepos(ctx, 77, "selected", []string{"acme/app"}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 95, 600, true, "")
+	if s := e.scalar(`SELECT status FROM jobs WHERE id = 95`); s == "rejected" {
+		t.Fatal("repo dipilih, job tidak boleh ditolak")
+	}
+}
+
+func TestDeregister(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.call("POST", "/agent/v1/deregister", e.token, nil, 204, nil)
+	if hosts, _ := e.st.Hosts(ctx); len(hosts) != 1 || hosts[0].Status != "revoked" {
+		t.Fatalf("host harus dicabut: %+v", hosts)
+	}
+	// Token langsung mati.
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 401, nil)
+}
+
+func TestHostStats(t *testing.T) {
+	e := setup(t)
+	e.hook("", "queued", 71, 600, true, "")
+	e.claim()
+	var st struct {
+		Name   string             `json:"name"`
+		Active []map[string]any   `json:"active"`
+		Used   struct{ VCPU int } `json:"used"`
+		Total  struct{ VMs int }  `json:"total"`
+	}
+	e.call("POST", "/agent/v1/stats", e.token, nil, 200, &st)
+	if st.Name == "" || len(st.Active) != 1 || st.Used.VCPU == 0 || st.Total.VMs != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestNotifications(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	count := func(kind string) string {
+		return e.scalar(`SELECT count(*)::text FROM notifications WHERE kind = $1`, kind)
+	}
+	e.hook("", "queued", 81, 600, true, "") // tenant 77 lahir
+	e.openQuota()
+
+	// Job gagal -> satu notifikasi untuk pemilik tenant, tidak berlipat saat webhook diulang.
+	e.concl = "failure"
+	e.hook("", "queued", 82, 600, true, "")
+	e.hook("", "completed", 82, 600, true, "")
+	e.hook("", "completed", 82, 600, true, "")
+	if n := count("job_failed"); n != "1" {
+		t.Fatalf("job_failed = %s, mau 1", n)
+	}
+	e.concl = ""
+
+	// Job ditolak oleh batas spesifikasi.
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{Limits: map[string]store.LimitOverride{"max_vcpu": {Mode: "custom", Value: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 83, 600, true, "")
+	if n := count("job_rejected"); n != "1" {
+		t.Fatalf("job_rejected = %s, mau 1", n)
+	}
+
+	// Kuota harian hampir habis (>= 80%): sekali per hari walau job terus datang.
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{Limits: map[string]store.LimitOverride{
+		"max_vcpu": {Mode: "off"}, "max_jobs_per_day": {Mode: "custom", Value: 5}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := int64(0); i < 3; i++ { // sudah ada beberapa job hari ini; batas 5 -> segera >= 80%
+		e.hook("", "queued", 90+i, 600, true, "")
+	}
+	if n := count("quota_low"); n != "1" {
+		t.Fatalf("quota_low = %s, mau 1", n)
+	}
+
+	// Host mati -> notifikasi admin sekali.
+	e.scalar(`UPDATE hosts SET last_heartbeat_at = now() - interval '1 hour' RETURNING id`)
+	if _, err := e.st.MarkUnhealthyHosts(ctx, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("host_down"); n != "1" {
+		t.Fatalf("host_down = %s, mau 1", n)
+	}
+	// Admin melihatnya; pemilik tenant tidak, dan sebaliknya.
+	var uid int64
+	if err := e.st.Pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('a@x.co', 'x', 'admin') RETURNING id`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	items, unread, err := e.st.Notifications(ctx, uid, "admin")
+	if err != nil || unread != 0 { // notif_seen_at = waktu pembuatan akun; yang lama tidak dihitung
+		t.Fatalf("unread = %d %v", unread, err)
+	}
+	for _, it := range items {
+		if it.Kind != "host_down" {
+			t.Fatalf("admin tidak boleh melihat notifikasi tenant: %+v", it)
+		}
 	}
 }

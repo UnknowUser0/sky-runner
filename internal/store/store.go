@@ -102,25 +102,38 @@ func (s *Store) ApplyWorkflowJob(ctx context.Context, ev JobEvent, d labels.Deci
 
 func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (Outcome, string, error) {
 	var t struct {
-		suspended                    bool
-		maxJobs, maxMinutes, timeout int
-		allowFork                    bool
+		suspended, allowFork, repoOK bool
+		override                     []byte
 		jobsToday                    int
 		minutesToday                 float64
 	}
 	// Kuota harian dihitung per hari UTC. Lock baris tenant supaya dua webhook
 	// bersamaan tidak sama-sama lolos batas terakhir.
 	err := tx.QueryRow(ctx, `
-		SELECT t.suspended, t.max_jobs_per_day, t.max_minutes_per_day, t.max_job_timeout_minutes, t.allow_fork_jobs,
+		SELECT t.suspended, t.allow_fork_jobs, t.limits,
+		  t.repo_mode = 'all' OR EXISTS (SELECT 1 FROM tenant_repos r WHERE r.installation_id = t.installation_id AND r.repo_full_name = $2),
 		  (SELECT count(*) FROM jobs j WHERE j.installation_id = t.installation_id
 		     AND j.status <> 'rejected' AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
 		  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0) FROM vms v
 		     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
 		     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-		FROM tenants t WHERE t.installation_id = $1 FOR UPDATE OF t`, ev.InstallationID).
-		Scan(&t.suspended, &t.maxJobs, &t.maxMinutes, &t.timeout, &t.allowFork, &t.jobsToday, &t.minutesToday)
+		FROM tenants t WHERE t.installation_id = $1 FOR UPDATE OF t`, ev.InstallationID, ev.RepoFullName).
+		Scan(&t.suspended, &t.allowFork, &t.override, &t.repoOK, &t.jobsToday, &t.minutesToday)
 	if err != nil {
 		return "", "", err
+	}
+	eff, err := effectiveLimits(ctx, tx, t.override)
+	if err != nil {
+		return "", "", err
+	}
+	maxJobs, jobsOn := eff.Get("max_jobs_per_day")
+	maxMinutes, minutesOn := eff.Get("max_minutes_per_day")
+	maxCPU, cpuOn := eff.Get("max_vcpu")
+	maxMem, memOn := eff.Get("max_memory_mib")
+	maxDisk, diskOn := eff.Get("max_disk_gib")
+	timeout := 4320 // tanpa limit: batas tertinggi yang diizinkan GitHub
+	if v, ok := eff.Get("max_job_timeout_minutes"); ok {
+		timeout = v
 	}
 
 	reason := d.Reject
@@ -128,10 +141,14 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	case reason != "":
 	case t.suspended:
 		reason = "tenant ditangguhkan"
-	case t.jobsToday >= t.maxJobs:
-		reason = fmt.Sprintf("kuota harian %d job tercapai", t.maxJobs)
-	case t.minutesToday >= float64(t.maxMinutes):
-		reason = fmt.Sprintf("kuota harian %d menit tercapai", t.maxMinutes)
+	case !t.repoOK:
+		reason = "repo ini belum diaktifkan di konsol sky-runner"
+	case cpuOn && d.Size.VCPU > maxCPU, memOn && d.Size.MemoryMiB > maxMem, diskOn && d.Size.DiskGiB > maxDisk:
+		reason = "ukuran VM melebihi batas spesifikasi tenant"
+	case jobsOn && t.jobsToday >= maxJobs:
+		reason = fmt.Sprintf("kuota harian %d job tercapai", maxJobs)
+	case minutesOn && t.minutesToday >= float64(maxMinutes):
+		reason = fmt.Sprintf("kuota harian %d menit tercapai", maxMinutes)
 	}
 
 	status := "queued"
@@ -151,15 +168,37 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		return OutIgnored, "", nil
 	}
 	if reason != "" {
-		return OutRejected, reason, nil
+		return OutRejected, reason, notifyTenant(ctx, tx, ev.InstallationID, "job_rejected", "error",
+			"Job ditolak: "+ev.JobName, ev.RepoFullName+": "+reason, fmt.Sprintf("#/jobs/%d", ev.JobID), fmt.Sprintf("job_rejected:%d", ev.JobID))
+	}
+	if err := quotaLow(ctx, tx, ev.InstallationID, jobsOn, maxJobs, t.jobsToday+1, minutesOn, maxMinutes, t.minutesToday); err != nil {
+		return "", "", err
 	}
 	// Repo publik dengan fork dilarang: tahan sampai admission worker mengecek run.
 	admitted := ev.RepoPrivate || t.allowFork
 	_, err = tx.Exec(ctx, `
 		INSERT INTO vm_requests (installation_id, job_id, label, vcpu, memory_mib, disk_gib, timeout_minutes, admitted)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		ev.InstallationID, ev.JobID, d.Label, d.Size.VCPU, d.Size.MemoryMiB, d.Size.DiskGiB, t.timeout, admitted)
+		ev.InstallationID, ev.JobID, d.Label, d.Size.VCPU, d.Size.MemoryMiB, d.Size.DiskGiB, timeout, admitted)
 	return OutQueued, "", err
+}
+
+// quotaLow memberi tahu pemilik tenant saat kuota harian terpakai 80% (sekali per hari per jenis).
+func quotaLow(ctx context.Context, tx pgx.Tx, inst int64, jobsOn bool, maxJobs, jobs int, minutesOn bool, maxMinutes int, minutes float64) error {
+	day := time.Now().UTC().Format("20060102")
+	if jobsOn && jobs*100 >= maxJobs*80 {
+		if err := notifyTenant(ctx, tx, inst, "quota_low", "warn", "Kuota job hari ini hampir habis",
+			fmt.Sprintf("%d dari %d job terpakai (hari UTC). Job berikutnya ditolak setelah batas tercapai.", jobs, maxJobs),
+			"#/", fmt.Sprintf("quota_jobs:%d:%s", inst, day)); err != nil {
+			return err
+		}
+	}
+	if minutesOn && minutes*100 >= float64(maxMinutes)*80 {
+		return notifyTenant(ctx, tx, inst, "quota_low", "warn", "Kuota menit VM hari ini hampir habis",
+			fmt.Sprintf("%.0f dari %d menit terpakai (hari UTC).", minutes, maxMinutes),
+			"#/", fmt.Sprintf("quota_minutes:%d:%s", inst, day))
+	}
+	return nil
 }
 
 func startJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (Outcome, string, error) {
@@ -201,6 +240,16 @@ func completeJob(ctx context.Context, tx pgx.Tx, ev JobEvent) (Outcome, error) {
 		UPDATE jobs SET status = 'completed', conclusion = $2, completed_at = now(), updated_at = now()
 		WHERE id = $1 AND status IN ('queued', 'running', 'orphaned')`, ev.JobID, ev.Conclusion); err != nil {
 		return "", err
+	}
+	if ev.Conclusion == "failure" || ev.Conclusion == "timed_out" {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO notifications (audience, installation_id, kind, severity, title, body, link, dedupe_key)
+			SELECT 'tenant', installation_id, 'job_failed', 'error',
+			  CASE WHEN $2 = 'timed_out' THEN 'Job melewati batas waktu: ' ELSE 'Job gagal: ' END || job_name,
+			  repo_full_name || ' · ' || workflow_name, '#/jobs/' || id, 'job_failed:' || id
+			FROM jobs WHERE id = $1 ON CONFLICT (dedupe_key) DO NOTHING`, ev.JobID, ev.Conclusion); err != nil {
+			return "", err
+		}
 	}
 	// Job dibatalkan sebelum ada VM: batalkan request yang masih pending saja.
 	// Request yang sudah punya VM dibiarkan; VM itu bisa mengambil job lain atau idle timeout.
@@ -382,6 +431,16 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 	return hostID, hostToken, nil
 }
 
+// effectiveLimits menggabungkan limit global (settings) dengan override tenant.
+func effectiveLimits(ctx context.Context, tx pgx.Tx, override []byte) (LimitSet, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, settingLimits).Scan(&raw)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	return Effective(parseGlobal(raw), parseOverride(override)), nil
+}
+
 func nullableJSON(b json.RawMessage) any {
 	if b == nil {
 		return nil
@@ -536,14 +595,22 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			}
 			// Lock baris tenant: dua host yang claim bersamaan untuk tenant sama
 			// tidak bisa sama-sama melewati max_parallel.
-			var allowed bool
+			var suspended bool
+			var override []byte
+			var active int
 			if err := tx.QueryRow(ctx, `
-				SELECT NOT t.suspended AND (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id
-				         AND v.status NOT IN ('destroyed', 'failed')) < t.max_parallel, t.allow_fork_jobs
-				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&allowed, &c.vm.AllowForkJobs); err != nil {
+				SELECT t.suspended, t.limits, t.allow_fork_jobs,
+				  (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id AND v.status NOT IN ('destroyed', 'failed'))
+				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&suspended, &override, &c.vm.AllowForkJobs, &active); err != nil {
 				return err
 			}
-			if !allowed {
+			eff, err := effectiveLimits(ctx, tx, override)
+			if err != nil {
+				return err
+			}
+			// Melewati max_parallel bukan penolakan: request tetap pending dan
+			// menunggu salah satu VM tenant selesai.
+			if maxPar, on := eff.Get("max_parallel"); suspended || (on && active >= maxPar) {
 				continue
 			}
 			c.vm.ID = newID("sr-")
@@ -610,6 +677,12 @@ func (s *Store) ReportVM(ctx context.Context, hostID, vmID, status, reason strin
 			WHERE id = $1`, vmID, status, reasonArg); err != nil {
 			return err
 		}
+		if status == VMFailed && cur != VMProvisioning {
+			// Gagal sebelum boot diulang otomatis (requeue); yang gagal sesudahnya dilaporkan ke pemilik.
+			if err := notifyTenantVM(ctx, tx, vmID, reason); err != nil {
+				return err
+			}
+		}
 		switch {
 		case status == VMBooting:
 			_, err = tx.Exec(ctx, `UPDATE vm_requests SET status = 'fulfilled', lease_expires_at = NULL, updated_at = now() WHERE id = $1 AND status = 'claimed'`, reqID)
@@ -619,6 +692,17 @@ func (s *Store) ReportVM(ctx context.Context, hostID, vmID, status, reason strin
 		}
 		return err
 	})
+}
+
+func notifyTenantVM(ctx context.Context, tx pgx.Tx, vmID, reason string) error {
+	if reason == "" {
+		reason = "tanpa keterangan"
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO notifications (audience, installation_id, kind, severity, title, body, link, dedupe_key)
+		SELECT 'tenant', installation_id, 'vm_failed', 'error', 'Runner gagal berjalan', $2, '#/', 'vm_failed:' || id
+		FROM vms WHERE id = $1 ON CONFLICT (dedupe_key) DO NOTHING`, vmID, "VM "+vmID+": "+truncate(reason, 200))
+	return err
 }
 
 func requeue(ctx context.Context, tx pgx.Tx, reqID int64) error {

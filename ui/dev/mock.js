@@ -37,6 +37,47 @@ const tenants = [
   { installation_id: 11820003, login: 'budi-dev', type: 'User', suspended: false, allow_fork_jobs: false, active_vms: 0, max_parallel: 4, jobs_today: 12, max_jobs: 200, minutes_today: 34.5, max_minutes: 600, max_timeout: 60, runner_group_id: 0 },
   { installation_id: 11820004, login: 'spam-farm', type: 'User', suspended: true, allow_fork_jobs: false, active_vms: 0, max_parallel: 4, jobs_today: 200, max_jobs: 200, minutes_today: 600, max_minutes: 600, max_timeout: 60, runner_group_id: 0 },
 ]
+const L = (en, v) => ({ enabled: en, value: v })
+const glob = { max_parallel: L(true, 4), max_jobs_per_day: L(true, 200), max_minutes_per_day: L(true, 600), max_job_timeout_minutes: L(true, 360), max_vcpu: L(false, 8), max_memory_mib: L(false, 16384), max_disk_gib: L(false, 100) }
+const eff = (t) => ({ ...glob, ...t.overrides })
+const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20 }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40 }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80 }]
+const sync = (t) => { t.limits = eff(t); t.max_parallel = t.limits.max_parallel.enabled ? t.limits.max_parallel.value : 0; t.max_jobs = t.limits.max_jobs_per_day.enabled ? t.limits.max_jobs_per_day.value : 0; t.max_minutes = t.limits.max_minutes_per_day.enabled ? t.limits.max_minutes_per_day.value : 0; t.max_timeout = t.limits.max_job_timeout_minutes.enabled ? t.limits.max_job_timeout_minutes.value : 0 }
+tenants[0].overrides = { max_parallel: L(true, 16), max_jobs_per_day: L(true, 500) }
+tenants[1].overrides = { max_minutes_per_day: L(false, 0) }
+for (const t of tenants) { t.overrides ??= {}; t.repo_mode = t.login === 'acme' ? 'selected' : 'all'; t.repo_count = t.login === 'acme' ? 3 : 0; sync(t) }
+const users = [
+  { id: 1, email: 'admin@contoh.com', role: 'admin', disabled: false, created_at: min(9000), last_login: min(3), tenants: 0 },
+  { id: 2, email: 'budi@contoh.com', role: 'admin', disabled: false, created_at: min(5000), last_login: min(600), tenants: 0 },
+  { id: 3, email: 'octo@contoh.com', role: 'user', github_login: 'octocat', avatar: '', disabled: false, created_at: min(3000), last_login: min(90), tenants: 2 },
+  { id: 4, email: 'nusa@contoh.com', role: 'user', github_login: 'nusa-dev', avatar: '', disabled: true, created_at: min(2000), last_login: min(4000), tenants: 1 },
+]
+const myRepos = ['octocat/hello-world', 'octocat/site', 'octocat/dotfiles', 'octocat/secret-lab'].map((n, i) => ({ full_name: n, private: i === 3, selected: i < 2 }))
+let myMode = 'selected'
+let notesUnread = 2
+const invites = [{ id: 7, email: 'rina@contoh.com', role: 'user', expires_at: min(-9000), created_at: min(1200) }]
+const adminNotes = [
+  { kind: 'host_down', severity: 'error', title: 'Host mati: lab-bandung', body: 'Tidak ada heartbeat sejak 2026-12-21 08:10 UTC. VM di host ini ditandai gagal.', link: '#/hosts', created_at: min(5) },
+  { kind: 'update', severity: 'info', title: 'Versi baru tersedia: v0.4.0', body: 'Anda memakai 0.3.2. Lihat catatan rilis sebelum memperbarui.', link: '#/settings/updates', created_at: min(60) },
+  { kind: 'user_joined', severity: 'info', title: 'Pengguna baru bergabung', body: 'octo@contoh.com menerima undangan dan membuat akun.', link: '#/users', created_at: min(900) },
+]
+const userNotes = [
+  { kind: 'job_failed', severity: 'error', title: 'Job gagal: build', body: 'acme/app · ci', link: '#/jobs/1', created_at: min(8) },
+  { kind: 'quota_low', severity: 'warn', title: 'Kuota job hari ini hampir habis', body: '170 dari 200 job terpakai (hari UTC).', link: '#/', created_at: min(40) },
+  { kind: 'job_rejected', severity: 'error', title: 'Job ditolak: lint', body: 'acme/app: ukuran VM melebihi batas spesifikasi tenant', link: '#/jobs/2', created_at: min(300) },
+]
+const stats = (range) => {
+  const n = range === '24h' ? 24 : range === '7d' ? 28 : 30
+  const step = range === '24h' ? 3600 : range === '7d' ? 21600 : 86400
+  const t0 = Math.floor(Date.now() / 1000 / step) * step - (n - 1) * step
+  const wave = (i, a, b) => Math.max(0, Math.round(a + b * Math.sin(i / 2.3) + ((i * 7) % 5)))
+  const j = Array.from({ length: n }, (_, i) => ({ t: new Date((t0 + i * step) * 1000).toISOString(), succeeded: wave(i, 8, 6), failed: (i * 3) % 4, rejected: i % 9 === 0 ? 2 : 0, other: i > n - 3 ? 4 : 0 }))
+  const v = Array.from({ length: n }, (_, i) => ({ t: j[i].t, vms: wave(i, 6, 4), vcpu: wave(i, 22, 12), boot_sec: 2 + ((i * 13) % 17) / 10, failed: 0 }))
+  const tot = j.reduce((a, x) => a + x.succeeded + x.failed + x.other, 0)
+  return { range, step_sec: step, jobs: j, vms: v,
+    top_tenants: [['acme', 640, 22], ['nusa-labs', 301, 9], ['budi-dev', 88, 3], ['spam-farm', 40, 40]].map(([login, jobs, failed]) => ({ login, jobs, failed, minutes: jobs * 2.4 })),
+    top_repos: repos.map((repo, i) => ({ repo, jobs: 300 - i * 41, failed: i * 3 })),
+    totals: { jobs: tot, failed: j.reduce((a, x) => a + x.failed, 0), rejected: j.reduce((a, x) => a + x.rejected, 0), minutes: tot * 2.6, avg_boot_sec: 2.7, avg_wait_sec: 4.1 } }
+}
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
 const overview = () => ({
   hosts_by_status: { active: 2, draining: 1, unhealthy: 1 },
@@ -48,6 +89,7 @@ const vmsFor = (j) => j.vm_id ? [{ id: j.vm_id, host: j.host, status: j.status =
 
 export function mockApi(opts = {}) {
   let authed = opts.initial !== 'login'
+  let role = opts.initial === 'user' ? 'user' : 'admin'
   let needsSetup = opts.initial === 'setup'
   let configured = opts.github !== 'off'
   const send = (res, code, body) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)) }
@@ -62,14 +104,38 @@ export function mockApi(opts = {}) {
         for await (const c of req) body += c
         const m = req.method
         await new Promise((r) => setTimeout(r, 120))
-        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, ...(authed && !needsSetup ? { user: { id: 1, username: 'admin' }, github_configured: configured, update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
+        if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
         if (p === '/login') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/logout') { authed = false; return send(res, 200, { ok: true }) }
         if (!authed) return send(res, 401, { error: 'belum masuk' })
+        if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role }, installations: tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode })), app_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
+        if (p === '/me/jobs') return send(res, 200, jobs.slice(0, 12))
+        if (/^\/me\/installations\/\d+\/repos$/.test(p)) {
+          if (m === 'PUT') { const b = JSON.parse(body || '{}'); myMode = b.mode; if (b.mode === 'selected') myRepos.forEach((r) => (r.selected = b.repos.includes(r.full_name))); return send(res, 200, { ok: true, mode: b.mode, count: b.repos.length }) }
+          return send(res, 200, { mode: myMode, repos: myRepos })
+        }
+        if (role === 'user') return send(res, 403, { error: 'hanya untuk admin' })
+        if (p === '/stats') return send(res, 200, stats(url.searchParams.get('range') || '24h'))
+        if (p === '/limits' && m === 'GET') return send(res, 200, { limits: glob, keys: Object.keys(glob) })
+        if (p === '/limits' && m === 'PUT') { Object.assign(glob, JSON.parse(body || '{}').limits); for (const t of tenants) sync(t); return send(res, 200, { limits: glob, keys: Object.keys(glob) }) }
+        if (p === '/labels' && m === 'GET') return send(res, 200, labelRows)
+        if (p === '/labels' && m === 'POST') { const b = JSON.parse(body || '{}'); if (labelRows.some((r) => r.name === b.name)) return send(res, 409, { error: `label "${b.name}" sudah ada` }); labelRows.push(b); return send(res, 201, { ok: true }) }
+        if (p.startsWith('/labels/')) { const i = labelRows.findIndex((r) => r.name === decodeURIComponent(p.slice(8))); if (m === 'DELETE') { if (labelRows.length < 2) return send(res, 409, { error: 'harus tersisa minimal satu label' }); labelRows.splice(i, 1) } else labelRows[i] = JSON.parse(body || '{}'); return send(res, 200, { ok: true }) }
+        if (p === '/notifications') return send(res, 200, { unread: notesUnread, items: (role === 'user' ? userNotes : adminNotes).map((n, i) => ({ id: i + 1, ...n, unread: i < notesUnread })) })
+        if (p === '/notifications/read') { notesUnread = 0; return send(res, 200, { ok: true }) }
+        if (p === '/invites') return send(res, 200, invites)
+        if (p === '/users/invite') { const b = JSON.parse(body || '{}'); invites.unshift({ id: Date.now() % 1e6, email: b.email, role: b.role || 'user', expires_at: min(-10080), created_at: min(0) }); return send(res, 201, { email: b.email, sent: false, link: 'http://localhost:5173/#/invite/mock-token', error: 'SMTP belum diatur.' }) }
+        if (p.startsWith('/invites/') && m === 'DELETE') { invites.splice(0, 1); return send(res, 200, { ok: true }) }
+        if (p === '/users' && m === 'GET') return send(res, 200, users)
+        if (p === '/users' && m === 'POST') { const b = JSON.parse(body || '{}'); users.push({ id: users.length + 1, username: b.email, role: b.role || 'user', disabled: false, created_at: min(0), tenants: 0 }); return send(res, 201, { ok: true }) }
+        if (p.startsWith('/users/')) { const u = users.find((x) => String(x.id) === p.slice(7)); if (m === 'DELETE') users.splice(users.indexOf(u), 1); else u.disabled = JSON.parse(body || '{}').disabled; return send(res, 200, { ok: true }) }
+        if (p === '/github/oauth') return send(res, 200, { ok: true })
         if (p === '/overview') return send(res, 200, overview())
         if (p === '/hosts' && m === 'GET') return send(res, 200, hosts)
-        if (p === '/hosts' && m === 'POST') return send(res, 200, { id: 'jt-demo', command: 'curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_demo0123456789', expires_in: 3600 })
+        if (p === '/hosts' && m === 'POST') return send(res, 200, { id: 'jt-demo', command: 'curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_demo0123456789', register_command: 'sudo sky-agent register --controller https://runner.contoh.com --join srj_demo0123456789 && sudo systemctl restart sky-agent', expires_in: 3600 })
         if (p.startsWith('/hosts/join/')) return send(res, 200, { state: 'waiting', host_name: '' })
         if (/^\/hosts\/[^/]+\/(revoke|drain|undrain)$/.test(p)) {
           const [, , id, act] = p.split('/'); const h = hosts.find((x) => x.id === id)
@@ -81,10 +147,10 @@ export function mockApi(opts = {}) {
         if (p === '/tenants') return send(res, 200, tenants)
         if (p.startsWith('/tenants/') && m === 'PATCH') {
           const t = tenants.find((x) => String(x.installation_id) === p.slice(9)); const b = JSON.parse(body || '{}')
-          if (t) { if ('suspended' in b) t.suspended = b.suspended; if ('allow_fork_jobs' in b) t.allow_fork_jobs = b.allow_fork_jobs; for (const [k, f] of [['max_parallel', 'max_parallel'], ['max_jobs_per_day', 'max_jobs'], ['max_minutes_per_day', 'max_minutes'], ['max_job_timeout', 'max_timeout'], ['runner_group_id', 'runner_group_id']]) if (k in b) t[f] = b[k] }
+          if (t) { if ('suspended' in b) t.suspended = b.suspended; if ('allow_fork_jobs' in b) t.allow_fork_jobs = b.allow_fork_jobs; for (const [k, o] of Object.entries(b.limits ?? {})) { if (o.mode === 'inherit') delete t.overrides[k]; else t.overrides[k] = L(o.mode === 'custom', o.value) } sync(t) }
           return send(res, 200, { ok: true })
         }
-        if (p === '/github' && m === 'GET') return send(res, 200, { status: configured ? { configured: true, app_id: 1048213, slug: 'skyxrunner' } : { configured: false }, homepage_url: 'https://runner.contoh.com', webhook_url: 'https://runner.contoh.com/webhook', callback_url: 'https://runner.contoh.com/auth/github/callback', webhook_secret: 'Qk3v9mXr2LzP0aTnY7uWc1HbEj5sD8fG', public_reachable: true, ...(configured ? { install_url: 'https://github.com/apps/skyxrunner/installations/new' } : {}) })
+        if (p === '/github' && m === 'GET') return send(res, 200, { status: configured ? { configured: true, app_id: 1048213, slug: 'skyxrunner', oauth_configured: false } : { configured: false }, homepage_url: 'https://runner.contoh.com', webhook_url: 'https://runner.contoh.com/webhook', callback_url: 'https://runner.contoh.com/auth/github/callback', webhook_secret: 'Qk3v9mXr2LzP0aTnY7uWc1HbEj5sD8fG', public_reachable: true, ...(configured ? { install_url: 'https://github.com/apps/skyxrunner/installations/new' } : {}) })
         if (p === '/github' && m === 'PUT') { configured = true; return send(res, 200, { ok: true, slug: 'skyxrunner' }) }
         if (p === '/updates') return send(res, 200, { enabled: true, current: '0.3.1', status: { current: '0.3.1', latest: { version: 'v0.3.2', name: 'v0.3.2', notes: 'Perbaikan: agent gagal start karena /run/netns belum ada.', url: 'https://github.com/UnknowUser0/sky-runner/releases', published_at: min(300) }, available: true, checked_at: min(12) } })
         send(res, 404, { error: 'tidak ditemukan' })

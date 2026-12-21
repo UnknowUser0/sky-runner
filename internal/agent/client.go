@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 	"io"
 	"net/http"
 	"strings"
@@ -114,6 +115,21 @@ func (c *HTTPClient) Register(ctx context.Context, joinToken, name string, total
 			"disk_gib_total": total.DiskGiB, "agent_version": version, "info": info},
 	}, &out)
 	return out.HostID, out.HostToken, err
+}
+
+// Stats mengambil ringkasan host ini dari controller (`sky-agent stats`).
+func (c *HTTPClient) Stats(ctx context.Context) (*hoststats.HostStats, error) {
+	var out hoststats.HostStats
+	if _, err := c.post(ctx, "/agent/v1/stats", struct{}{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Deregister melepas host ini dari controller (token langsung tidak berlaku).
+func (c *HTTPClient) Deregister(ctx context.Context) error {
+	_, err := c.post(ctx, "/agent/v1/deregister", struct{}{}, nil)
+	return err
 }
 
 func (c *HTTPClient) Goodbye(ctx context.Context) error {

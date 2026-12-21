@@ -36,6 +36,16 @@ func (s *Store) ExpireLeases(ctx context.Context) (int64, error) {
 func (s *Store) MarkUnhealthyHosts(ctx context.Context, after time.Duration) (int64, error) {
 	var n int64
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// Notifikasi dibuat sebelum status berubah, dari host yang sama persis dengan UPDATE di bawah.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO notifications (audience, kind, severity, title, body, link, dedupe_key)
+			SELECT 'admin', 'host_down', 'error', 'Host mati: ' || name,
+			  'Tidak ada heartbeat sejak ' || to_char(last_heartbeat_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC. VM di host ini ditandai gagal.',
+			  '#/hosts/' || id, 'host_down:' || id || ':' || extract(epoch FROM last_heartbeat_at)::bigint
+			FROM hosts WHERE status = 'active' AND last_heartbeat_at < now() - $1::interval
+			ON CONFLICT (dedupe_key) DO NOTHING`, interval(after)); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE hosts SET status = 'unhealthy'
 			WHERE status = 'active' AND last_heartbeat_at < now() - $1::interval`, interval(after))
@@ -95,6 +105,7 @@ func (s *Store) StopStaleVMs(ctx context.Context, bootTimeout, idleTimeout time.
 // Housekeeping: request pending terlalu lama, job tanpa kabar, delivery lama.
 func (s *Store) Housekeeping(ctx context.Context) error {
 	_, err := s.Pool.Exec(ctx, `
+		DELETE FROM notifications WHERE created_at < now() - interval '30 days';
 		UPDATE vm_requests SET status = 'expired', updated_at = now()
 		WHERE status = 'pending' AND created_at < now() - interval '24 hours';
 		UPDATE jobs SET status = 'orphaned', updated_at = now()

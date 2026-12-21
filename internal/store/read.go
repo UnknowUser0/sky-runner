@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Query baca untuk CLI, dashboard, dan /metrics. Semua dibatasi (LIMIT / jendela
@@ -87,6 +85,10 @@ type JobRow struct {
 
 // RecentJobs: job terbaru, opsional difilter per tenant (installation 0 = semua).
 func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) ([]JobRow, error) {
+	return s.jobs(ctx, `$2 = 0 OR j.installation_id = $2`, limit, installation)
+}
+
+func (s *Store) jobs(ctx context.Context, where string, limit int, arg any) ([]JobRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
 		       coalesce(v.id, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at
@@ -99,8 +101,8 @@ func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) (
 			ORDER BY (v.job_id = j.id) DESC NULLS LAST, v.created_at DESC LIMIT 1
 		) v ON true
 		LEFT JOIN hosts h ON h.id = v.host_id
-		WHERE $2 = 0 OR j.installation_id = $2
-		ORDER BY j.queued_at DESC LIMIT $1`, limit, installation)
+		WHERE `+where+`
+		ORDER BY j.queued_at DESC LIMIT $1`, limit, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -109,16 +111,16 @@ func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) (
 
 // HostRow adalah satu host agent beserta pemakaiannya.
 type HostRow struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Status        string     `json:"status"`
-	VCPU          int        `json:"vcpu"`
-	MemoryMiB     int        `json:"memory_mib"`
-	DiskGiB       int        `json:"disk_gib"`
-	AgentVersion  string     `json:"agent_version"`
-	LastHeartbeat *time.Time `json:"last_heartbeat"`
-	ActiveVMs     int        `json:"active_vms"`
-	UsedVCPU      int        `json:"used_vcpu"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Status        string          `json:"status"`
+	VCPU          int             `json:"vcpu"`
+	MemoryMiB     int             `json:"memory_mib"`
+	DiskGiB       int             `json:"disk_gib"`
+	AgentVersion  string          `json:"agent_version"`
+	LastHeartbeat *time.Time      `json:"last_heartbeat"`
+	ActiveVMs     int             `json:"active_vms"`
+	UsedVCPU      int             `json:"used_vcpu"`
 	Info          json.RawMessage `json:"info"`
 }
 
@@ -145,41 +147,69 @@ func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
 }
 
-// TenantRow adalah tenant beserta pemakaian kuota hari ini (UTC).
+// TenantRow adalah tenant beserta pemakaian dan limit hari ini (UTC). Field Max*
+// adalah nilai efektif; 0 berarti limit itu dimatikan (tanpa batas).
 type TenantRow struct {
-	InstallationID int64   `json:"installation_id"`
-	Login          string  `json:"login"`
-	Type           string  `json:"type"`
-	Suspended      bool    `json:"suspended"`
-	AllowForkJobs  bool    `json:"allow_fork_jobs"`
-	ActiveVMs      int     `json:"active_vms"`
-	MaxParallel    int     `json:"max_parallel"`
-	JobsToday      int     `json:"jobs_today"`
-	MaxJobs        int     `json:"max_jobs"`
-	MinutesToday   float64 `json:"minutes_today"`
-	MaxMinutes     int     `json:"max_minutes"`
-	MaxTimeout     int     `json:"max_timeout"`
-	RunnerGroupID  int64   `json:"runner_group_id"`
+	InstallationID int64    `json:"installation_id"`
+	Login          string   `json:"login"`
+	Type           string   `json:"type"`
+	Suspended      bool     `json:"suspended"`
+	AllowForkJobs  bool     `json:"allow_fork_jobs"`
+	ActiveVMs      int      `json:"active_vms"`
+	JobsToday      int      `json:"jobs_today"`
+	MinutesToday   float64  `json:"minutes_today"`
+	RunnerGroupID  int64    `json:"runner_group_id"`
+	RepoMode       string   `json:"repo_mode"`
+	RepoCount      int      `json:"repo_count"`
+	Overrides      LimitSet `json:"overrides"` // yang diatur khusus tenant ini
+	Limits         LimitSet `json:"limits"`    // efektif (global + override)
+	MaxParallel    int      `json:"max_parallel"`
+	MaxJobs        int      `json:"max_jobs"`
+	MaxMinutes     int      `json:"max_minutes"`
+	MaxTimeout     int      `json:"max_timeout"`
 }
 
-func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
-	rows, err := s.Pool.Query(ctx, `
-		SELECT t.installation_id, t.account_login, t.account_type, t.suspended, t.allow_fork_jobs,
-		  (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id AND v.status NOT IN ('destroyed', 'failed'))::int,
-		  t.max_parallel,
-		  (SELECT count(*) FROM jobs j WHERE j.installation_id = t.installation_id AND j.status <> 'rejected'
-		     AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int,
-		  t.max_jobs_per_day,
-		  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
-		     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
-		     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
-		  t.max_minutes_per_day, t.max_job_timeout_minutes, t.runner_group_id
-		FROM tenants t ORDER BY t.account_login`)
+const tenantSelect = `
+	SELECT t.installation_id, t.account_login, t.account_type, t.suspended, t.allow_fork_jobs,
+	  (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id AND v.status NOT IN ('destroyed', 'failed'))::int,
+	  (SELECT count(*) FROM jobs j WHERE j.installation_id = t.installation_id AND j.status <> 'rejected'
+	     AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int,
+	  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
+	     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
+	     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+	  t.runner_group_id, t.repo_mode, (SELECT count(*) FROM tenant_repos r WHERE r.installation_id = t.installation_id)::int, t.limits
+	FROM tenants t`
+
+func (s *Store) scanTenants(ctx context.Context, where string, args ...any) ([]TenantRow, error) {
+	global, err := s.GlobalLimits(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[TenantRow])
+	rows, err := s.Pool.Query(ctx, tenantSelect+where+` ORDER BY t.account_login`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TenantRow{}
+	for rows.Next() {
+		var t TenantRow
+		var raw []byte
+		if err := rows.Scan(&t.InstallationID, &t.Login, &t.Type, &t.Suspended, &t.AllowForkJobs, &t.ActiveVMs, &t.JobsToday,
+			&t.MinutesToday, &t.RunnerGroupID, &t.RepoMode, &t.RepoCount, &raw); err != nil {
+			return nil, err
+		}
+		t.Overrides = parseOverride(raw)
+		t.Limits = Effective(global, t.Overrides)
+		t.MaxParallel, _ = t.Limits.Get("max_parallel")
+		t.MaxJobs, _ = t.Limits.Get("max_jobs_per_day")
+		t.MaxMinutes, _ = t.Limits.Get("max_minutes_per_day")
+		t.MaxTimeout, _ = t.Limits.Get("max_job_timeout_minutes")
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
+
+func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) { return s.scanTenants(ctx, "") }
 
 // VMEvent adalah riwayat satu VM yang pernah dibuat untuk (atau mengambil) sebuah job.
 type VMEvent struct {
@@ -248,6 +278,13 @@ func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO notifications (audience, kind, severity, title, body, link, dedupe_key)
+			SELECT 'admin', 'host_revoked', 'warn', 'Host dicabut: ' || name, 'Token host ini tidak berlaku lagi dan VM-nya ditandai gagal.', '#/hosts',
+			  'host_revoked:' || id || ':' || extract(epoch FROM now())::bigint
+			FROM hosts WHERE id = $1 OR name = $1 ON CONFLICT (dedupe_key) DO NOTHING`, hostID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE vms SET status = 'failed', failure_reason = 'host dicabut', stopped_at = coalesce(stopped_at, now()), updated_at = now()
 			WHERE status NOT IN ('destroyed', 'failed') AND host_id IN (SELECT id FROM hosts WHERE id = $1 OR name = $1)`, hostID)
@@ -264,38 +301,47 @@ func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 }
 
 // TenantUpdate berisi kolom tenant yang boleh diubah admin (nil = tidak diubah).
+// MaxParallel/MaxJobs/MaxMinutes/MaxTimeout adalah pintasan untuk Limits "custom".
 type TenantUpdate struct {
 	MaxParallel   *int
 	MaxJobs       *int
 	MaxMinutes    *int
 	MaxTimeout    *int
+	Limits        map[string]LimitOverride
 	RunnerGroupID *int64
 	AllowForkJobs *bool
 	Suspended     *bool
 }
 
 func (s *Store) UpdateTenant(ctx context.Context, installation int64, u TenantUpdate) error {
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE tenants SET
-		  max_parallel = coalesce($2, max_parallel),
-		  max_jobs_per_day = coalesce($3, max_jobs_per_day),
-		  max_minutes_per_day = coalesce($4, max_minutes_per_day),
-		  max_job_timeout_minutes = coalesce($5, max_job_timeout_minutes),
-		  runner_group_id = coalesce($6, runner_group_id),
-		  allow_fork_jobs = coalesce($7, allow_fork_jobs),
-		  suspended = coalesce($8, suspended),
-		  updated_at = now()
-		WHERE installation_id = $1`,
-		installation, u.MaxParallel, u.MaxJobs, u.MaxMinutes, u.MaxTimeout, u.RunnerGroupID, u.AllowForkJobs, u.Suspended)
-	if err != nil {
-		var pe *pgconn.PgError
-		if errors.As(err, &pe) && pe.Code == "23514" { // CHECK constraint: nilai di luar batas
-			return fmt.Errorf("%w: %s", ErrInvalidValue, pe.ConstraintName)
+	ch := map[string]LimitOverride{}
+	for k, v := range u.Limits {
+		ch[k] = v
+	}
+	for k, v := range map[string]*int{"max_parallel": u.MaxParallel, "max_jobs_per_day": u.MaxJobs,
+		"max_minutes_per_day": u.MaxMinutes, "max_job_timeout_minutes": u.MaxTimeout} {
+		if v != nil {
+			ch[k] = LimitOverride{Mode: "custom", Value: *v}
 		}
-		return fmt.Errorf("update tenant: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var raw []byte
+		err := tx.QueryRow(ctx, `SELECT limits FROM tenants WHERE installation_id = $1 FOR UPDATE`, installation).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		cur, err := applyOverrides(parseOverride(raw), ch)
+		if err != nil {
+			return err
+		}
+		lim, _ := json.Marshal(cur)
+		_, err = tx.Exec(ctx, `
+			UPDATE tenants SET limits = $2, runner_group_id = coalesce($3, runner_group_id),
+			  allow_fork_jobs = coalesce($4, allow_fork_jobs), suspended = coalesce($5, suspended), updated_at = now()
+			WHERE installation_id = $1`, installation, string(lim), u.RunnerGroupID, u.AllowForkJobs, u.Suspended)
+		return err
+	})
 }

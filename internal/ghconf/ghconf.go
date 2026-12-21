@@ -22,6 +22,8 @@ const (
 	keySlug    = "github.app_slug"
 	keyPEM     = "github.private_key"
 	keyWebhook = "github.webhook_secret"
+	keyClient  = "github.client_id"
+	keySecret  = "github.client_secret"
 )
 
 type Manager struct {
@@ -35,6 +37,8 @@ type Manager struct {
 	appID   int64
 	slug    string
 	webhook []byte
+	// Kredensial OAuth GitHub App untuk login user.
+	clientID, clientSecret string
 }
 
 // Load membaca pengaturan dari database dan mengaktifkannya (bila lengkap).
@@ -43,8 +47,17 @@ func (m *Manager) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	cid, err := m.Store.Setting(ctx, keyClient)
+	if err != nil {
+		return err
+	}
+	csec, err := m.open(ctx, keySecret)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	m.webhook = wh
+	m.clientID, m.clientSecret = string(cid), string(csec)
 	m.mu.Unlock()
 	idRaw, err := m.Store.Setting(ctx, keyAppID)
 	if err != nil || idRaw == nil {
@@ -86,15 +99,49 @@ func (m *Manager) WebhookSecret() []byte {
 }
 
 type Status struct {
-	Configured bool   `json:"configured"`
-	AppID      int64  `json:"app_id,omitempty"`
-	Slug       string `json:"slug,omitempty"`
+	Configured      bool   `json:"configured"`
+	AppID           int64  `json:"app_id,omitempty"`
+	Slug            string `json:"slug,omitempty"`
+	OAuthConfigured bool   `json:"oauth_configured"`
+	ClientID        string `json:"client_id,omitempty"`
 }
 
 func (m *Manager) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return Status{Configured: m.appID > 0, AppID: m.appID, Slug: m.slug}
+	return Status{Configured: m.appID > 0, AppID: m.appID, Slug: m.slug,
+		OAuthConfigured: m.clientID != "" && m.clientSecret != "", ClientID: m.clientID}
+}
+
+// OAuthCreds mengembalikan client ID dan secret untuk login user (ok=false bila belum diisi).
+func (m *Manager) OAuthCreds() (id, secret string, ok bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.clientID, m.clientSecret, m.clientID != "" && m.clientSecret != ""
+}
+
+// ConnectOAuth menyimpan client ID (teks) dan client secret (terenkripsi).
+func (m *Manager) ConnectOAuth(ctx context.Context, clientID, secret string) error {
+	clientID, secret = strings.TrimSpace(clientID), strings.TrimSpace(secret)
+	if len(clientID) < 8 || len(clientID) > 100 || len(secret) < 16 || len(secret) > 200 || strings.ContainsAny(clientID+secret, " \t\r\n") {
+		return errors.New("isi Client ID dan Client secret dari halaman GitHub App")
+	}
+	sealed, err := m.Box.Seal([]byte(secret), keySecret)
+	if err != nil {
+		return err
+	}
+	if err := m.Store.PutSettings(ctx, map[string][]byte{keyClient: []byte(clientID), keySecret: sealed}); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.clientID, m.clientSecret = clientID, secret
+	m.mu.Unlock()
+	return nil
+}
+
+// Repos mengambil repo yang diberikan ke satu instalasi.
+func (m *Manager) Repos(ctx context.Context, installation int64) ([]github.Repo, error) {
+	return m.Holder.InstallationRepos(ctx, installation)
 }
 
 // WebhookSecretText mengembalikan webhook secret untuk disalin ke GitHub; dibuat

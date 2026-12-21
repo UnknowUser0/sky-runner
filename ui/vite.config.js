@@ -10,6 +10,7 @@ if (mock) plugins.push((await import('./dev/mock.js')).mockApi({ initial: mock =
 // Hasil build masuk ke internal/web/dist, yang di-embed controller (go:embed).
 export default defineConfig({
   plugins,
-  build: { outDir: '../internal/web/dist', emptyOutDir: true, target: 'es2022' },
+  esbuild: { jsx: 'automatic' }, // recharts (React) hanya dipakai untuk grafik
+  build: { chunkSizeWarningLimit: 800, outDir: '../internal/web/dist', emptyOutDir: true, target: 'es2022' },
   server: { proxy: mock ? {} : { '/api': 'http://127.0.0.1:8080' } },
 })

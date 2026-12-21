@@ -31,7 +31,16 @@ const usage = `sky-agent: host agent sky-runner
 
 Pemakaian:
   sky-agent register --controller https://runner.contoh.com --join srj_... [--name host-1]
+  sky-agent unregister [--purge] [--yes] [--force]
+                       lepas host ini dari controller dan matikan service
   sky-agent run        jalankan agent (dipakai unit systemd sky-agent.service)
+
+Mengelola service (tanpa systemctl):
+  sky-agent start | stop | restart     jalankan, hentikan, atau restart service
+  sky-agent enable | disable           jalan otomatis saat boot (sekaligus menyalakan / mematikan)
+  sky-agent status                     kondisi service dan hubungan ke controller
+  sky-agent logs [-f] [-n 100] [--since 1h]
+  sky-agent stats [--json]             kapasitas, VM aktif, dan riwayat host ini
   sky-agent version
 
 Konfigurasi lewat environment (lihat deploy/agent.env.example).
@@ -46,6 +55,16 @@ func main() {
 	switch os.Args[1] {
 	case "register":
 		err = register(os.Args[2:])
+	case "start", "stop", "restart", "enable", "disable":
+		err = serviceCtl(os.Args[1])
+	case "status":
+		err = status()
+	case "logs":
+		err = logs(os.Args[2:])
+	case "stats":
+		err = stats(os.Args[2:])
+	case "unregister":
+		err = unregister(os.Args[2:])
 	case "run":
 		err = runAgent()
 	case "version":

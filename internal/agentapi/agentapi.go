@@ -44,6 +44,8 @@ func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.
 	mux.Handle("POST /agent/v1/register", wrapRegister(http.HandlerFunc(a.register)))
 	mux.Handle("POST /agent/v1/heartbeat", a.auth(a.heartbeat))
 	mux.Handle("POST /agent/v1/goodbye", a.auth(a.goodbye))
+	mux.Handle("POST /agent/v1/deregister", a.auth(a.deregister))
+	mux.Handle("POST /agent/v1/stats", a.auth(a.stats))
 	mux.Handle("POST /agent/v1/claim", a.auth(a.claim))
 	mux.Handle("POST /agent/v1/vms/{id}/status", a.auth(a.status))
 	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
@@ -140,6 +142,26 @@ type heartbeatReq struct {
 func (a *API) goodbye(w http.ResponseWriter, r *http.Request) {
 	if err := a.Store.HostGoodbye(r.Context(), hostID(r)); err != nil {
 		a.storeError(w, "goodbye", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stats: ringkasan host untuk `sky-agent stats`.
+func (a *API) stats(w http.ResponseWriter, r *http.Request) {
+	st, err := a.Store.HostStats(r.Context(), hostID(r))
+	if err != nil {
+		a.storeError(w, "stats", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// deregister: agent melepaskan diri (`sky-agent unregister`). Sama dengan admin
+// mencabut host: tokennya mati dan VM yang tersisa ditandai gagal.
+func (a *API) deregister(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.RevokeHost(r.Context(), hostID(r)); err != nil {
+		a.storeError(w, "deregister", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

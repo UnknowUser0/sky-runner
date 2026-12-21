@@ -1,4 +1,5 @@
 <script>
+  import PasswordInput from '../lib/PasswordInput.svelte'
   import { get, api } from '../lib/api.js'
   import CopyField from '../lib/CopyField.svelte'
   import Status from '../lib/Status.svelte'
@@ -10,6 +11,28 @@
   let err = $state('')
   let ok = $state('')
   let busy = $state(false)
+  let cid = $state('')
+  let csec = $state('')
+  let oerr = $state('')
+  let ook = $state('')
+  let obusy = $state(false)
+
+  async function saveOAuth(e) {
+    e.preventDefault()
+    oerr = ook = ''
+    obusy = true
+    try {
+      await api('PUT', '/github/oauth', { client_id: cid, client_secret: csec })
+      csec = ''
+      ook = 'Pengaitan akun GitHub aktif.'
+      await load()
+      await reloadState()
+    } catch (x) {
+      oerr = x.message
+    } finally {
+      obusy = false
+    }
+  }
 
   async function load() {
     try {
@@ -44,7 +67,7 @@
     <p class="done"><Status status="active" label="Terhubung" /> App ID {d.status.app_id}{d.status.slug ? `, ${d.status.slug}` : ''}</p>
     {#if d.install_url}<p class="soft">Minta pengguna memasang App ini di akun atau organisasinya: <a href={d.install_url} target="_blank" rel="noreferrer noopener">{d.install_url}</a></p>{/if}
   {:else}
-    <p class="soft intro">Belum terhubung. Tanpa GitHub App, controller tidak menerima job. Ikuti tiga langkah ini sekali saja.</p>
+    <p class="soft intro">Belum terhubung. Tanpa GitHub App, controller tidak menerima job. Ikuti langkah-langkah ini sekali saja.</p>
   {/if}
 
   {#if !d.public_reachable}
@@ -57,7 +80,7 @@
       <p class="soft">Buka <a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer noopener">pembuatan GitHub App</a> (untuk organisasi: Settings organisasi, lalu Developer settings). Isi kolom berikut dengan nilai di bawah.</p>
       <div class="fields">
         <CopyField label="Homepage URL" value={d.homepage_url} />
-        <CopyField label="Callback URL" value={d.callback_url} hint="GitHub meminta kolom ini untuk login OAuth. sky-runner memakai akun lokal, jadi biarkan “Request user authorization”, “Enable Device Flow”, dan “Expire user tokens” tidak dicentang." />
+        <CopyField label="Callback URL" value={d.callback_url} hint="Centang “Request user authorization (OAuth) during installation”. Ini yang membuat pengguna bisa masuk dengan GitHub. Biarkan “Expire user tokens” dan “Enable Device Flow” tidak dicentang." />
         <CopyField label="Webhook URL" value={d.webhook_url} hint="Centang Active, dan biarkan SSL verification aktif." />
         <CopyField label="Webhook secret" value={d.webhook_secret} hint="Dibuat otomatis dan disimpan terenkripsi di database." />
       </div>
@@ -83,6 +106,19 @@
         {#if ok}<p role="status">{ok}</p>{/if}
         <button class="btn primary" disabled={busy} style="justify-self:start">{busy ? 'Memeriksa ke GitHub…' : d.status.configured ? 'Ganti kredensial' : 'Simpan dan hubungkan'}</button>
         <p class="hint">Controller memeriksa pasangan App ID dan private key ke GitHub sebelum menyimpan. Hasilnya tersimpan terenkripsi di database.</p>
+      </form>
+    </li>
+    <li>
+      <h3>Aktifkan pengaitan akun GitHub</h3>
+      <p class="soft">Di halaman App yang sama, bagian Client secrets, pilih Generate a new client secret. Salin <b>Client ID</b> dan secret-nya ke sini. Pengguna masuk dengan email, lalu memakai ini untuk mengaitkan akun GitHub mereka dan memilih repo sendiri.</p>
+      <form onsubmit={saveOAuth}>
+        <label class="field">Client ID<input class="input" bind:value={cid} required placeholder={d.status.client_id || 'Iv1.0123456789abcdef'} autocomplete="off" /></label>
+        <label class="field">Client secret<PasswordInput bind:value={csec} autocomplete="off" /></label>
+        {#if oerr}<p class="error" role="alert">{oerr}</p>{/if}
+        {#if ook}<p role="status">{ook}</p>{/if}
+        <button class="btn primary" disabled={obusy || !d.status.configured} style="justify-self:start">{obusy ? 'Menyimpan…' : d.status.oauth_configured ? 'Ganti kredensial' : 'Simpan'}</button>
+        {#if !d.status.configured}<p class="hint">Hubungkan App ID dan private key dulu (langkah 3).</p>{/if}
+        {#if d.status.oauth_configured}<p class="hint">Pengaitan GitHub aktif. Client ID tersimpan: <code>{d.status.client_id}</code>.</p>{/if}
       </form>
     </li>
   </ol>

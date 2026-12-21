@@ -1,8 +1,10 @@
 <script>
   import { post } from '../lib/api.js'
   import Logo from '../lib/Logo.svelte'
+  import PasswordInput from '../lib/PasswordInput.svelte'
+  import { passwordOk } from '../lib/password.js'
   let { mode, version, ondone } = $props()
-  let username = $state('')
+  let email = $state('')
   let password = $state('')
   let confirm = $state('')
   let err = $state('')
@@ -12,13 +14,17 @@
   async function submit(e) {
     e.preventDefault()
     err = ''
+    if (setup && !passwordOk(password)) {
+      err = 'Password belum memenuhi semua syarat di bawah kolomnya.'
+      return
+    }
     if (setup && password !== confirm) {
       err = 'Kedua password harus sama. Ketik ulang di kolom terakhir.'
       return
     }
     busy = true
     try {
-      await post(setup ? '/setup' : '/login', { username, password })
+      await post(setup ? '/setup' : '/login', { email, password })
       await ondone()
     } catch (x) {
       err = x.message
@@ -34,20 +40,19 @@
     <h1>{setup ? 'Buat akun admin pertama' : 'Masuk'}</h1>
     <p class="soft">
       {setup
-        ? 'Control plane ini masih kosong. Akun pertama memegang semua pengaturan, jadi pakai password yang panjang dan unik.'
-        : 'Masuk dengan akun admin control plane ini.'}
+        ? 'Control plane ini masih kosong. Akun pertama memegang semua pengaturan, jadi pakai email yang Anda baca dan password yang panjang dan unik.'
+        : 'Masuk dengan email dan password akun Anda. Belum punya akun? Minta admin mengundang Anda.'}
     </p>
     <form onsubmit={submit}>
-      <label class="field">Username
-        <input class="input" bind:value={username} autocomplete="username" required minlength="3" maxlength="32" />
+      <label class="field">Email
+        <input class="input" type={setup ? 'email' : 'text'} bind:value={email} autocomplete="username" required maxlength="254" />
       </label>
       <label class="field">Password
-        <input class="input" type="password" bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} required minlength={setup ? 10 : 1} />
-        {#if setup}<span class="hint">Minimal 10 karakter.</span>{/if}
+        <PasswordInput bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} rules={setup} />
       </label>
       {#if setup}
         <label class="field">Ketik ulang password
-          <input class="input" type="password" bind:value={confirm} autocomplete="new-password" required />
+          <PasswordInput bind:value={confirm} autocomplete="new-password" />
         </label>
       {/if}
       {#if err}<p class="error" role="alert">{err}</p>{/if}
@@ -58,7 +63,7 @@
 </main>
 
 <style>
-  main { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  main { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
   section { width: min(400px, 100%); display: grid; gap: 18px; }
   h1 { font-size: 30px; font-stretch: 112%; letter-spacing: -0.01em; }
   form { display: grid; gap: 16px; margin-top: 4px; }

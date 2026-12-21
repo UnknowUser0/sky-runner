@@ -147,7 +147,25 @@ Uji webhook: di halaman App di GitHub → **Advanced → Recent Deliveries**, ki
 
 ### 4.3 Pasang App (pengguna)
 
-Setelah terhubung, dashboard menampilkan tautan instalasi (`https://github.com/apps/<nama-app>/installations/new`). Bagikan ke pengguna: pilih akun/organisasi → *All repositories* atau repo tertentu → **Install**. Setelah terpasang, workflow cukup memakai `runs-on: sky-runner-medium`. Setiap instalasi otomatis menjadi tenant dengan kuota default (ubah di dashboard **Tenants**).
+Setelah terhubung, dashboard menampilkan tautan instalasi (`https://github.com/apps/<nama-app>/installations/new`). Bagikan ke pengguna: pilih akun/organisasi → *All repositories* atau repo tertentu → **Install**. Setelah terpasang, workflow cukup memakai `runs-on: sky-runner-medium`. Setiap instalasi otomatis menjadi tenant dengan limit global (ubah di dashboard **Limit** atau per tenant di **Tenant**).
+
+#### Pengaitan akun GitHub pengguna
+
+Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, lihat bawah), lalu mengaitkan akun GitHub-nya dari workspace mereka. Agar pengguna bisa memilih repo sendiri, GitHub App perlu kredensial OAuth. Di halaman App di GitHub: centang **Request user authorization (OAuth) during installation** dan isi **Callback URL** dengan `<SKY_PUBLIC_URL>/auth/github/callback` (nilainya ditampilkan di dashboard, Pengaturan, GitHub App). Lalu buat **Client secret**, dan isi **Client ID** serta secret-nya di dashboard. Setelah itu pengguna melihat tombol *Kaitkan GitHub* di workspace mereka. Pengguna hanya melihat workspace user (akun/organisasi miliknya, pilihan repo, pemakaian, job); semua pengaturan tetap milik admin. Token GitHub pengguna hanya dipakai saat pengaitan dan tidak disimpan.
+
+#### Email undangan (SMTP, opsional)
+
+Admin menambah pengguna dengan mengetik emailnya (Pengguna, *Undang lewat email*): penerima mendapat email berisi tombol ke halaman pembuatan akun dan hanya perlu memilih password. Isi di `.env`:
+
+```
+SKY_SMTP_HOST=smtp.contoh.com
+SKY_SMTP_PORT=587          # 587 = STARTTLS, 465 = TLS langsung
+SKY_SMTP_USER=...
+SKY_SMTP_PASSWORD=...
+SKY_SMTP_FROM="sky-runner <noreply@contoh.com>"
+```
+
+Tanpa SMTP, konsol menampilkan tautan undangan untuk disalin dan dikirim sendiri. Tautan berlaku 7 hari dan sekali pakai. Admin juga bisa langsung *Buat akun* dengan password awal. Password wajib minimal 8 karakter dengan huruf kecil, huruf kapital, angka, dan simbol.
 
 Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan tidak mengizinkan repo publik. Kalau job dari repo publik tetap `queued` walau VM sudah siap, buka **Organization settings → Actions → Runner groups → Default** dan izinkan repo publik, atau buat runner group khusus dan isi `runner_group_id` tenant itu.
 
@@ -180,7 +198,7 @@ Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci
 
 `doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
 
-**Pertama kali membuka dashboard:** buka `SKY_PUBLIC_URL` (misalnya `https://runner.contoh.com/`). Karena database masih kosong, kamu langsung diarahkan ke **Buat akun super admin**: isi username dan password (minimal 10 karakter), lalu masuk ke dashboard. Halaman setup hanya ada selama belum ada satu pun akun; sesudahnya selalu menampilkan halaman masuk.
+**Pertama kali membuka dashboard:** buka `SKY_PUBLIC_URL` (misalnya `https://runner.contoh.com/`). Karena database masih kosong, kamu langsung diarahkan ke **Buat akun super admin**: isi email dan password (minimal 8 karakter: huruf kecil, kapital, angka, simbol), lalu masuk ke dashboard. Halaman setup hanya ada selama belum ada satu pun akun; sesudahnya selalu menampilkan halaman masuk.
 
 > **Buka dan buat akun segera setelah control plane hidup.** Siapa pun yang mencapai alamat itu lebih dulu bisa membuat akun super admin. Bila control plane sudah terbuka ke internet sebelum kamu sempat membuat akun, buat akun sekarang, atau batasi akses ke proxy lebih dulu (mis. IP allowlist) sampai akun dibuat.
 
@@ -256,7 +274,7 @@ Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diu
 
 Catatan:
 
-- **Label runner** ditanam di image controller (`config/labels.yaml`); tidak ada mount file. Mengubahnya berarti membangun image sendiri (`docker build`, lalu `SKY_IMAGE`/`SKY_VERSION` di Environment).
+- **Label runner** diatur di konsol: **Pengaturan → Label runs-on** (tambah, ubah, hapus nama dan ukuran VM). `config/labels.yaml` di image hanya mengisi daftar awal saat database masih kosong.
 - **Upgrade dari v0.2.0:** isi `POSTGRES_PASSWORD` dengan nilai lama dari file `postgres_password` (`controller_db_password` sama nilainya) supaya Postgres lama tetap bisa dibuka. File secret lama tidak dipakai lagi (termasuk `dashboard_password`); kredensial GitHub App diisi ulang di menu GitHub App.
 - Upgrade: ubah `SKY_VERSION` di Environment (atau tarik `main`/tag baru bila tidak dipin), lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
 - Traefik Dokploy menyambung ke controller dari jaringan Docker (alamat privat), jadi `X-Forwarded-For` darinya dipercaya tanpa pengaturan tambahan.
@@ -329,7 +347,7 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Recent Deliveries `401` | Webhook secret berbeda | Salin ulang Webhook secret dari halaman GitHub App di dashboard ke pengaturan App di GitHub |
 | Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
 | Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
-| Lupa password super admin | - | `docker compose exec -T controller /sky-runner users set-password <username>` (password baru dari stdin) |
+| Lupa password super admin | - | `docker compose exec -T controller /sky-runner users set-password <email>` (password baru dari stdin) |
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |

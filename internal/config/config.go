@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -47,6 +48,14 @@ type Controller struct {
 	// MasterKey mengenkripsi kredensial GitHub App di database. Default = password
 	// database (tidak ikut dump database); SKY_MASTER_KEY menimpanya.
 	MasterKey Secret
+
+	// SMTP untuk email undangan. Host atau From kosong = undangan tidak dikirim lewat
+	// email (tautannya ditampilkan ke admin untuk disalin).
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUser     string
+	SMTPPassword Secret
+	SMTPFrom     string
 }
 
 // LoadController membaca env. Kredensial GitHub App tidak di sini: diisi admin di
@@ -66,6 +75,18 @@ func LoadController() (*Controller, error) {
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
 		GitHubAPIURL:     "https://api.github.com",
 		GitHubAPIVersion: "2026-03-10", // perlu dicek ulang tiap rilis
+		SMTPHost:         os.Getenv("SKY_SMTP_HOST"),
+		SMTPUser:         os.Getenv("SKY_SMTP_USER"),
+		SMTPPassword:     Secret{os.Getenv("SKY_SMTP_PASSWORD")},
+		SMTPFrom:         os.Getenv("SKY_SMTP_FROM"),
+		SMTPPort:         587,
+	}
+	if v := os.Getenv("SKY_SMTP_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil || p < 1 || p > 65535 {
+			errs = append(errs, fmt.Errorf("SKY_SMTP_PORT %q harus angka 1-65535", v))
+		}
+		c.SMTPPort = p
 	}
 
 	if pu := strings.TrimRight(os.Getenv("SKY_PUBLIC_URL"), "/"); pu != "" {

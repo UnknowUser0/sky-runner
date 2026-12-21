@@ -26,7 +26,7 @@ Akun admin lewat CLI:
 
 ```bash
 sky users                                         # daftar akun
-printf "%s\n" "password-baru-min-10" | docker compose exec -T controller /sky-runner users set-password <username>
+printf "%s\n" "Password-Baru-1!" | docker compose exec -T controller /sky-runner users set-password <email>
 ```
 
 ### 1.2 Prometheus dan Grafana
@@ -145,7 +145,7 @@ Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-do
 | Controller | set `SKY_VERSION` lama di `.env` (Dokploy: tab Environment), lalu `docker compose pull controller && docker compose up -d controller` (Dokploy: Deploy). **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
 | Host agent | `curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh \| sudo bash -s -- --rollback` (memakai binary `.prev` dari install sebelumnya). |
 | Base image | base image mengikuti versi rilis controller, jadi turunkan `SKY_VERSION` di `.env` ke versi lama lalu `docker compose up -d controller` (rilis lama harus masih ada di GitHub); agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
-| Label | `config/labels.yaml` ditanam di image controller: ubah di fork, bangun image baru, lalu ganti `SKY_IMAGE`/`SKY_VERSION`. |
+| Label | Diatur di konsol (Pengaturan → Label runs-on), berlaku untuk job berikutnya tanpa restart. `config/labels.yaml` hanya daftar awal. |
 
 ## 5. Kapasitas
 
@@ -179,6 +179,27 @@ sky hosts undrain <nama>    # terima job lagi
 
 Status `draining` bertahan walau agent restart dan mengirim heartbeat; hanya `undrain` yang membukanya.
 
+**Mengelola agent di mesinnya** (tanpa `systemctl` dan `journalctl`):
+
+```bash
+sudo sky-agent status               # kondisi service, hubungan ke controller, VM aktif
+sudo sky-agent logs -f              # ikuti log (juga: -n 200, --since 1h)
+sudo sky-agent stats                # kapasitas, VM aktif + job-nya, riwayat 24 jam dan sejak daftar (--json tersedia)
+sudo sky-agent restart              # juga: start, stop, enable, disable
+sky-agent version
+```
+
+`status` dan `stats` membaca kredensial host (hanya root) dan bertanya ke controller; `stats` memakai `POST /agent/v1/stats`.
+
+**Melepas host dari mesinnya sendiri.** Di mesin host (sebagai root):
+
+```bash
+sudo sky-agent unregister            # matikan service, cabut host di controller, hapus kredensial lokal
+sudo sky-agent unregister --purge    # sama, lalu hapus data (base image, log), /etc/sky-runner, unit systemd, dan binary
+```
+
+Perintah meminta konfirmasi (`--yes` melewatinya). Urutannya: service dihentikan dulu (VM yang berjalan dibersihkan agent), controller diberi tahu (host berstatus `revoked`, tokennya mati), baru kredensial lokal dihapus. Bila controller tidak terjangkau perintah berhenti dengan pesan galat dan kredensial tetap ada; `--force` membersihkan sisi lokal saja, lalu cabut host dari konsol secara manual. Untuk mendaftar lagi, pakai perintah dari Host, Tambah host.
+
 Tanda kapasitas kurang: `sky_runner_queue_oldest_seconds` sering di atas beberapa menit saat jam sibuk. Pilihannya: tambah host ([install.md §5b](install.md#5b-pasang-host-agent)), turunkan `max_parallel` tenant yang paling banyak memakai, atau kecilkan label.
 
 Kuota per tenant:
@@ -203,15 +224,15 @@ Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart control
 | Private key GitHub App | Di GitHub App, **Generate a private key** baru, tempel di menu GitHub App di dashboard (dicek ke GitHub sebelum disimpan), lalu hapus key lama di halaman App dan file `.pem` yang diunduh. Tanpa restart. |
 | Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, isi `SKY_MASTER_KEY=<password lama>` di `.env` (supaya kredensial GitHub tetap terbaca), ganti `POSTGRES_PASSWORD`, lalu `docker compose up -d --force-recreate postgres controller`. |
 | Kunci enkripsi (`SKY_MASTER_KEY`) | Mengganti nilainya membuat kredensial GitHub di database tidak terbuka. Ganti nilainya, restart controller, lalu isi ulang App ID dan private key di dashboard. |
-| Password admin / Grafana | Admin: `sky users set-password <username>`. Grafana: ubah `GRAFANA_ADMIN_PASSWORD` di `.env` hanya berlaku untuk database Grafana baru; yang sudah tersimpan di volume diubah lewat UI Grafana. |
-| Token host agent | `sky hosts drain <nama>` bila masih ada VM, `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang dengan perintah dari konsol (Host → Tambah host). |
+| Password admin / Grafana | Admin: `sky users set-password <email>`. Grafana: ubah `GRAFANA_ADMIN_PASSWORD` di `.env` hanya berlaku untuk database Grafana baru; yang sudah tersimpan di volume diubah lewat UI Grafana. |
+| Token host agent | `sky hosts drain <nama>` bila masih ada VM, `sky hosts revoke <nama>`, lalu di host itu jalankan `sudo sky-agent unregister` (atau hapus `/var/lib/sky-runner/agent/credentials.json`) dan daftar ulang dengan perintah dari konsol (Host → Tambah host). |
 
 ## 7. Runbook gangguan
 
 ### Job tetap "Queued" di GitHub
 
 1. `sky jobs --limit 20`: apakah job itu ada?
-   - **Tidak ada:** webhook tidak sampai. Cek GitHub App → Advanced → Recent Deliveries. `401` = webhook secret beda; `404`/`502`/timeout = DNS, TLS, atau reverse proxy tidak menjangkau controller (`curl http://127.0.0.1:8080/healthz` di host control plane). Label job harus diawali `sky-runner` dan ada di `config/labels.yaml`.
+   - **Tidak ada:** webhook tidak sampai. Cek GitHub App → Advanced → Recent Deliveries. `401` = webhook secret beda; `404`/`502`/timeout = DNS, TLS, atau reverse proxy tidak menjangkau controller (`curl http://127.0.0.1:8080/healthz` di host control plane). Label job harus diawali `sky-runner` dan ada di Pengaturan → Label runs-on.
    - **Status `rejected`:** kolom keterangan berisi alasannya (kuota, tenant ditangguhkan, label tidak dikenal, job dari fork).
    - **Status `queued` dengan VM:** lihat `sky logs <job-id>`.
 2. `sky status` dan `sky hosts`: ada host `active` (bukan `draining`/`unhealthy`) dengan vCPU kosong? Bila tidak, lihat bagian kapasitas.
@@ -266,7 +287,7 @@ Controller tersambung ke database kosong (volume Postgres berbeda atau terhapus)
 
 ### Lupa password
 
-`printf "%s\n" "password-baru-min-10" | docker compose exec -T controller /sky-runner users set-password <username>`.
+`printf "%s\n" "Password-Baru-1!" | docker compose exec -T controller /sky-runner users set-password <email>`.
 
 ## 8. Checklist rilis
 

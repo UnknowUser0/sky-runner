@@ -53,3 +53,11 @@ func (h *Holder) AppInfo(ctx context.Context) (string, int, error) {
 	}
 	return c.AppInfo(ctx)
 }
+
+func (h *Holder) InstallationRepos(ctx context.Context, installationID int64) ([]Repo, error) {
+	c, err := h.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.InstallationRepos(ctx, installationID)
+}

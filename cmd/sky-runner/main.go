@@ -24,6 +24,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/httpx"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/mailer"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
 	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
@@ -50,7 +51,7 @@ Pemakaian:
                       --max-minutes-per-day N --max-job-timeout N --allow-fork-jobs BOOL
                       --runner-group-id N --suspended BOOL]
   sky-runner logs <job-id> riwayat VM sebuah job
-  sky-runner users [set-password <username>]  daftar akun admin / reset password (baca dari stdin)
+  sky-runner users [set-password <email>] | [set-email <lama> <baru>]  daftar akun / reset password (stdin) / ganti email
   sky-runner doctor        cek konfigurasi, database, host, dan GitHub App
   sky-runner version
 
@@ -157,12 +158,24 @@ func serve() error {
 	}
 	defer pool.Close()
 
-	ls, err := labels.Load(cfg.LabelsFile)
+	st := store.New(pool)
+	// Label runs-on ada di database (diatur di konsol). Pemasangan pertama: isi dari file bawaan.
+	if rows, err := st.Labels(ctx); err != nil {
+		return err
+	} else if len(rows) == 0 {
+		seed, err := labels.Load(cfg.LabelsFile)
+		if err != nil {
+			return err
+		}
+		if err := st.SeedLabels(ctx, seed.Sizes()); err != nil {
+			return err
+		}
+	}
+	ls, err := st.LabelSet(ctx)
 	if err != nil {
 		return err
 	}
 	lh := labels.NewHolder(ls)
-	st := store.New(pool)
 	// Kredensial GitHub App dari database (diisi admin di konsol web). Bila belum ada,
 	// controller tetap jalan dan UI mengarahkan admin ke halaman pengaturan GitHub.
 	box, err := secretbox.New(cfg.MasterKey.Reveal())
@@ -174,7 +187,6 @@ func serve() error {
 	if err := ghc.Load(ctx); err != nil {
 		return err
 	}
-	go reloadLabelsOnHUP(ctx, cfg.LabelsFile, lh, log)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -208,8 +220,26 @@ func serve() error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
-	(&web.Console{A: st, GH: ghc, Version: version, Log: log, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
-		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL}).Register(mux)
+	(&web.Console{A: st, GH: ghc, Version: version, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
+		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
+		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)
+	// Beri tahu admin bila ada rilis baru (sekali per versi).
+	go func() {
+		for t := time.NewTicker(10 * time.Minute); ; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if s := updates(); s.Available && s.Latest != nil {
+					if err := st.NotifyAdmins(ctx, "update", "info", "Versi baru tersedia: "+s.Latest.Version,
+						"Anda memakai "+s.Current+". Lihat catatan rilis sebelum memperbarui.", "#/settings/updates", "update:"+s.Latest.Version); err != nil {
+						log.Warn("notifikasi update gagal", "err", err)
+					}
+				}
+			}
+		}
+	}()
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 90 * time.Second, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
@@ -278,28 +308,6 @@ func healthcheck() error {
 		return fmt.Errorf("readyz: %s", resp.Status)
 	}
 	return nil
-}
-
-// reloadLabelsOnHUP memuat ulang labels.yaml saat SIGHUP. File yang tidak valid
-// ditolak dan konfigurasi lama tetap dipakai.
-func reloadLabelsOnHUP(ctx context.Context, path string, h *labels.Holder, log *slog.Logger) {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGHUP)
-	defer signal.Stop(ch)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ch:
-			ls, err := labels.Load(path)
-			if err != nil {
-				log.Error("reload labels gagal, konfigurasi lama tetap dipakai", "err", err)
-				continue
-			}
-			h.Set(ls)
-			log.Info("labels dimuat ulang", "labels", ls.Names())
-		}
-	}
 }
 
 // hostCmd: `sky-runner host join-token [--ttl 1h]`. Dijalankan di container
