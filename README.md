@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: dalam pengembangan (tahap 4 dari 7).** Controller dan host agent sudah ada. Guest image (tahap 5) belum ada, jadi **belum bisa menjalankan job**, dan agent belum diuji di mesin KVM nyata. Lihat [Roadmap](#roadmap).
+> **Status: semua tahap kode (1–7) selesai, belum rilis.** Controller, host agent, guest image, CLI, dan dashboard sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -46,11 +46,11 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | Jaringan | Domain publik yang mengarah ke host, port 80 dan 443 terbuka (TLS otomatis dan webhook GitHub) |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
-Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU.
+Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Langkah 5 baru tersedia setelah tahap 5 selesai.
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Build image pertama (langkah 5) mengompilasi kernel dan butuh waktu.
 
 ```bash
 git clone <repo> sky-runner && cd sky-runner
@@ -89,6 +89,25 @@ jobs:
       - run: docker run --rm app make test
 ```
 
+## Operasional sehari-hari
+
+Perintah admin dijalankan di container controller (pakai koneksi database dan secret yang sama, tanpa API admin terpisah):
+
+```bash
+alias sky='docker compose exec controller /sky-runner'
+sky status                     # antrean, VM, host, kapasitas
+sky jobs --limit 20            # job terbaru beserta VM dan host-nya
+sky logs 123456789             # riwayat VM untuk satu job
+sky hosts                      # host agent; sky hosts revoke <nama> untuk mencabut
+sky tenants                    # kuota dan pemakaian per instalasi GitHub App
+sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
+sky doctor                     # cek secret, labels, database, host, GitHub App
+```
+
+- **Dashboard:** `https://<SKY_DOMAIN>/dashboard`, user `admin`, password di `secrets/dashboard_password`. Hanya-baca, tanpa JavaScript, refresh tiap 15 detik.
+- **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
+- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
+
 ## Keamanan singkat
 
 - Satu job = satu microVM baru; batas isolasi adalah hypervisor, bukan container.
@@ -97,7 +116,7 @@ jobs:
 - Secret GitHub App hanya ada di controller, disimpan sebagai file mode 0400.
 - Job dari fork PR di repo publik ditolak secara default.
 
-Laporkan kerentanan lewat `SECURITY.md` (tahap 7), bukan issue publik.
+Laporkan kerentanan lewat [SECURITY.md](SECURITY.md), bukan issue publik.
 
 ## Pengembangan
 
@@ -109,7 +128,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
+CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, run lama dibatalkan, timeout 15 menit, tanpa build image guest. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
@@ -118,10 +137,10 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 | 1 | Desain, security model, ADR | selesai |
 | 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
-| 4 | Host agent + lifecycle microVM | kode selesai, uji KVM menunggu tahap 5 |
-| 5 | Guest image + image builder | berikutnya |
-| 6 | CLI, dashboard minimal, observability | |
-| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | |
+| 4 | Host agent + lifecycle microVM | kode selesai |
+| 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
+| 6 | CLI, dashboard minimal, observability | selesai |
+| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
 
 ## FAQ
 
@@ -139,8 +158,11 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 - [Security model](docs/security-model.md)
 - ADR: [Firecracker](docs/adr/0001-firecracker-vs-cloud-hypervisor.md), [antrean Postgres](docs/adr/0002-postgres-queue.md), [agent systemd](docs/adr/0003-agent-systemd-not-container.md), [lisensi](docs/adr/0004-license-apache-2.md)
 - [Instalasi](docs/install.md)
-- `docs/operations.md`, `docs/limitations.md`: menyusul
+- [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
+- [Uji e2e](test/e2e/README.md)
+- [Operasional: monitoring, backup, upgrade, rollback, kapasitas, runbook](docs/operations.md)
+- [Kebijakan keamanan](SECURITY.md) dan [panduan kontribusi](CONTRIBUTING.md)
 
 ## Lisensi
 
-Apache-2.0 (rencana, lihat [ADR-0004](docs/adr/0004-license-apache-2.md)); file `LICENSE` ditambahkan di tahap 7.
+Apache-2.0, lihat [LICENSE](LICENSE), [NOTICE](NOTICE), dan [ADR-0004](docs/adr/0004-license-apache-2.md).

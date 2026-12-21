@@ -1,0 +1,257 @@
+# Operasional sky-runner
+
+Panduan menjalankan sky-runner setelah terpasang: pemantauan, backup, upgrade, rollback, kapasitas, rotasi secret, dan runbook gangguan. Instalasi awal ada di [install.md](install.md).
+
+Semua perintah `sky ...` di bawah memakai alias:
+
+```bash
+alias sky='docker compose exec controller /sky-runner'
+```
+
+## 1. Pemantauan
+
+### 1.1 Cek cepat
+
+```bash
+sky status        # antrean, VM per status, host, kapasitas vCPU, job 24 jam
+sky doctor        # secret, labels, database, migrasi, host aktif, GitHub App
+docker compose ps # semua service harus healthy
+```
+
+Dashboard hanya-baca ada di `https://<SKY_DOMAIN>/dashboard` (user `admin`, password di `secrets/dashboard_password`).
+
+### 1.2 Prometheus dan Grafana
+
+```bash
+docker compose --profile monitoring up -d
+ssh -L 3000:127.0.0.1:3000 <host-controller>   # dari laptop, lalu buka http://localhost:3000
+```
+
+Login Grafana `admin`, password `sudo cat secrets/grafana_admin_password`. Dashboard "sky-runner" terpasang otomatis. Data Prometheus disimpan 15 hari di volume `prometheus_data`.
+
+Metric yang paling penting, dengan ambang awal yang masuk akal (sesuaikan dengan beban kamu):
+
+| Metric | Arti | Perlu dilihat bila |
+|---|---|---|
+| `sky_runner_queue_oldest_seconds` | umur request VM tertua yang menunggu | > 300 detik |
+| `sky_runner_hosts{status="unhealthy"}` | host tanpa heartbeat | > 0 |
+| `sky_runner_vm_errors_1h` | VM gagal/timeout 1 jam terakhir | naik terus, atau > 10% dari job |
+| `sky_runner_vm_boot_seconds_avg_1h` | waktu VM dibuat sampai runner siap | naik jauh dari biasanya |
+| `sky_runner_used_vcpu / sky_runner_capacity_vcpu` | utilisasi kapasitas | > 0.85 lama |
+| `sky_runner_tenant_minutes_today` | menit VM per tenant hari ini (UTC) | mendekati kuota tenant |
+
+Contoh aturan alert (tambahkan sendiri ke `deploy/monitoring/prometheus.yml` bila memakai Alertmanager; sky-runner belum menyertakan Alertmanager):
+
+```yaml
+groups:
+  - name: sky-runner
+    rules:
+      - alert: SkyRunnerQueueStuck
+        expr: sky_runner_queue_oldest_seconds > 300
+        for: 5m
+      - alert: SkyRunnerHostUnhealthy
+        expr: sky_runner_hosts{status="unhealthy"} > 0
+        for: 2m
+```
+
+### 1.3 Log
+
+| Sumber | Perintah |
+|---|---|
+| Controller | `docker compose logs -f controller` (JSON; secret tidak pernah ditulis) |
+| Caddy | `docker compose logs -f caddy` |
+| Host agent | `journalctl -u sky-agent -f` di host agent |
+| Konsol VM | `/var/lib/sky-runner/logs/<vm-id>.log` di host agent, maksimal 16 MiB per VM, dihapus otomatis setelah 7 hari |
+| Riwayat satu job | `sky logs <job-id>` (id job dari `sky jobs`) |
+| Output job | di halaman Actions GitHub, seperti biasa |
+
+## 2. Backup dan restore
+
+Yang perlu di-backup:
+
+1. **Database Postgres** (volume `pgdata`): tenant, kuota, host, riwayat job.
+2. **Direktori `secrets/`** dan file `.env`, `config/labels.yaml`. Simpan terenkripsi, terpisah dari backup database.
+3. Tidak perlu backup: `/var/lib/sky-runner/images` (bisa dibangun ulang), `jailer/` dan `logs/` (sementara), volume Caddy (sertifikat diterbitkan ulang otomatis, tapi perhatikan rate limit Let's Encrypt bila sering restore).
+
+Backup database harian, misalnya lewat cron di host controller:
+
+```bash
+# /etc/cron.d/sky-runner-backup
+15 2 * * * root cd /opt/sky-runner && docker compose exec -T postgres pg_dump -U skyrunner -Fc skyrunner > /var/backups/sky-runner-$(date +\%F).dump && find /var/backups -name 'sky-runner-*.dump' -mtime +14 -delete
+```
+
+Sesuaikan `/opt/sky-runner` dengan lokasi repo, dan user/nama database dengan `.env`. Uji restore secara berkala:
+
+```bash
+docker compose stop controller
+docker compose exec -T postgres dropdb -U skyrunner skyrunner
+docker compose exec -T postgres createdb -U skyrunner skyrunner
+docker compose exec -T postgres pg_restore -U skyrunner -d skyrunner < /var/backups/sky-runner-YYYY-MM-DD.dump
+docker compose start controller
+sky doctor
+```
+
+Data yang hilang di antara backup dan restore tidak fatal: job yang sedang berjalan selesai di GitHub, VM yatim dihancurkan agent lewat heartbeat, dan job yang masih `queued` di GitHub tidak mendapat runner sampai di-rerun.
+
+## 3. Upgrade
+
+Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu, terakhir base image.
+
+### 3.1 Control plane
+
+```bash
+docker compose exec -T postgres pg_dump -U skyrunner -Fc skyrunner > /var/backups/sky-runner-pre-upgrade.dump
+git fetch --tags && git checkout <versi-baru>
+# naikkan SKY_VERSION di .env ke versi baru
+docker compose build controller
+docker compose up -d
+sky doctor
+```
+
+Migrasi database berjalan otomatis saat controller start dan **hanya maju**. Controller memakai advisory lock, jadi aman bila ter-restart di tengah migrasi.
+
+### 3.2 Host agent
+
+Upgrade agent menghentikan semua VM di host itu (job yang sedang berjalan gagal). Lakukan saat sepi, satu host per waktu:
+
+```bash
+# opsional: kosongkan host dulu. Cabut host tidak bisa dibatalkan, jadi lebih
+# aman tunggu sampai `sky hosts` menunjukkan 0 VM di host itu.
+git pull
+sudo ./scripts/install-agent.sh
+journalctl -u sky-agent -n 50
+sudo ./scripts/check-host-clean.sh   # setelah semua VM selesai
+```
+
+### 3.3 Base image (kernel + rootfs)
+
+```bash
+docker compose --profile build build image-builder
+docker compose --profile build run --rm image-builder
+```
+
+VM yang sedang berjalan tidak terpengaruh. VM baru memakai image baru. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`.
+
+Image dibangun di host controller dan ditulis ke `/var/lib/sky-runner/images` host itu. Untuk host agent lain, salin `vmlinux` dan `rootfs.ext4` (mode 0444) ke path yang sama, atau jalankan image-builder di host tersebut.
+
+## 4. Rollback
+
+| Komponen | Cara rollback |
+|---|---|
+| Controller | `git checkout <versi-lama>`, set `SKY_VERSION` lama, `docker compose build controller && docker compose up -d`. **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
+| Host agent | `sudo ./scripts/install-agent.sh --rollback` (memakai binary `.prev` dari install sebelumnya). |
+| Base image | di `/var/lib/sky-runner/images`: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4`. Hanya satu versi sebelumnya yang disimpan. |
+| Label | edit `config/labels.yaml`, lalu `docker compose kill -s HUP controller`. |
+
+## 5. Kapasitas
+
+Kapasitas satu host dihitung agent saat start:
+
+- vCPU untuk VM = jumlah CPU host − `SKY_RESERVED_VCPU` (default 2);
+- RAM untuk VM = RAM host − `SKY_RESERVED_MEMORY_MIB` (default 2048 MiB);
+- disk untuk VM = ruang kosong di `SKY_STATE_DIR` − `SKY_RESERVED_DISK_GIB` (default 20 GiB);
+- maksimal `SKY_MAX_VMS` VM (default 64).
+
+Tidak ada overcommit: scheduler hanya memberi VM bila vCPU **dan** RAM **dan** disk masih cukup. Contoh, host 32 vCPU / 128 GiB / 1 TB NVMe dengan default label:
+
+| Label | vCPU / RAM / disk | Maksimal paralel di host itu |
+|---|---|---|
+| small | 2 / 4 GiB / 20 GiB | 15 (dibatasi vCPU: 30 / 2) |
+| medium | 4 / 8 GiB / 40 GiB | 7 |
+| large | 8 / 16 GiB / 80 GiB | 3 |
+
+Scratch disk dibuat sparse, jadi pemakaian disk nyata biasanya jauh di bawah `disk_gib`, tetapi scheduler tetap menghitung ukuran penuh supaya job tidak kehabisan disk di tengah jalan.
+
+Tanda kapasitas kurang: `sky_runner_queue_oldest_seconds` sering di atas beberapa menit saat jam sibuk. Pilihannya: tambah host ([install.md §5b](install.md#5b-pasang-host-agent)), turunkan `max_parallel` tenant yang paling banyak memakai, atau kecilkan label.
+
+Kuota per tenant:
+
+```bash
+sky tenants
+sky tenants set <installation-id> --max-parallel 4 --max-jobs-per-day 500 --max-minutes-per-day 2000 --max-job-timeout 120
+sky tenants set <installation-id> --suspended true      # hentikan sementara
+```
+
+Hari kuota dihitung dalam UTC (07.00 WIB).
+
+## 6. Rotasi secret
+
+Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart controller.
+
+| Secret | Langkah |
+|---|---|
+| Webhook secret | Buat nilai baru (`head -c 32 /dev/urandom \| base64`), tulis ke `secrets/webhook_secret` (pemilik 65532, mode 0400), restart controller, lalu langsung tempel nilai yang sama di GitHub App → Webhook secret. Webhook yang datang di antara dua langkah itu ditolak 401; kirim ulang lewat **Advanced → Recent Deliveries**. |
+| Private key GitHub App | Di GitHub App, **Generate a private key** baru. `sudo ./scripts/init-secrets.sh /path/baru.pem`, `docker compose restart controller`, `sky doctor` harus PASS, lalu hapus key lama di halaman App dan file `.pem` yang diunduh. |
+| Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, tulis nilai yang sama ke `secrets/postgres_password` dan `secrets/controller_db_password` (pemilik dan mode seperti `init-secrets.sh`), lalu `docker compose up -d --force-recreate postgres controller`. |
+| Password dashboard / Grafana | Tulis nilai baru ke file secret-nya, restart controller / Grafana. Password Grafana yang sudah tersimpan di volume diubah lewat UI Grafana, karena variabel `__FILE` hanya dipakai saat database Grafana pertama dibuat. |
+| Token host agent | `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang: `sudo ./scripts/install-agent.sh --join "$(sky host join-token)" --controller https://<domain>`. |
+
+## 7. Runbook gangguan
+
+### Job tetap "Queued" di GitHub
+
+1. `sky jobs --limit 20`: apakah job itu ada?
+   - **Tidak ada:** webhook tidak sampai. Cek GitHub App → Advanced → Recent Deliveries. `401` = webhook secret beda; `404`/timeout = DNS, TLS, atau Caddy. Label job harus diawali `sky-runner` dan ada di `config/labels.yaml`.
+   - **Status `rejected`:** kolom keterangan berisi alasannya (kuota, tenant ditangguhkan, label tidak dikenal, job dari fork).
+   - **Status `queued` dengan VM:** lihat `sky logs <job-id>`.
+2. `sky status`: ada host aktif dan vCPU kosong? Bila tidak, lihat bagian kapasitas.
+3. Kalau VM berstatus `failed` berulang, baca `failure_reason` di `sky logs` dan log konsol VM di host agent. Setelah 3 percobaan, request berhenti dicoba ulang; rerun job di GitHub.
+
+### VM yatim (masih berjalan di host tetapi tidak dikenal controller)
+
+Agent melaporkan daftar VM-nya di setiap heartbeat; controller membalas daftar VM yang harus dihancurkan, dan agent menghapusnya. Saat start, agent juga membersihkan sisa chroot, netns, dan aturan nftables dari run sebelumnya. Bila masih ada sisa:
+
+```bash
+sudo ./scripts/check-host-clean.sh       # menampilkan sisa proses, netns, tap, mount
+sudo systemctl restart sky-agent         # agent membersihkan sisa saat start (menghentikan semua VM)
+```
+
+### Host "unhealthy"
+
+Agent tidak mengirim heartbeat selama 2 menit. VM di host itu ditandai gagal dan request yang belum mulai dikembalikan ke antrean.
+
+```bash
+systemctl status sky-agent; journalctl -u sky-agent -n 100
+```
+
+Penyebab umum: agent crash, jaringan ke controller putus, TLS controller bermasalah, atau token host dicabut (`401` di log agent). Setelah agent kembali mengirim heartbeat, host otomatis aktif lagi.
+
+### Disk host agent penuh
+
+```bash
+df -h /var/lib/sky-runner
+du -sh /var/lib/sky-runner/{images,jailer,logs}
+```
+
+- `jailer/` besar: ada VM yatim atau VM yang tidak sempat dibersihkan; lihat runbook VM yatim.
+- `logs/` besar: hapus log lama (`find /var/lib/sky-runner/logs -mtime +1 -delete`). Log per VM dibatasi 16 MiB.
+- Cache build Docker di host controller (image-builder): `docker builder prune`.
+- Naikkan `SKY_RESERVED_DISK_GIB` supaya scheduler menyisakan lebih banyak ruang.
+
+### Rate limit API GitHub
+
+Gejalanya di log controller: error `403`/`429` saat membuat JIT config atau menghapus runner. Setiap VM memakai beberapa panggilan API (JIT config, hapus runner, dan cek fork untuk repo publik), dengan token instalasi yang dicache.
+
+- Rate limit dihitung per instalasi GitHub App; batas pastinya bergantung pada jenis akun dan jumlah repo (lihat dokumentasi GitHub tentang rate limit GitHub App; angkanya perlu dicek ulang di sana).
+- VM yang gagal mendapat JIT config ditandai gagal, lalu reconciler mengantrekan ulang request-nya (maksimal 3 percobaan). Bila percobaan habis, job tetap `queued` di GitHub; rerun job setelah rate limit pulih.
+- Bila sering terjadi, turunkan `max_parallel` tenant yang paling sibuk.
+
+### Webhook ditolak 401 setelah restart
+
+Isi `secrets/webhook_secret` tidak sama dengan di GitHub App, atau file berisi spasi/baris tambahan dari editor (controller memangkas spasi di awal/akhir). Samakan nilainya, restart controller, kirim ulang delivery.
+
+### Dashboard 404
+
+Dashboard mati karena `secrets/dashboard_password` kosong. Isi file itu (pemilik 65532, mode 0400) dan restart controller.
+
+## 8. Checklist rilis
+
+Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
+
+1. `go vet ./...`, `go test -race -p 1 ./...` dengan `SKY_TEST_DATABASE_URL` (Postgres versi yang sama dengan `docker-compose.yml`), `shellcheck`, `hadolint`, `docker compose --profile build --profile monitoring config -q`.
+2. Uji e2e manual di host KVM nyata ([test/e2e](../test/e2e/README.md)): small, medium, large; job dengan `docker run`; job dibatalkan di tengah; agent di-restart saat job berjalan.
+3. `scripts/verify-isolation.sh` lulus di dalam job, dan `scripts/check-host-clean.sh` bersih setelah semua VM selesai.
+4. Cek ulang versi yang dipin: image Postgres, Caddy, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
+5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
+6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
+7. Tag dan rilis di GitHub; naikkan `SKY_VERSION` contoh di `.env.example`.

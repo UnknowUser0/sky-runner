@@ -54,3 +54,29 @@ func TestSecretNeverPrinted(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardPasswordOptional(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Setenv("GITHUB_APP_ID", "1")
+	t.Setenv("SKY_DB_PASSWORD_FILE", put("db", "x"))
+	t.Setenv("SKY_WEBHOOK_SECRET_FILE", put("wh", "x"))
+	t.Setenv("SKY_APP_PRIVATE_KEY_FILE", put("key", "x"))
+	for _, tc := range []struct{ name, path, want string }{
+		{"tidak ada", filepath.Join(dir, "nope"), ""},
+		{"kosong", put("empty", ""), ""},
+		{"terisi", put("dash", "pw\n"), "pw"},
+	} {
+		t.Setenv("SKY_DASHBOARD_PASSWORD_FILE", tc.path)
+		c, err := LoadController()
+		if err != nil || c.DashboardPassword.Reveal() != tc.want {
+			t.Fatalf("%s: password %q, err %v", tc.name, c.DashboardPassword.Reveal(), err)
+		}
+	}
+}

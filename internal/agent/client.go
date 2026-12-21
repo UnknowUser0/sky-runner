@@ -28,6 +28,7 @@ type Job struct {
 	MemoryMiB      int    `json:"memory_mib"`
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
+	AllowForkJobs  bool   `json:"allow_fork_jobs"`
 }
 
 // Controller adalah API controller yang dipakai Manager (diganti fake di test).

@@ -32,12 +32,12 @@ flowchart LR
 | Komponen | Lokasi | Tanggung jawab |
 |---|---|---|
 | Caddy | Compose | TLS otomatis (ACME), reverse proxy ke controller, rate limit dasar, membatasi body webhook |
-| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, REST API internal, dashboard HTML (fase 3), `/metrics` |
+| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, dashboard HTML hanya-baca (`/dashboard`, Basic Auth), `/metrics` (internal) |
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
 | image-builder | Compose profile `build` | Membangun kernel + rootfs secara reproducible lewat multi-stage Docker build, tanpa Docker socket |
-| CLI `sky-runner` | Binary yang sama dengan controller (subcommand) | `status`, `jobs`, `hosts`, `tenants`, `doctor`, `logs <job>`, `host join` |
+| CLI `sky-runner` | Binary yang sama dengan controller (subcommand), dijalankan dengan `docker compose exec controller` | `status`, `jobs`, `hosts [revoke]`, `tenants [set]`, `doctor`, `logs <job>`, `host join-token`. Membaca Postgres langsung; tidak ada API admin di jaringan |
 | Prometheus + Grafana | Compose profile `monitoring` | Opsional |
 
 Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada service mesh antar-komponen. Scheduler, reconciler, dan webhook handler berbagi transaksi Postgres yang sama, jadi konsistensinya mudah dijaga.
@@ -262,7 +262,7 @@ Catatan implementasi:
 - **cgroup**: unit systemd memakai `Delegate=yes`. Agent memindahkan dirinya ke `<service>/agent` (aturan "no internal processes" cgroup v2) dan menaruh VM di `<service>/vms/<id>`.
 - **Docker di host yang sama**: Docker memasang policy DROP di chain FORWARD iptables. Agent menambahkan pengecualian `srh+` di chain `DOCKER-USER`; filter sebenarnya tetap di tabel nftables `sky_runner` yang berjalan lebih dulu (prioritas `filter - 1`). **(perlu dicek ulang di host nyata)**
 - **Restart agent**: VM tidak diambil alih. Saat service berhenti, systemd menghentikan seluruh cgroup service termasuk VM. Saat start, agent menghapus semua sisa `sr-*` (netns, chroot, cgroup) dan controller menandai VM yang hilang lewat heartbeat.
-- **`--new-pid-ns` belum dipakai**: dengan opsi itu jailer melakukan fork, sehingga agent tidak lagi bisa menunggu proses VM secara langsung. Kandidat hardening tahap 7.
+- **`--new-pid-ns` belum dipakai**: dengan opsi itu jailer melakukan fork, sehingga agent tidak lagi bisa menunggu proses VM secara langsung. Kandidat hardening setelah uji KVM nyata (perlu cara menunggu proses VM lewat pidfd atau file pid jailer).
 - Perilaku jailer terhadap direktori chroot yang sudah dibuat agent sebelumnya: **perlu dicek ulang** pada uji e2e KVM.
 
 ### 10.2 Disk: copy-on-write tanpa fitur filesystem khusus
@@ -287,15 +287,34 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 
 ### 10.4 Guest
 
-- Kernel: dibangun dari sumber dengan config dasar guest Firecracker + opsi yang dibutuhkan Docker (cgroup v2, overlayfs, netfilter/nf_tables, bridge, veth, namespaces, seccomp). Versi target LTS 6.1 atau 6.18 yang divalidasi Firecracker (lihat ADR-0001).
-- Rootfs: Ubuntu 24.04, `actions/runner` (versi dipin), Docker Engine + buildx + compose plugin, git, curl, jq, build-essential, dan daftar paket yang tertulis di `image/packages.txt`. File `software-list.md` dihasilkan otomatis saat build.
-- Init `sky-guest` (Go, statis): mount overlay, set jaringan dari boot args, start dockerd, ambil JIT dari vsock, jalankan runner sebagai user `runner` (bukan root; runner ada di grup `docker` karena dockerd ini milik VM sendiri), lalu `poweroff -f` saat runner keluar.
+- **Kernel**: Linux 6.1 LTS (guest kernel yang divalidasi Firecracker), dibangun dari sumber dengan config guest CI Firecracker pada tag yang sama dengan binary host, ditambah fragment `image/kernel/sky-runner.config` untuk Docker (nft masquerade, xt compat, cgroup).
+- **Rootfs**: Ubuntu 24.04 (tag bertanggal), paket dari `image/packages.txt` (termasuk `docker.io`, `docker-buildx`, `docker-compose-v2`), `actions/runner` versi dipin + checksum, user `runner` (uid 1001, grup docker, sudo tanpa password). `/etc/sky-runner/software-list.txt` dibuat saat build.
+- **Init `sky-guest`** (`cmd/sky-guest`, Go statis, PID 1):
+  1. Tahap 1: mount scratch `/dev/vdb`, mount ulang rootfs `/dev/vda` read-only sebagai lower, overlayfs ke `/newroot`, bind `/scratch/docker` ke `/var/lib/docker` (overlay2 tidak bisa di atas overlayfs), `pivot_root`.
+  2. Tahap 2: mount sistem, `lo` up, `resolv.conf` dari `/proc/net/pnp` (DNS boot arg), jalankan `dockerd`, ambil JIT config lewat vsock port 7000, jalankan `run.sh --jitconfig` sebagai user `runner` dengan `ACTIONS_RUNNER_HOOK_JOB_STARTED`.
+  3. Runner keluar → `reboot` → Firecracker keluar (boot arg `reboot=k`) → agent membersihkan.
+  4. Sebagai PID 1, `sky-guest` memungut semua proses yatim (reaper).
+- **Hook `job-started`** (`image/job-started.sh`): menggagalkan job dari fork kecuali tenant `allow_fork_jobs` (diteruskan lewat boot arg `sky.allow_fork=1`).
+- Perlu dicek ulang di uji e2e: mount ulang `/dev/vda` saat ia sudah menjadi root, perilaku exit code hook job-started pada runner yang dipin, dan apakah xattr/file capability (misalnya `ping`) bertahan lewat `mkfs.ext4 -d`.
 
 ## 11. Image builder (tanpa Docker socket)
 
-`docker compose --profile build run --rm image-builder` menjalankan image yang **dibangun oleh** `docker compose build`. Rootfs dibuat sebagai stage Dockerfile (`FROM ubuntu:24.04` + instal paket), lalu stage berikutnya menyalin filesystem stage itu dan membuat image ext4 dengan `mkfs.ext4 -d <dir>` (tanpa mount, tanpa privileged). Container image-builder hanya menyalin artefak ke volume `images`. Kernel dibangun di stage terpisah dari tarball yang di-checksum.
+`image/Dockerfile`, dijalankan lewat profile Compose `build`:
 
-Docker build sudah tersedia di host karena Compose dipakai, jadi tidak perlu Docker socket di dalam container mana pun.
+```bash
+docker compose --profile build run --rm image-builder      # build (bila belum ada) + pasang
+docker compose --profile build build image-builder          # rebuild setelah mengubah image/
+```
+
+| Stage | Isi |
+|---|---|
+| `guest-init` | build `sky-guest` statis |
+| `kernel` | unduh Linux 6.1.y + checksum, config Firecracker + fragment, `make vmlinux` |
+| `rootfs` | Ubuntu 24.04 + paket + runner + `sky-guest` + hook + software-list |
+| `ext4` | `mkfs.ext4 -d` (tanpa mount, tanpa privileged), `e2fsck`, `resize2fs -M`, mode 0444 |
+| `image-builder` | busybox yang menyalin artefak ke `${SKY_STATE_DIR}/images` secara atomik, menyimpan `*.prev` |
+
+Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container yang me-mount `docker.sock`. Container `image-builder` berjalan tanpa jaringan dan hanya menyalin file.
 
 ## 12. Reconciler
 
@@ -329,7 +348,7 @@ sky-runner/
 │   ├── agentapi/          # API controller <-> agent
 │   ├── agent/             # loop claim/heartbeat + lifecycle VM (agent)
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
-│   └── web/               # dashboard HTML (fase 3)
+│   └── web/               # /metrics (format Prometheus) + dashboard HTML
 ├── image/                 # Dockerfile image-builder, kernel config, packages.txt
 ├── config/labels.yaml
 ├── deploy/

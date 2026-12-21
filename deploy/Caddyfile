@@ -12,7 +12,8 @@
 		X-Content-Type-Options nosniff
 		-Server
 	}
-	# /healthz dan /readyz hanya untuk healthcheck internal.
+	# /healthz, /readyz, /metrics hanya untuk jaringan internal Compose.
+	# /dashboard dilindungi Basic Auth oleh controller sendiri.
 	@internal path /healthz /readyz /metrics
 	respond @internal 404
 	reverse_proxy controller:8080

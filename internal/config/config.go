@@ -30,6 +30,8 @@ type Controller struct {
 	GitHubAPIVersion string
 	WebhookSecret    Secret
 	AppPrivateKey    Secret // PEM
+	// DashboardPassword kosong bila file tidak ada: dashboard dimatikan.
+	DashboardPassword Secret
 }
 
 // LoadController membaca env. Secret dibaca dari file (*_FILE), bukan env,
@@ -69,8 +71,16 @@ func LoadController() (*Controller, error) {
 	if c.AppPrivateKey, err = ReadSecretFile(env("SKY_APP_PRIVATE_KEY_FILE", "/run/secrets/github_app_private_key")); err != nil {
 		errs = append(errs, err)
 	}
+	// Dashboard opsional: file tidak ada atau kosong = dashboard mati.
+	if p := env("SKY_DASHBOARD_PASSWORD_FILE", "/run/secrets/dashboard_password"); fileNonEmpty(p) {
+		if c.DashboardPassword, err = ReadSecretFile(p); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return c, errors.Join(errs...)
 }
+
+func fileNonEmpty(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Size() > 0 }
 
 // ReadSecretFile membaca secret dan menolak file yang bisa dibaca "other"
 // (mode xx4/xx6/xx7). Secret yang world-readable dianggap salah konfigurasi.

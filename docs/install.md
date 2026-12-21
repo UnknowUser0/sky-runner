@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: **tahap 3**. Bagian control plane (Caddy, controller, Postgres) dan GitHub App sudah bisa diikuti. Bagian host agent dan image builder dilengkapi di tahap 4 dan 5.
+Status: lengkap untuk semua komponen, tetapi alur host agent + guest image **belum diuji di mesin KVM nyata**. Laporkan langkah yang tidak cocok lewat issue.
 
 ## 1. Prasyarat
 
@@ -111,15 +111,28 @@ docker compose ps                # semua service healthy
 docker compose logs -f controller
 ```
 
+Cek konfigurasi dari sisi controller:
+
+```bash
+docker compose exec controller /sky-runner doctor
+```
+
+`doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
+
+Dashboard: `https://<SKY_DOMAIN>/dashboard` (user `admin`, password: `sudo cat secrets/dashboard_password`). Dashboard hanya-baca. Untuk mematikannya, kosongkan file itu (`sudo truncate -s 0 secrets/dashboard_password`) lalu `docker compose up -d controller`; `/dashboard` akan menjawab 404.
+
 Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`.
 
 ## 5b. Pasang host agent
 
-Base image VM dibuat sekali (tahap 5, menyusul):
+Base image VM (kernel + rootfs) dibuat sekali. Build pertama mengompilasi kernel, jadi butuh waktu (bergantung CPU, umumnya belasan sampai puluhan menit) dan beberapa GB ruang untuk cache build Docker:
 
 ```bash
 docker compose --profile build run --rm image-builder
+ls -lh /var/lib/sky-runner/images        # vmlinux, rootfs.ext4, software-list.txt
 ```
+
+Rebuild (misalnya setelah mengubah `image/packages.txt` atau menaikkan versi runner): `docker compose --profile build build image-builder` lalu jalankan perintah di atas lagi. Rollback base image: salin `*.prev` menimpa file aktif; VM baru memakai versi itu.
 
 Lalu pasang agent sebagai systemd service. Skrip ini menjalankan preflight, mengunduh Firecracker + jailer (versi dipin, checksum diverifikasi), membangun `sky-agent` lewat `docker build` (tanpa Docker socket di container), memasang unit systemd, dan mendaftarkan host ke controller dengan token sekali pakai:
 

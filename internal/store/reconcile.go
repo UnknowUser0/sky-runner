@@ -57,6 +57,23 @@ func (s *Store) MarkUnhealthyHosts(ctx context.Context, after time.Duration) (in
 	return n, err
 }
 
+// RequeueOrphanedRequests mengembalikan request ke antrean bila VM-nya sudah
+// berhenti (gagal boot, idle timeout, host mati/dicabut) tetapi job di GitHub
+// belum pernah mulai. Tanpa ini job tetap "queued" di GitHub sampai GitHub
+// sendiri membatalkannya. Dibatasi MaxAttempts supaya kegagalan berulang
+// (mis. image rusak) tidak membuat VM tanpa henti.
+func (s *Store) RequeueOrphanedRequests(ctx context.Context) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE vm_requests r SET claimed_by_host = NULL, lease_expires_at = NULL, updated_at = now(),
+		  status = CASE WHEN r.attempts >= $1 THEN 'expired' ELSE 'pending' END
+		FROM jobs j
+		WHERE j.id = r.job_id AND r.status = 'fulfilled' AND j.status = 'queued'
+		  AND NOT EXISTS (
+		    SELECT 1 FROM vms v WHERE v.request_id = r.id
+		      AND v.status IN ('provisioning', 'booting', 'ready', 'running'))`, MaxAttempts)
+	return tag.RowsAffected(), err
+}
+
 // StopStaleVMs meminta penghentian VM yang macet: boot terlalu lama, idle tanpa
 // job, atau job melewati timeout tenant. Agent mengeksekusinya lewat heartbeat.
 func (s *Store) StopStaleVMs(ctx context.Context, bootTimeout, idleTimeout time.Duration) (int64, error) {

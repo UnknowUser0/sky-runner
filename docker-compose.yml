@@ -1,7 +1,7 @@
 # sky-runner: control plane (Caddy + controller + Postgres).
 # Host agent TIDAK ada di sini; ia berjalan sebagai systemd service di host
-# (scripts/install-agent.sh, ADR-0003). Profile "build" (image-builder) dan
-# "monitoring" (Prometheus + Grafana) ditambahkan di tahap 5 dan 6.
+# (scripts/install-agent.sh, ADR-0003). Profile "build" berisi image-builder
+# (kernel + rootfs guest). Profile "monitoring" berisi Prometheus + Grafana.
 #
 # Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
 
@@ -45,7 +45,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
       SKY_DB_HOST: postgres:5432
       SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
-    secrets: [controller_db_password, webhook_secret, github_app_private_key]
+    # dashboard_password opsional: tanpa isi, /dashboard mati (404).
+    secrets: [controller_db_password, webhook_secret, github_app_private_key, dashboard_password]
     volumes:
       - ./config/labels.yaml:/etc/sky-runner/labels.yaml:ro
     depends_on:
@@ -91,6 +92,73 @@ services:
       timeout: 5s
       retries: 5
 
+  # Sekali jalan: docker compose --profile build run --rm image-builder
+  # Rebuild (mis. update runner): docker compose --profile build build image-builder
+  image-builder:
+    profiles: [build]
+    build:
+      context: .
+      dockerfile: image/Dockerfile
+      target: image-builder
+    image: sky-runner/image-builder:${SKY_VERSION:-dev}
+    volumes:
+      # Path host yang dibaca agent; harus sama dengan SKY_STATE_DIR agent.
+      - ${SKY_STATE_DIR:-/var/lib/sky-runner}/images:/out
+    network_mode: none # hanya menyalin artefak, tidak butuh jaringan
+    restart: "no"      # one-shot, jadi tanpa healthcheck
+
+  # docker compose --profile monitoring up -d
+  # Prometheus hanya di jaringan internal; Grafana hanya di 127.0.0.1:3000
+  # (akses lewat SSH tunnel, lihat docs/operations.md).
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks: [frontend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    secrets: [grafana_admin_password]
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./deploy/monitoring/grafana:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks: [frontend]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
 secrets:
   # Dibuat oleh scripts/init-secrets.sh dengan pemilik uid container masing-masing, mode 0400.
   postgres_password:
@@ -101,11 +169,17 @@ secrets:
     file: ./secrets/webhook_secret
   github_app_private_key:
     file: ./secrets/github_app_private_key
+  dashboard_password:
+    file: ./secrets/dashboard_password
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
 
 volumes:
   pgdata:
   caddy_data:
   caddy_config:
+  prometheus_data:
+  grafana_data:
 
 networks:
   backend:

@@ -1,0 +1,32 @@
+# Paket guest (Ubuntu 24.04). Daftar ini sengaja kecil; ini bukan replika
+# ubuntu-latest (yang berukuran puluhan GB). Tambahkan di sini, satu per baris.
+# Versi terpasang dicatat otomatis di /etc/sky-runner/software-list.txt.
+ca-certificates
+curl
+wget
+git
+git-lfs
+jq
+unzip
+zip
+xz-utils
+zstd
+tar
+gzip
+sudo
+iproute2
+iputils-ping
+dnsutils
+openssh-client
+build-essential
+pkg-config
+python3
+python3-pip
+python3-venv
+docker.io
+docker-buildx
+docker-compose-v2
+iptables
+e2fsprogs
+locales
+tzdata

@@ -1,6 +1,6 @@
 # Security model sky-runner
 
-Status: **draft tahap 1**. Akan direview ulang di tahap 7 setelah uji isolasi nyata di host KVM.
+Status: direview di tahap 7 (2026-12-21) terhadap kode yang ada. Review berikutnya wajib setelah uji isolasi nyata di host KVM (`scripts/verify-isolation.sh`).
 
 ## 1. Asumsi dan penyerang
 
@@ -58,7 +58,7 @@ flowchart TB
 
 | Boundary | Yang melintas | Kontrol |
 |---|---|---|
-| B1: Internet → Caddy/controller | Webhook, API CLI/dashboard | TLS, batas body, rate limit, HMAC, token admin |
+| B1: Internet → Caddy/controller | Webhook, API agent, dashboard | TLS, batas body, rate limit, HMAC (webhook), token host (agent), Basic Auth + CSP (dashboard, hanya-baca). `/metrics`, `/healthz`, `/readyz` diblokir Caddy. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
 | B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
 | B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
 | B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |
@@ -116,7 +116,7 @@ Default-deny untuk semua tujuan non-publik:
 - Spoofing: aturan memastikan paket dari veth VM memakai alamat sumber milik VM itu.
 - IPv6 guest dimatikan di v1.
 
-Risiko tersisa yang jujur: egress publik terbuka berarti job bisa mengirim data keluar (exfiltrasi) atau dipakai untuk penyalahgunaan (spam, scan, crypto mining). Itu sama dengan runner GitHub-hosted. Mitigasi: kuota menit, batas bandwidth per VM via `tc` (tahap 7, opsional), dan log koneksi per VM (opsional).
+Risiko tersisa yang jujur: egress publik terbuka berarti job bisa mengirim data keluar (exfiltrasi) atau dipakai untuk penyalahgunaan (spam, scan, crypto mining). Itu sama dengan runner GitHub-hosted. Mitigasi: kuota menit, batas bandwidth per VM via `tc` (belum ada, kandidat setelah v1), dan log koneksi per VM (opsional).
 
 ## 7. Kebijakan fork PR (repo publik)
 
@@ -143,6 +143,9 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | VM menyerang host/LAN/metadata | nftables default-deny | Salah konfigurasi allowlist oleh operator |
 | Data tersisa antar-job | Scratch disk baru per job, rootfs read-only, file dihapus | Data di file sparse yang dihapus bisa tersisa di blok disk host; hanya terbaca oleh root host. Enkripsi disk host disarankan |
 | DoS kapasitas oleh satu tenant | Kuota paralel/harian/menit, cgroup, timeout | Bandwidth belum dibatasi di v1 |
+| Job membanjiri serial console untuk memenuhi disk host | Log konsol per VM dibatasi 16 MiB di agent, dihapus setelah 7 hari (tmpfiles) | Tidak ada |
+| Tebak password dashboard | Basic Auth dengan perbandingan waktu-konstan, rate limit 120/menit per IP, password acak 40 karakter dari `init-secrets.sh`, dashboard hanya-baca | Kalau password bocor, penyerang melihat nama repo, tenant, dan host (tanpa secret). Dashboard bisa dimatikan |
+| Penyalahgunaan setelah host dicabut | `sky hosts revoke` menolak token host, menandai VM-nya gagal, dan mengantrekan ulang request yang belum mulai | VM yang sudah berjalan di host itu tetap hidup sampai agent dihentikan; hentikan service di host tersebut |
 | Side-channel CPU (Spectre-class) | Disarankan: kernel host dengan mitigasi aktif, SMT dimatikan untuk multi-tenant tidak tepercaya (lihat [prod-host-setup Firecracker](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md)) | Mitigasi penuh mengurangi performa; keputusan operator |
 | Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |
 | Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant. Ini titik paling sensitif |

@@ -179,3 +179,19 @@ func (c *Client) asInstallation(ctx context.Context, installationID int64, metho
 	}
 	return c.do(ctx, "Bearer "+tok, method, path, body, want, out)
 }
+
+// AppInfo memanggil GET /app dengan JWT: memastikan App ID dan private key cocok.
+func (c *Client) AppInfo(ctx context.Context) (slug string, installations int, err error) {
+	jwt, err := c.appJWT()
+	if err != nil {
+		return "", 0, err
+	}
+	var out struct {
+		Slug               string `json:"slug"`
+		InstallationsCount int    `json:"installations_count"`
+	}
+	if err := c.do(ctx, "Bearer "+jwt, http.MethodGet, "/app", nil, http.StatusOK, &out); err != nil {
+		return "", 0, err
+	}
+	return out.Slug, out.InstallationsCount, nil
+}

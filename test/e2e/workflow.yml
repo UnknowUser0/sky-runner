@@ -1,0 +1,28 @@
+# Workflow uji e2e sky-runner. Salin ke .github/workflows/ di repo UJI (bukan repo
+# sky-runner ini), di repo yang App sky-runner-nya terpasang. Hanya manual
+# (workflow_dispatch), jadi tidak berjalan otomatis dan tidak memakai menit
+# GitHub-hosted: job berjalan di sky-runner.
+name: sky-runner-e2e
+on: workflow_dispatch
+concurrency:
+  group: sky-runner-e2e
+  cancel-in-progress: true
+jobs:
+  e2e:
+    runs-on: sky-runner-medium
+    timeout-minutes: 20
+    steps:
+      - name: Info VM
+        run: |
+          nproc; free -m; df -h /; uname -r
+          cat /etc/sky-runner/software-list.txt | head -5
+      - name: Docker build dan run di dalam VM
+        run: |
+          mkdir -p /tmp/app && cd /tmp/app
+          printf 'FROM busybox:1.38.0\nCMD ["echo","halo dari container di dalam microVM"]\n' > Dockerfile
+          docker build -t e2e-app .
+          docker run --rm e2e-app
+      - name: Uji isolasi
+        run: |
+          curl -fsSL -o verify.sh https://raw.githubusercontent.com/UnknowUser0/sky-runner/main/scripts/verify-isolation.sh
+          bash verify.sh
