@@ -2,6 +2,7 @@
 # Membuat file secret untuk docker-compose.yml dengan pemilik dan mode yang benar.
 #
 #   sudo ./scripts/init-secrets.sh /path/ke/github-app.private-key.pem
+#   sudo SKY_SECRETS_DIR=/etc/sky-runner/secrets ./scripts/init-secrets.sh app.pem   # mis. untuk Dokploy
 #
 # - postgres_password dan controller_db_password berisi nilai yang SAMA, tetapi
 #   dimiliki uid berbeda (postgres = 999, controller = 65532) supaya masing-masing
@@ -17,7 +18,8 @@ CONTROLLER_UID=65532
 GRAFANA_UID=472    # user "grafana" di image grafana/grafana (perlu dicek ulang bila ganti image)
 
 cd "$(dirname "$0")/.."
-SECRETS_DIR="$PWD/secrets"
+SECRETS_DIR=${SKY_SECRETS_DIR:-$PWD/secrets}
+case "$SECRETS_DIR" in /*) ;; *) SECRETS_DIR="$PWD/$SECRETS_DIR" ;; esac
 
 if [[ $EUID -ne 0 ]]; then
   echo "Jalankan dengan sudo: pemilik file harus diubah ke uid container." >&2
@@ -73,5 +75,5 @@ if [[ $new_webhook -eq 1 ]]; then
   echo "Webhook secret baru dibuat. Tempel nilai ini ke GitHub App > Webhook secret:"
   echo "  sudo cat $SECRETS_DIR/webhook_secret"
 fi
-echo "Password dashboard (user admin): sudo cat $SECRETS_DIR/dashboard_password"
+echo "Password konsol web: sudo cat $SECRETS_DIR/dashboard_password"
 echo "Setelah ini, hapus salinan .pem yang kamu unduh dari GitHub."

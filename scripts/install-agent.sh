@@ -4,12 +4,20 @@
 # plane (diverifikasi sha256). Base image VM diunduh sky-agent sendiri saat start,
 # dari rilis yang versinya ditentukan control plane, dan hanya sekali per versi.
 #
+# Pemasangan baru: salin perintah dari konsol web (Host > Tambah host), bentuknya
+#   curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- \
+#     --controller https://runner.contoh.com --join srj_...
+# Dari clone repo juga bisa:
 #   sudo ./scripts/install-agent.sh --controller https://runner.contoh.com --join srj_...
-#   sudo ./scripts/install-agent.sh            # upgrade agent (host sudah terdaftar)
-#   sudo ./scripts/install-agent.sh --rollback # kembali ke binary sebelumnya
+# Upgrade agent (host sudah terdaftar; controller diambil dari pendaftaran):
+#   curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash
+# Kembali ke binary sebelumnya:
+#   sudo bash install-agent.sh --rollback
 #
-# Opsi: --controller URL (default: dari pendaftaran sebelumnya, atau https://$SKY_DOMAIN di .env)
-#       --name host-1 (default: hostname)
+# Opsi: --controller URL   alamat control plane (default: dari pendaftaran sebelumnya)
+#       --join TOKEN       join token sekali pakai (hanya untuk host baru)
+#       --name host-1      nama host (default: hostname)
+#       --allow-http       izinkan controller http:// (hanya untuk uji lokal)
 set -euo pipefail
 
 FC_VERSION=v1.18.0   # dipin; ganti bersama pengujian e2e (docs/operations.md)
@@ -18,17 +26,38 @@ ETC_DIR=/etc/sky-runner
 STATE_DIR=/var/lib/sky-runner
 UNIT=/etc/systemd/system/sky-agent.service
 
-cd "$(dirname "$0")/.."
-REPO=$PWD
+usage() {
+  cat <<'USAGE'
+Pemasangan baru: salin perintah dari konsol web control plane (Host > Tambah host).
+Upgrade:  curl -fsSL https://<control-plane>/install/agent.sh | sudo bash
+Rollback: sudo bash install-agent.sh --rollback
+Opsi: --controller URL, --join TOKEN, --name NAMA, --allow-http (uji lokal), --rollback
+USAGE
+}
 
-JOIN=; CONTROLLER=; NAME=$(hostname); ROLLBACK=0
+# Seluruh isi ada di dalam main() dan baru dijalankan di baris terakhir. Dengan
+# `curl ... | bash`, bash membaca skrip dari stdin; perintah di tengah jalan
+# (apt-get, sky-agent) yang membaca stdin bisa menelan sisa skrip. Fungsi
+# di-parse utuh dulu, jadi aman. Juga mencegah skrip setengah terunduh dijalankan.
+main() {
+# File pendamping (preflight.sh, unit systemd, contoh agent.env) diambil dari
+# clone repo bila skrip dijalankan dari sana, selain itu diunduh dari control plane.
+REPO=
+src=${BASH_SOURCE[0]:-}
+if [[ -n $src && -f $src ]]; then
+  d=$(cd "$(dirname "$src")/.." && pwd)
+  [[ -f $d/deploy/sky-agent.service && -f $d/scripts/preflight.sh ]] && REPO=$d
+fi
+
+JOIN=; CONTROLLER=; NAME=$(hostname); ROLLBACK=0; ALLOW_HTTP=${SKY_ALLOW_HTTP:-0}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --join) JOIN=${2:-}; shift 2 ;;
     --controller) CONTROLLER=${2:-}; shift 2 ;;
     --name) NAME=${2:-}; shift 2 ;;
     --rollback) ROLLBACK=1; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --allow-http) ALLOW_HTTP=1; shift ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "argumen tidak dikenal: $1" >&2; exit 2 ;;
   esac
 done
@@ -73,11 +102,47 @@ if (( ${#need[@]} > 0 )); then
 fi
 modprobe tun 2>/dev/null || true
 
-echo "== preflight (agent)"
-bash "$REPO/scripts/preflight.sh" --role agent
-
 WORK=$(mktemp -d /tmp/sky-agent-install.XXXXXX)
 trap 'rm -rf -- "${WORK:?}"' EXIT   # :? menolak menghapus bila variabel kosong
+
+# --- controller dan token untuk unduhan -------------------------------------------
+CRED="$STATE_DIR/agent/credentials.json"
+if [[ -f $CRED ]]; then
+  [[ -n $CONTROLLER ]] || CONTROLLER=$(sed -n 's/.*"controller_url": *"\([^"]*\)".*/\1/p' "$CRED")
+  TOKEN=$(sed -n 's/.*"host_token": *"\([^"]*\)".*/\1/p' "$CRED")
+else
+  if [[ -z $JOIN ]]; then
+    echo "Host belum terdaftar. Salin perintah pemasangan dari konsol web control plane (Host > Tambah host)." >&2
+    exit 1
+  fi
+  TOKEN=$JOIN
+fi
+if [[ -z $CONTROLLER ]]; then echo "isi --controller https://<alamat-control-plane>" >&2; exit 1; fi
+CONTROLLER=${CONTROLLER%/}
+case "$CONTROLLER" in
+  https://*) ;;
+  http://*)
+    if [[ $ALLOW_HTTP != 1 ]]; then
+      echo "--controller harus https:// (token dikirim lewat koneksi ini). Untuk uji lokal: --allow-http" >&2; exit 1
+    fi
+    echo "PERINGATAN: controller http://, token dikirim tanpa TLS (hanya untuk uji lokal)." >&2 ;;
+  *) echo "--controller harus diawali https://" >&2; exit 1 ;;
+esac
+if [[ -z $TOKEN ]]; then echo "token host tidak terbaca dari $CRED" >&2; exit 1; fi
+# Token lewat file header (curl -H @file), bukan argumen: argumen terlihat di ps.
+( umask 077; printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth" )
+
+# File pendamping dari control plane (versinya sama dengan controller).
+if [[ -z $REPO ]]; then
+  REPO=$WORK/repo
+  mkdir -p "$REPO/scripts" "$REPO/deploy"
+  for f in preflight.sh:scripts/preflight.sh sky-agent.service:deploy/sky-agent.service agent.env.example:deploy/agent.env.example; do
+    curl -fsS --retry 3 "$CONTROLLER/install/${f%%:*}" -o "$REPO/${f#*:}"
+  done
+fi
+
+echo "== preflight (agent)"
+bash "$REPO/scripts/preflight.sh" --role agent
 
 echo "== Firecracker $FC_VERSION"
 url="https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-x86_64.tgz"
@@ -97,30 +162,6 @@ jl_bin=$(find "$WORK/fc" -type f -name "jailer-$FC_VERSION-x86_64" | head -1)
 if [[ -z $fc_bin || -z $jl_bin ]]; then echo "binary firecracker/jailer tidak ditemukan di tarball" >&2; exit 1; fi
 install_bin "$fc_bin" firecracker
 install_bin "$jl_bin" jailer
-
-# --- controller dan token untuk unduhan -------------------------------------------
-CRED="$STATE_DIR/agent/credentials.json"
-if [[ -f $CRED ]]; then
-  [[ -n $CONTROLLER ]] || CONTROLLER=$(sed -n 's/.*"controller_url": *"\([^"]*\)".*/\1/p' "$CRED")
-  TOKEN=$(sed -n 's/.*"host_token": *"\([^"]*\)".*/\1/p' "$CRED")
-else
-  if [[ -z $JOIN ]]; then
-    echo "Host belum terdaftar. Buat token di control plane: docker compose exec controller /sky-runner host join-token" >&2
-    echo "lalu jalankan: sudo $0 --controller https://<domain-control-plane> --join <token>" >&2
-    exit 1
-  fi
-  TOKEN=$JOIN
-fi
-if [[ -z $CONTROLLER ]]; then
-  domain=$(sed -n 's/^SKY_DOMAIN=//p' "$REPO/.env" 2>/dev/null | tr -d '"' | head -1)
-  if [[ -z $domain ]]; then echo "isi --controller https://<domain-control-plane>" >&2; exit 1; fi
-  CONTROLLER="https://$domain"
-fi
-CONTROLLER=${CONTROLLER%/}
-case "$CONTROLLER" in https://*) ;; *) echo "--controller harus https:// (token dikirim lewat koneksi ini)" >&2; exit 1 ;; esac
-if [[ -z $TOKEN ]]; then echo "token host tidak terbaca dari $CRED" >&2; exit 1; fi
-# Token lewat file header (curl -H @file), bukan argumen: argumen terlihat di ps.
-( umask 077; printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth" )
 
 echo "== artefak dari $CONTROLLER"
 curl -fsS --retry 3 -H @"$WORK/auth" "$CONTROLLER/agent/v1/artifacts" -o "$WORK/manifest.json"
@@ -169,7 +210,7 @@ if [[ ! -f $CRED ]]; then
   # shellcheck disable=SC1091
   . "$ETC_DIR/agent.env"
   set +a
-  "$BIN_DIR/sky-agent" register --controller "$CONTROLLER" --join "$JOIN" --name "$NAME"
+  SKY_ALLOW_HTTP=$ALLOW_HTTP "$BIN_DIR/sky-agent" register --controller "$CONTROLLER" --join "$JOIN" --name "$NAME"
 fi
 
 systemctl enable sky-agent >/dev/null
@@ -178,3 +219,7 @@ sleep 2
 systemctl --no-pager --lines=5 status sky-agent || true
 echo "Selesai. Saat start pertama agent mengunduh base image VM (beberapa ratus MB sampai GB);"
 echo "job baru diambil setelah unduhan selesai. Log: journalctl -u sky-agent -f"
+echo "Status agent juga terlihat di konsol web control plane, halaman Host."
+}
+
+main "$@"

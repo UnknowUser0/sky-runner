@@ -18,7 +18,7 @@ sky doctor        # secret, labels, database, migrasi, host aktif, GitHub App
 docker compose ps # semua service harus healthy
 ```
 
-Konsol web ada di `https://<SKY_DOMAIN>/` (password di `secrets/dashboard_password`): ringkasan, job, host (tambah/cabut), dan kuota tenant. Sesi login berlaku 12 jam; mengganti password membatalkan semua sesi.
+Konsol web ada di alamat `SKY_PUBLIC_URL` (password di `secrets/dashboard_password`): ringkasan, job, host (tambah lewat modal perintah sekali jalan, cabut), dan kuota tenant. Sesi login berlaku 12 jam; mengganti password membatalkan semua sesi.
 
 ### 1.2 Prometheus dan Grafana
 
@@ -59,7 +59,7 @@ groups:
 | Sumber | Perintah |
 |---|---|
 | Controller | `docker compose logs -f controller` (JSON; secret tidak pernah ditulis) |
-| Caddy | `docker compose logs -f caddy` |
+| Reverse proxy | log proxy milikmu (nginx: `/var/log/nginx/`, Dokploy: log Traefik di UI) |
 | Host agent | `journalctl -u sky-agent -f` di host agent |
 | Konsol VM | `/var/lib/sky-runner/logs/<vm-id>.log` di host agent, maksimal 16 MiB per VM, dihapus otomatis setelah 7 hari |
 | Riwayat satu job | `sky logs <job-id>` (id job dari `sky jobs`) |
@@ -71,7 +71,7 @@ Yang perlu di-backup:
 
 1. **Database Postgres** (volume `pgdata`): tenant, kuota, host, riwayat job.
 2. **Direktori `secrets/`** dan file `.env`, `config/labels.yaml`. Simpan terenkripsi, terpisah dari backup database.
-3. Tidak perlu backup: `/var/lib/sky-runner/images` (bisa dibangun ulang), `jailer/` dan `logs/` (sementara), volume Caddy (sertifikat diterbitkan ulang otomatis, tapi perhatikan rate limit Let's Encrypt bila sering restore).
+3. Tidak perlu backup: `/var/lib/sky-runner/images` (bisa dibangun ulang), `jailer/` dan `logs/` (sementara). Sertifikat TLS milik reverse proxy-mu; backup mengikuti proxy itu.
 
 Backup database harian, misalnya lewat cron di host controller:
 
@@ -106,6 +106,8 @@ git fetch --tags && git checkout v<versi-baru>
 sudo ./scripts/install-controller.sh    # pull image controller versi itu
 ```
 
+Dokploy: backup database dulu (`docker exec <container-postgres> pg_dump ...`), ubah `SKY_VERSION` di tab Environment, lalu Deploy.
+
 Migrasi database berjalan otomatis saat controller start dan **hanya maju**. Controller memakai advisory lock, jadi aman bila ter-restart di tengah migrasi.
 
 ### 3.2 Host agent
@@ -115,8 +117,7 @@ Upgrade agent menghentikan semua VM di host itu (job yang sedang berjalan gagal)
 ```bash
 # opsional: kosongkan host dulu. Cabut host tidak bisa dibatalkan, jadi lebih
 # aman tunggu sampai `sky hosts` menunjukkan 0 VM di host itu.
-git pull
-sudo ./scripts/install-agent.sh
+curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh | sudo bash   # skrip versi controller
 journalctl -u sky-agent -n 50
 sudo ./scripts/check-host-clean.sh   # setelah semua VM selesai
 ```
@@ -125,14 +126,14 @@ sudo ./scripts/check-host-clean.sh   # setelah semua VM selesai
 
 Versi base image ikut versi rilis controller (atau `SKY_BASE_IMAGE_VERSION` bila diisi). Setiap host agent mengecek versi itu tiap 10 menit, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/.version`.
 
-Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-mesin-tanpa-kvm).
+Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-docker-compose-tanpa-kvm).
 
 ## 4. Rollback
 
 | Komponen | Cara rollback |
 |---|---|
-| Controller | `git checkout <versi-lama>`, set `SKY_VERSION` lama, `docker compose build controller && docker compose up -d`. **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
-| Host agent | `sudo ./scripts/install-agent.sh --rollback` (memakai binary `.prev` dari install sebelumnya). |
+| Controller | set `SKY_VERSION` lama di `.env` (Dokploy: tab Environment), lalu `docker compose pull controller && docker compose up -d controller` (Dokploy: Deploy). **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
+| Host agent | `curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh \| sudo bash -s -- --rollback` (memakai binary `.prev` dari install sebelumnya). |
 | Base image | set `SKY_BASE_IMAGE_VERSION` ke versi lama di `.env` control plane, lalu `docker compose up -d controller`; agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
 | Label | edit `config/labels.yaml`, lalu `docker compose kill -s HUP controller`. |
 
@@ -177,14 +178,14 @@ Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart control
 | Private key GitHub App | Di GitHub App, **Generate a private key** baru. `sudo ./scripts/init-secrets.sh /path/baru.pem`, `docker compose restart controller`, `sky doctor` harus PASS, lalu hapus key lama di halaman App dan file `.pem` yang diunduh. |
 | Password database | `docker compose exec postgres psql -U skyrunner -c "ALTER USER skyrunner PASSWORD '<baru>'"`, tulis nilai yang sama ke `secrets/postgres_password` dan `secrets/controller_db_password` (pemilik dan mode seperti `init-secrets.sh`), lalu `docker compose up -d --force-recreate postgres controller`. |
 | Password konsol web / Grafana | Tulis nilai baru ke file secret-nya, restart controller / Grafana. Password Grafana yang sudah tersimpan di volume diubah lewat UI Grafana, karena variabel `__FILE` hanya dipakai saat database Grafana pertama dibuat. |
-| Token host agent | `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang: `sudo ./scripts/install-agent.sh --join "$(sky host join-token)" --controller https://<domain>`. |
+| Token host agent | `sky hosts revoke <nama>`, lalu di host itu hapus `/var/lib/sky-runner/agent/credentials.json` dan daftar ulang dengan perintah dari konsol (Host → Tambah host). |
 
 ## 7. Runbook gangguan
 
 ### Job tetap "Queued" di GitHub
 
 1. `sky jobs --limit 20`: apakah job itu ada?
-   - **Tidak ada:** webhook tidak sampai. Cek GitHub App → Advanced → Recent Deliveries. `401` = webhook secret beda; `404`/timeout = DNS, TLS, atau Caddy. Label job harus diawali `sky-runner` dan ada di `config/labels.yaml`.
+   - **Tidak ada:** webhook tidak sampai. Cek GitHub App → Advanced → Recent Deliveries. `401` = webhook secret beda; `404`/`502`/timeout = DNS, TLS, atau reverse proxy tidak menjangkau controller (`curl http://127.0.0.1:8080/healthz` di host control plane). Label job harus diawali `sky-runner` dan ada di `config/labels.yaml`.
    - **Status `rejected`:** kolom keterangan berisi alasannya (kuota, tenant ditangguhkan, label tidak dikenal, job dari fork).
    - **Status `queued` dengan VM:** lihat `sky logs <job-id>`.
 2. `sky status`: ada host aktif dan vCPU kosong? Bila tidak, lihat bagian kapasitas.
@@ -244,7 +245,7 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 1. `go vet ./...`, `go test -race -p 1 ./...` dengan `SKY_TEST_DATABASE_URL` (Postgres versi yang sama dengan `docker-compose.yml`), `shellcheck`, `hadolint`, `docker compose --profile build --profile monitoring config -q`.
 2. Uji e2e manual di host KVM nyata ([test/e2e](../test/e2e/README.md)): small, medium, large; job dengan `docker run`; job dibatalkan di tengah; agent di-restart saat job berjalan.
 3. `scripts/verify-isolation.sh` lulus di dalam job, dan `scripts/check-host-clean.sh` bersih setelah semua VM selesai.
-4. Cek ulang versi yang dipin: image Postgres, Caddy, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
+4. Cek ulang versi yang dipin: image Postgres, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
 7. Naikkan `SKY_VERSION` di `.env.example`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `release` membangun image controller (GHCR), `sky-agent`, dan base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation), lalu membuat GitHub Release. Host agent mengunduh base image langsung dari rilis ini. Build kernel di runner GitHub butuh waktu; batas job 120 menit.

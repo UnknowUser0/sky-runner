@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -27,6 +28,7 @@ type Admin interface {
 	Reader
 	JobDetail(ctx context.Context, jobID int64) (*store.JobRow, []store.VMEvent, error)
 	CreateJoinToken(ctx context.Context, ttl time.Duration) (string, error)
+	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
 	RevokeHost(ctx context.Context, hostID string) error
 	UpdateTenant(ctx context.Context, installation int64, u store.TenantUpdate) error
 }
@@ -163,6 +165,7 @@ var pages = func() map[string]*template.Template {
 const (
 	cookieName = "sky_session"
 	sessionTTL = 12 * time.Hour
+	joinTTL    = time.Hour // masa berlaku join token dari konsol
 )
 
 // Console adalah web control plane: login dengan password admin, lalu halaman
@@ -177,7 +180,10 @@ type Console struct {
 	LoginLimit func(http.Handler) http.Handler
 	// Updates memberi status pemeriksaan rilis terbaru; nil = cek update mati.
 	Updates func() update.Status
-	now     func() time.Time
+	// PublicURL: alamat control plane di balik reverse proxy (SKY_PUBLIC_URL),
+	// mis. https://runner.contoh.com. Kosong = dari header Host/X-Forwarded-Proto.
+	PublicURL string
+	now       func() time.Time
 }
 
 // Register memasang semua route konsol di mux.
@@ -196,6 +202,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("GET /jobs/{id}", c.page(c.job))
 	mux.Handle("GET /hosts", c.page(c.hosts))
 	mux.Handle("POST /hosts/new", c.action(c.hostNew))
+	mux.Handle("GET /join-status/{id}", c.enabled(http.HandlerFunc(c.joinStatus)))
 	mux.Handle("GET /hosts/{id}/revoke", c.page(c.hostRevokeConfirm))
 	mux.Handle("POST /hosts/{id}/revoke", c.action(c.hostRevoke))
 	mux.Handle("GET /tenants", c.page(c.tenants))
@@ -259,14 +266,40 @@ func (c *Console) validSession(r *http.Request) bool {
 	return err == nil && c.clock().Unix() < n
 }
 
-func setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+func (c *Console) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		// Di balik Caddy koneksinya TLS; r.TLS nil di controller. Secure tetap
+		// TLS diakhiri reverse proxy, jadi r.TLS nil di controller. Secure tetap
 		// dipasang kecuali akses langsung http ke localhost (pengembangan).
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || !isLocal(r.Host),
+		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" ||
+			strings.HasPrefix(c.PublicURL, "https://") || !isLocal(r.Host),
 	})
+}
+
+// baseURL: alamat control plane untuk perintah pemasangan agent.
+func (c *Console) baseURL(r *http.Request) (string, error) {
+	if c.PublicURL != "" {
+		return c.PublicURL, nil
+	}
+	scheme := "https"
+	if r.Header.Get("X-Forwarded-Proto") == "http" || (r.TLS == nil && isLocal(r.Host)) {
+		scheme = "http"
+	}
+	if r.Host == "" || strings.Trim(r.Host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") != "" {
+		return "", errors.New("header Host tidak valid; isi SKY_PUBLIC_URL")
+	}
+	return scheme + "://" + r.Host, nil
+}
+
+// installCommand: satu perintah untuk mesin agent. Skrip diunduh dari control
+// plane ini sendiri, jadi versinya sama dengan controller dan tidak perlu clone repo.
+func installCommand(base, token string) string {
+	cmd := "curl -fsSL " + base + "/install/agent.sh | sudo bash -s -- --controller " + base + " --join " + token
+	if strings.HasPrefix(base, "http://") {
+		cmd += " --allow-http" // hanya untuk uji lokal; token lewat koneksi tanpa TLS
+	}
+	return cmd
 }
 
 func isLocal(host string) bool {
@@ -282,7 +315,7 @@ func (c *Console) sameOrigin(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" {
 			u, err := url.Parse(o)
-			if err != nil || u.Host != r.Host {
+			if err != nil || (u.Host != r.Host && u.Host != c.publicHost()) {
 				http.Error(w, "origin ditolak", http.StatusForbidden)
 				return
 			}
@@ -292,6 +325,15 @@ func (c *Console) sameOrigin(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// publicHost: host dari PublicURL. Reverse proxy yang mengganti header Host
+// (mis. nginx tanpa proxy_set_header Host) tetap lolos cek Origin.
+func (c *Console) publicHost() string {
+	if u, err := url.Parse(c.PublicURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "\x00" // tidak pernah sama dengan host Origin
 }
 
 func (c *Console) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +352,7 @@ func (c *Console) login(w http.ResponseWriter, r *http.Request) {
 		c.render(w, "login", view{Title: "Masuk", Error: "Password salah.", Next: r.PostFormValue("next")})
 		return
 	}
-	setCookie(w, r, c.newSession(), int(sessionTTL.Seconds()))
+	c.setCookie(w, r, c.newSession(), int(sessionTTL.Seconds()))
 	next := r.PostFormValue("next")
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
 		next = "/" // hanya path lokal: cegah open redirect
@@ -319,7 +361,7 @@ func (c *Console) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Console) logout(w http.ResponseWriter, r *http.Request) {
-	setCookie(w, r, "", -1)
+	c.setCookie(w, r, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -473,18 +515,57 @@ func (c *Console) hosts(ctx context.Context, r *http.Request) (string, view, err
 }
 
 // hostNew membuat join token dan langsung menampilkannya (sekali; tidak disimpan
-// dalam bentuk asli). Halaman hasil POST tidak di-cache dan tidak bisa di-refresh ulang.
+// dalam bentuk asli). Dari modal (fetch, Accept: application/json) jawabannya JSON
+// berisi perintah pemasangan dan id untuk menanyakan status; tanpa JavaScript
+// jawabannya halaman host_new. Keduanya tidak di-cache.
 func (c *Console) hostNew(w http.ResponseWriter, r *http.Request) {
+	base, err := c.baseURL(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	tok, err := c.A.CreateJoinToken(ctx, time.Hour)
+	tok, err := c.A.CreateJoinToken(ctx, joinTTL)
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
 	c.Log.Info("join token dibuat lewat konsol") // tanpa token
-	d := struct{ Token, Controller string }{tok, "https://" + r.Host}
+	d := struct {
+		ID        string `json:"id"`
+		Command   string `json:"command"`
+		ExpiresIn int    `json:"expires_in"`
+	}{store.JoinTokenID(tok), installCommand(base, tok), int(joinTTL.Seconds())}
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		writeJSON(w, http.StatusOK, d)
+		return
+	}
 	c.render(w, "host_new", view{Title: "Tambah host", Nav: "hosts", Data: d})
+}
+
+// joinStatus: dipanggil modal tiap beberapa detik sampai agent online.
+func (c *Console) joinStatus(w http.ResponseWriter, r *http.Request) {
+	if !c.validSession(r) {
+		http.Error(w, "sesi berakhir, silakan masuk lagi", http.StatusUnauthorized)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	st, err := c.A.JoinTokenStatus(ctx, r.PathValue("id"))
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func (c *Console) hostRevokeConfirm(ctx context.Context, r *http.Request) (string, view, error) {

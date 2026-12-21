@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -576,5 +577,59 @@ func TestArtifacts(t *testing.T) {
 		"host": map[string]any{"name": "host-3", "vcpu_total": 4, "memory_mib_total": 4096, "disk_gib_total": 50}}, 201, nil)
 	if code, _, _ := get("/agent/v1/artifacts", join); code != 401 {
 		t.Fatalf("join token terpakai = %d", code)
+	}
+}
+
+// Modal "Tambah host" di konsol menanyakan status join token sampai agent online.
+func TestJoinTokenStatus(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	state := func(id string) store.JoinStatus {
+		t.Helper()
+		s, err := e.st.JoinTokenStatus(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	join, err := e.st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := store.JoinTokenID(join)
+	if s := state(id); s.State != "waiting" {
+		t.Fatalf("sebelum dipasang: %+v", s)
+	}
+	var reg struct {
+		HostID    string `json:"host_id"`
+		HostToken string `json:"host_token"`
+	}
+	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
+		"host": map[string]any{"name": "host-baru", "vcpu_total": 4, "memory_mib_total": 4096, "disk_gib_total": 50}}, 201, &reg)
+	if s := state(id); s.State != "registered" || s.HostName != "host-baru" {
+		t.Fatalf("setelah register (base image belum siap): %+v", s)
+	}
+	e.call("POST", "/agent/v1/heartbeat", reg.HostToken, map[string]any{"vms": []string{}}, 200, nil)
+	if s := state(id); s.State != "online" {
+		t.Fatalf("setelah heartbeat pertama: %+v", s)
+	}
+	if err := e.st.RevokeHost(ctx, state(id).HostID); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(id); s.State != "revoked" {
+		t.Fatalf("setelah dicabut: %+v", s)
+	}
+
+	old, _ := e.st.CreateJoinToken(ctx, time.Hour)
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE host_join_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = decode($1, 'hex')`, store.JoinTokenID(old)); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(store.JoinTokenID(old)); s.State != "expired" {
+		t.Fatalf("kedaluwarsa: %+v", s)
+	}
+	for _, bad := range []string{"", "zz", strings.Repeat("0", 64)} {
+		if _, err := e.st.JoinTokenStatus(ctx, bad); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%q: %v", bad, err)
+		}
 	}
 }

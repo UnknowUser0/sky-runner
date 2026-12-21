@@ -1,7 +1,10 @@
-# sky-runner: control plane (Caddy + controller + Postgres).
-# Host agent TIDAK ada di sini; ia berjalan sebagai systemd service di host
-# (scripts/install-agent.sh, ADR-0003). Profile "build" berisi image-builder
-# (kernel + rootfs guest). Profile "monitoring" berisi Prometheus + Grafana.
+# sky-runner: control plane (controller + Postgres).
+# TLS dan domain diurus reverse proxy milikmu (nginx, Caddy, Traefik, Dokploy):
+# arahkan ke controller:8080 (jaringan Docker) atau 127.0.0.1:8080 (host).
+# Lihat docs/install.md. Host agent TIDAK ada di sini; ia berjalan sebagai
+# systemd service di mesin ber-KVM (ADR-0003). Profile "build" berisi
+# image-builder (kernel + rootfs guest). Profile "monitoring" berisi Prometheus + Grafana.
+# Membangun image controller sendiri: tambahkan -f docker-compose.build.yml.
 #
 # Aturan keras: tidak ada service yang me-mount /var/run/docker.sock.
 
@@ -30,15 +33,20 @@ services:
       start_period: 20s
 
   controller:
-    build:
-      context: .
-      args:
-        VERSION: ${SKY_VERSION:-dev}
-    # Rilis: di-pull dari GHCR (dibangun CI). Versi "dev": dibangun lokal.
-    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-dev}
+    # Dibangun CI dan di-pull dari GHCR. Tidak ada "build:" di sini supaya
+    # `docker compose up --build` (mis. Dokploy) tetap memakai image rilis.
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:?isi SKY_VERSION di .env}
     restart: unless-stopped
     command: ["serve"]
+    # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host
+    # yang sama. Proxy di jaringan Docker (Dokploy/Traefik) cukup memakai controller:8080.
+    ports:
+      - "${SKY_HTTP_BIND:-127.0.0.1}:${SKY_HTTP_PORT:-8080}:8080"
     environment:
+      # Alamat https control plane seperti dilihat GitHub dan host agent.
+      SKY_PUBLIC_URL: ${SKY_PUBLIC_URL:?isi SKY_PUBLIC_URL di .env, mis. https://runner.contoh.com}
+      # CIDR reverse proxy yang header X-Forwarded-For-nya dipercaya (kosong = jaringan privat).
+      SKY_TRUSTED_PROXIES: ${SKY_TRUSTED_PROXIES:-}
       # Base image VM yang diunduh setiap host agent; kosong = ikut versi rilis controller.
       SKY_BASE_IMAGE_VERSION: ${SKY_BASE_IMAGE_VERSION:-}
       # Cek rilis terbaru di GitHub tiap 6 jam untuk pemberitahuan di konsol; "off" mematikan.
@@ -51,14 +59,15 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
       SKY_DB_HOST: postgres:5432
       SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
-    # dashboard_password opsional: tanpa isi, /dashboard mati (404).
+    # dashboard_password opsional: tanpa isi, konsol web mati (404).
     secrets: [controller_db_password, webhook_secret, github_app_private_key, dashboard_password]
     volumes:
-      - ./config/labels.yaml:/etc/sky-runner/labels.yaml:ro
+      - ${SKY_LABELS_FILE:-./config/labels.yaml}:/etc/sky-runner/labels.yaml:ro
     depends_on:
       postgres:
         condition: service_healthy
-    # backend: ke Postgres (internal). frontend: ke Caddy dan egress ke API GitHub.
+    # backend: ke Postgres (internal). frontend: dari reverse proxy dan egress ke API GitHub.
+    # /metrics ada di port 9100 yang tidak dipublikasikan (hanya untuk Prometheus).
     networks: [backend, frontend]
     read_only: true
     cap_drop: [ALL]
@@ -69,34 +78,6 @@ services:
       timeout: 5s
       retries: 6
       start_period: 15s
-
-  caddy:
-    image: caddy:2.11.9
-    restart: unless-stopped
-    environment:
-      SKY_DOMAIN: ${SKY_DOMAIN:?isi SKY_DOMAIN di .env}
-      ACME_EMAIL: ${ACME_EMAIL:?isi ACME_EMAIL di .env}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      controller:
-        condition: service_healthy
-    networks: [frontend]
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
-    security_opt: ["no-new-privileges:true"]
-    healthcheck:
-      # API admin Caddy hanya listen di localhost container.
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
 
   # Sekali jalan: docker compose --profile build run --rm image-builder
   # Rebuild (mis. update runner): docker compose --profile build build image-builder
@@ -167,23 +148,22 @@ services:
 
 secrets:
   # Dibuat oleh scripts/init-secrets.sh dengan pemilik uid container masing-masing, mode 0400.
+  # SKY_SECRETS_DIR: path absolut bila folder secret di luar repo (mis. Dokploy).
   postgres_password:
-    file: ./secrets/postgres_password
+    file: ${SKY_SECRETS_DIR:-./secrets}/postgres_password
   controller_db_password:
-    file: ./secrets/controller_db_password
+    file: ${SKY_SECRETS_DIR:-./secrets}/controller_db_password
   webhook_secret:
-    file: ./secrets/webhook_secret
+    file: ${SKY_SECRETS_DIR:-./secrets}/webhook_secret
   github_app_private_key:
-    file: ./secrets/github_app_private_key
+    file: ${SKY_SECRETS_DIR:-./secrets}/github_app_private_key
   dashboard_password:
-    file: ./secrets/dashboard_password
+    file: ${SKY_SECRETS_DIR:-./secrets}/dashboard_password
   grafana_admin_password:
-    file: ./secrets/grafana_admin_password
+    file: ${SKY_SECRETS_DIR:-./secrets}/grafana_admin_password
 
 volumes:
   pgdata:
-  caddy_data:
-  caddy_config:
   prometheus_data:
   grafana_data:
 

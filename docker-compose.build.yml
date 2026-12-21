@@ -1,0 +1,9 @@
+# Membangun image controller dari source di mesin ini (bukan pull dari GHCR):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build controller
+# Dipakai scripts/install-controller.sh --build dan pengembangan lokal (SKY_VERSION=dev).
+services:
+  controller:
+    build:
+      context: .
+      args:
+        VERSION: ${SKY_VERSION:-dev}

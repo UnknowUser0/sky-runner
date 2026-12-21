@@ -11,12 +11,13 @@ on:
       - "go.mod"
       - "go.sum"
       - "internal/db/migrations/**"
-      - "internal/web/*.html"
+      - "internal/web/**"
       - "scripts/**"
       - "image/*.sh"
       - "Dockerfile"
       - "image/Dockerfile"
-      - "docker-compose.yml"
+      - "docker-compose*.yml"
+      - ".env.example"
       - "config/**"
       - "deploy/**"
       - ".github/workflows/ci.yml"
@@ -27,12 +28,13 @@ on:
       - "go.mod"
       - "go.sum"
       - "internal/db/migrations/**"
-      - "internal/web/*.html"
+      - "internal/web/**"
       - "scripts/**"
       - "image/*.sh"
       - "Dockerfile"
       - "image/Dockerfile"
-      - "docker-compose.yml"
+      - "docker-compose*.yml"
+      - ".env.example"
       - "config/**"
       - "deploy/**"
       - ".github/workflows/ci.yml"
@@ -79,5 +81,6 @@ jobs:
         run: shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
       - name: compose config
         run: |
-          printf 'SKY_DOMAIN=ci.example\nACME_EMAIL=ci@example.com\nGITHUB_APP_ID=1\n' > .env
+          printf 'SKY_VERSION=dev\nSKY_PUBLIC_URL=https://ci.example\nGITHUB_APP_ID=1\n' > .env
           docker compose --profile build --profile monitoring config -q
+          docker compose -f docker-compose.yml -f docker-compose.build.yml config -q

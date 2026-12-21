@@ -10,14 +10,14 @@ Prinsip desain:
 
 1. **Satu job = satu microVM baru.** Tidak ada reuse VM atau disk writable.
 2. **Batas isolasi = hypervisor (KVM + Firecracker + jailer)**, bukan container.
-3. **Komponen seminimal mungkin.** Go untuk semua service, PostgreSQL untuk state dan antrean, Caddy untuk TLS. Tanpa Redis, Kafka, atau Kubernetes.
+3. **Komponen seminimal mungkin.** Go untuk semua service, PostgreSQL untuk state dan antrean. TLS diserahkan ke reverse proxy yang sudah dipakai operator (ADR-0005). Tanpa Redis, Kafka, atau Kubernetes.
 4. **Secret GitHub App hanya hidup di controller.** Host agent dan VM tidak pernah memegangnya.
 
 ## 2. Komponen
 
 ```mermaid
 flowchart LR
-  GH[GitHub] -- webhook workflow_job --> C[Caddy :443]
+  GH[GitHub] -- webhook workflow_job --> C[reverse proxy TLS<br/>milik operator]
   C --> CT[controller<br/>Go]
   CT <--> PG[(PostgreSQL)]
   CT -- REST API GitHub<br/>installation token --> GH
@@ -26,13 +26,13 @@ flowchart LR
   AG -- jailer --> FC2[firecracker<br/>microVM job B]
   FC1 -- runner --> GH
   FC2 -- runner --> GH
-  CLI[sky-runner CLI] --> C
+  CLI[sky-runner CLI] --> PG
 ```
 
 | Komponen | Lokasi | Tanggung jawab |
 |---|---|---|
-| Caddy | Compose | TLS otomatis (ACME), reverse proxy ke controller, rate limit dasar, membatasi body webhook |
-| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, konsol web (`/`, login password admin, sesi cookie HMAC), unduhan artefak untuk installer agent (`/agent/v1/artifacts`: `sky-agent` + base image), `/metrics` (internal) |
+| reverse proxy | **Di luar sky-runner** (nginx, Caddy, Traefik, Dokploy) | TLS dan domain, meneruskan ke controller `:8080`, batas body. Lihat ADR-0005 |
+| controller | Compose (atau Dokploy), satu binary Go | Webhook handler (HMAC + idempotency, batas body 1 MiB), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, rate limit per IP, konsol web (`/`, login password admin, sesi cookie HMAC, modal tambah host), skrip pemasang agent (`/install/agent.sh` dan file pendampingnya), unduhan `sky-agent` (`/agent/v1/artifacts`), versi base image (`/agent/v1/base-image`). `/metrics` di listener terpisah `:9100` yang tidak dipublikasikan |
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
@@ -63,7 +63,7 @@ Kenapa ada `vm_requests` terpisah dari `jobs`: GitHub **tidak** mengikat runner 
 sequenceDiagram
   autonumber
   participant GH as GitHub
-  participant CD as Caddy
+  participant CD as reverse proxy
   participant CT as controller
   participant PG as PostgreSQL
   participant AG as host agent
@@ -232,7 +232,7 @@ Token: controller membuat JWT App (RS256, `exp` ≤ 10 menit) dari private key, 
 ### 9.2 Webhook
 
 - Header yang dipakai: `X-GitHub-Event`, `X-GitHub-Delivery` (GUID unik), `X-Hub-Signature-256` (`sha256=` + HMAC-SHA256 hex dari body mentah, kunci = webhook secret).
-- Urutan: batasi body (1 MiB, Caddy + `http.MaxBytesReader`) → hitung HMAC dari body mentah → `hmac.Equal` → baru parse JSON.
+- Urutan: batasi body (1 MiB, `http.MaxBytesReader` di controller, ditambah batas di reverse proxy) → hitung HMAC dari body mentah → `hmac.Equal` → baru parse JSON.
 - Idempotency: `INSERT INTO webhook_deliveries (guid) ... ON CONFLICT DO NOTHING` dalam transaksi yang sama dengan efeknya. Redelivery dari GitHub tidak menggandakan VM.
 - Respon cepat (< 1 detik): webhook hanya menulis ke DB. Semua kerja berat (JIT, VM) asinkron. GitHub menganggap delivery gagal kalau respon lambat.
 - Field `workflow_job` yang dipakai: `id`, `run_id`, `labels`, `status`, `conclusion`, `runner_name`, `started_at`, `completed_at`, plus `repository` dan `installation.id` di level payload. **(perlu dicek ulang terhadap skema resmi saat implementasi tahap 3)**.
@@ -352,18 +352,19 @@ sky-runner/
 ├── image/                 # Dockerfile image-builder, kernel config, packages.txt
 ├── config/labels.yaml
 ├── deploy/
-│   ├── Caddyfile
-│   ├── sky-agent.service, agent.env.example
+│   ├── sky-agent.service, agent.env.example   # juga disajikan controller di /install/
 │   └── prometheus/, grafana/   # profile monitoring
 ├── scripts/
 │   ├── preflight.sh
 │   ├── init-secrets.sh
-│   ├── install-agent.sh
+│   ├── install-agent.sh      # juga disajikan controller di /install/agent.sh (go:embed, install.go)
+│   ├── install-controller.sh
 │   └── verify-isolation.sh
 ├── test/static/           # cek statis file deploy (mis. tidak ada docker.sock)
 ├── test/e2e/              # butuh KVM, dijalankan manual
 ├── docs/ (architecture, security-model, install, operations, limitations, adr/)
-├── docker-compose.yml
+├── docker-compose.yml       # controller (image GHCR) + Postgres, tanpa reverse proxy
+├── docker-compose.build.yml # opsional: bangun image controller dari source
 ├── .env.example
 ├── README.md, CONTRIBUTING.md, SECURITY.md, LICENSE
 └── go.mod
@@ -379,6 +380,7 @@ Dependency Go yang direncanakan (di luar standard library): `github.com/jackc/pg
 | 2 | PostgreSQL `SKIP LOCKED` sebagai antrean, tanpa Redis | [ADR-0002](adr/0002-postgres-queue.md) |
 | 3 | Agent sebagai systemd service di host, bukan container (dikonfirmasi) | [ADR-0003](adr/0003-agent-systemd-not-container.md) |
 | 4 | Lisensi Apache-2.0 | [ADR-0004](adr/0004-license-apache-2.md) |
+| 4b | Reverse proxy/TLS tidak dibawa sky-runner | [ADR-0005](adr/0005-no-bundled-reverse-proxy.md) |
 | 5 | Agent pull (long-poll) ke controller, bukan controller push | §6 |
 | 6 | Overlay di dalam guest untuk CoW rootfs | §10.2 |
 | 7 | JIT config lewat vsock sekali pakai, bukan MMDS/env | security-model §5 |

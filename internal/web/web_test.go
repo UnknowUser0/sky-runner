@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -70,6 +71,12 @@ func (f *fakeAdmin) JobDetail(_ context.Context, id int64) (*store.JobRow, []sto
 }
 func (f *fakeAdmin) CreateJoinToken(context.Context, time.Duration) (string, error) {
 	return "srj_tokenuji", nil
+}
+func (f *fakeAdmin) JoinTokenStatus(_ context.Context, id string) (store.JoinStatus, error) {
+	if id != store.JoinTokenID("srj_tokenuji") {
+		return store.JoinStatus{}, store.ErrNotFound
+	}
+	return store.JoinStatus{State: "online", HostID: "h-9", HostName: "kvm-1"}, nil
 }
 func (f *fakeAdmin) RevokeHost(_ context.Context, id string) error { f.revoked = id; return nil }
 func (f *fakeAdmin) UpdateTenant(_ context.Context, _ int64, u store.TenantUpdate) error {
@@ -169,8 +176,24 @@ func TestConsoleActionsAndCSRF(t *testing.T) {
 		t.Fatalf("cross-site harus ditolak: %d", w.Code)
 	}
 	w := c.do("POST", "/hosts/new", nil, same)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "--join srj_tokenuji") || !strings.Contains(w.Body.String(), "--controller https://sky.example") {
+	want := "curl -fsSL https://sky.example/install/agent.sh | sudo bash -s -- --controller https://sky.example --join srj_tokenuji"
+	if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("tambah host: %d %s", w.Code, w.Body.String())
+	}
+	// Modal: jawaban JSON, lalu status join token.
+	w = c.do("POST", "/hosts/new", nil, map[string]string{"Origin": "http://sky.example", "Accept": "application/json"})
+	var j struct {
+		ID, Command string
+		ExpiresIn   int `json:"expires_in"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &j); err != nil || j.Command != want || j.ID != store.JoinTokenID("srj_tokenuji") || j.ExpiresIn != 3600 {
+		t.Fatalf("tambah host JSON: %d %s", w.Code, w.Body.String())
+	}
+	if w := c.do("GET", "/join-status/"+j.ID, nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"online"`) {
+		t.Fatalf("status join: %d %s", w.Code, w.Body.String())
+	}
+	if w := c.do("GET", "/join-status/"+strings.Repeat("0", 64), nil, nil); w.Code != 404 {
+		t.Fatalf("status join tidak ada: %d", w.Code)
 	}
 
 	if w := c.do("POST", "/hosts/h-1/revoke", url.Values{"confirm": {"salah"}}, same); w.Code != 400 || a.revoked != "" {
@@ -192,6 +215,41 @@ func TestConsoleActionsAndCSRF(t *testing.T) {
 	c.do("POST", "/logout", nil, same)
 	if w := c.do("POST", "/hosts/new", nil, same); w.Code != 401 {
 		t.Fatalf("setelah logout: %d", w.Code)
+	}
+	if w := c.do("GET", "/join-status/"+j.ID, nil, nil); w.Code != 401 {
+		t.Fatalf("status join setelah logout: %d", w.Code)
+	}
+}
+
+// Di balik reverse proxy yang mengganti Host (mis. nginx ke 127.0.0.1:8080),
+// SKY_PUBLIC_URL menentukan alamat di perintah dan Origin yang diterima.
+func TestConsolePublicURL(t *testing.T) {
+	a := &fakeAdmin{}
+	mux := http.NewServeMux()
+	(&Console{A: a, Password: "p", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), PublicURL: "https://runner.contoh.com"}).Register(mux)
+	c := &client{t: t, h: mux}
+	pub := map[string]string{"Origin": "https://runner.contoh.com"}
+	if w := c.do("POST", "/login", url.Values{"password": {"p"}}, pub); w.Code != 303 || !c.cookie.Secure {
+		t.Fatalf("login lewat proxy: %d secure=%v", w.Code, c.cookie != nil && c.cookie.Secure)
+	}
+	w := c.do("POST", "/hosts/new", nil, pub)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "--controller https://runner.contoh.com --join") {
+		t.Fatalf("perintah harus memakai SKY_PUBLIC_URL: %d %s", w.Code, w.Body.String())
+	}
+	if w := c.do("POST", "/hosts/new", nil, map[string]string{"Origin": "https://lain.contoh.com"}); w.Code != 403 {
+		t.Fatalf("origin lain: %d", w.Code)
+	}
+}
+
+func TestInstallCommand(t *testing.T) {
+	if got := installCommand("http://127.0.0.1:8080", "srj_x"); !strings.HasSuffix(got, "--join srj_x --allow-http") {
+		t.Fatal(got)
+	}
+	c := &Console{}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Host = "evil.example;rm -rf /"
+	if _, err := c.baseURL(r); err == nil {
+		t.Fatal("Host berisi karakter shell harus ditolak")
 	}
 }
 
