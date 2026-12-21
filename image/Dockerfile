@@ -31,24 +31,28 @@ RUN apt-get update \
       curl ca-certificates xz-utils python3 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
+# Satu RUN: unduh, verifikasi, kompilasi, simpan vmlinux, buang seluruh source tree.
+# Layer hasilnya hanya berisi vmlinux (kecil, murah di-cache). Config dasar dari repo
+# Firecracker pada tag yang sama dengan binary host.
 # ponytail: checksum diambil dari sha256sums.asc kernel.org lewat TLS tanpa verifikasi
 # tanda tangan GPG -> tambahkan `gpg --verify` dengan kunci Greg KH bila dibutuhkan.
-RUN curl -fsSLO "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz" \
+COPY image/kernel/sky-runner.config /tmp/sky-runner.config
+RUN set -e \
+ && curl -fsSLO "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz" \
  && curl -fsSL -o sha256sums.asc "https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc" \
  && grep " linux-${KERNEL_VERSION}.tar.xz\$" sha256sums.asc | sha256sum -c - \
  && tar -xf "linux-${KERNEL_VERSION}.tar.xz" \
- && rm "linux-${KERNEL_VERSION}.tar.xz"
-# Config dasar dari repo Firecracker pada tag yang sama dengan binary host.
-RUN curl -fsSL -o base.config \
-      "https://raw.githubusercontent.com/firecracker-microvm/firecracker/${FC_VERSION}/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config"
-COPY image/kernel/sky-runner.config /build/sky-runner.config
-RUN cd "linux-${KERNEL_VERSION}" \
+ && curl -fsSL -o base.config \
+      "https://raw.githubusercontent.com/firecracker-microvm/firecracker/${FC_VERSION}/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config" \
+ && cd "linux-${KERNEL_VERSION}" \
  && cp ../base.config .config \
- && scripts/kconfig/merge_config.sh -m .config ../sky-runner.config \
+ && scripts/kconfig/merge_config.sh -m .config /tmp/sky-runner.config \
  && make olddefconfig \
  && make -j"$(nproc)" vmlinux \
- && cp vmlinux /build/vmlinux \
- && echo "linux ${KERNEL_VERSION} (firecracker ${FC_VERSION} guest config + image/kernel/sky-runner.config)" > /build/kernel-version.txt
+ && strip --strip-debug vmlinux \
+ && cp vmlinux /vmlinux \
+ && echo "linux ${KERNEL_VERSION} (firecracker ${FC_VERSION} guest config + image/kernel/sky-runner.config)" > /kernel-version.txt \
+ && cd / && rm -rf /build /tmp/sky-runner.config
 
 # --- rootfs guest -----------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS rootfs
@@ -57,11 +61,16 @@ ARG UBUNTU_IMAGE
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 ENV DEBIAN_FRONTEND=noninteractive
+# Guest tidak butuh man/dokumentasi/terjemahan: jangan dipasang (rootfs jauh lebih kecil).
+RUN printf '%s\n' 'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*/copyright' \
+      'path-exclude=/usr/share/man/*' 'path-exclude=/usr/share/info/*' 'path-exclude=/usr/share/lintian/*' \
+      'path-exclude=/usr/share/locale/*' 'path-include=/usr/share/locale/locale.alias' \
+      > /etc/dpkg/dpkg.cfg.d/01-slim
 COPY image/packages.txt /tmp/packages.txt
 RUN apt-get update \
  && grep -v '^\s*#' /tmp/packages.txt | grep -v '^\s*$' | xargs apt-get install -y --no-install-recommends \
  && locale-gen en_US.UTF-8 \
- && rm -rf /var/lib/apt/lists/* /tmp/packages.txt
+ && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /tmp/packages.txt
 # User runner (uid 1001) dengan sudo tanpa password, seperti runner GitHub-hosted.
 # Aman karena batas isolasi adalah VM sekali pakai, bukan user di dalam guest.
 RUN useradd -m -u 1001 -s /bin/bash runner \
@@ -78,7 +87,7 @@ RUN curl -fsSL -o runner.tgz \
  && chown -R runner:runner /home/runner
 COPY --from=guest-init /out/sky-guest /sbin/sky-guest
 COPY image/job-started.sh /opt/sky-runner/job-started.sh
-COPY --from=kernel /build/kernel-version.txt /etc/sky-runner/kernel-version.txt
+COPY --from=kernel /kernel-version.txt /etc/sky-runner/kernel-version.txt
 # Titik mount untuk init tahap 1; daftar software untuk pengguna dan audit.
 RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
  && mkdir -p /scratch /lower /newroot /var/lib/docker \
@@ -108,6 +117,6 @@ RUN resize2fs -M /rootfs.ext4 >/dev/null && chmod 0444 /rootfs.ext4
 # Artefak saja, diekspor CI rilis:
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
 FROM scratch AS artifacts
-COPY --from=kernel /build/vmlinux /vmlinux
+COPY --from=kernel /vmlinux /vmlinux
 COPY --from=ext4 /rootfs.ext4 /rootfs.ext4
 COPY --from=rootfs /etc/sky-runner/software-list.txt /software-list.txt

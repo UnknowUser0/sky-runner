@@ -6,3 +6,8 @@ docs
 .idea/
 ui/node_modules
 internal/web/dist
+.github
+.claude
+test
+*.md
+ui/dev

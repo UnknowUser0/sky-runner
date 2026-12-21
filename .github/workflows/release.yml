@@ -1,10 +1,10 @@
-# Rilis: hanya jalan saat tag v* di-push (mis. v0.1.0), jadi tidak memakan
-# menit Actions di setiap push. Repo publik: menit runner standar dan GHCR gratis.
+# Rilis: hanya saat tag v* di-push. Tiga build paralel (controller, agent, base image);
+# build berat memakai cache registry GHCR yang lintas-tag, sehingga kernel tidak
+# dikompilasi ulang bila konfigurasinya tidak berubah.
 #
 # Hasil:
-#   - image controller (sudah berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
+#   - image controller (berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
 #   - aset rilis: sky-agent, vmlinux, rootfs.ext4.gz, software-list.txt, SHA256SUMS
-#     (host agent mengunduh base image langsung dari sini, sekali per versi)
 #   - attestation asal-usul build (gh attestation verify)
 name: release
 
@@ -19,10 +19,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  REGISTRY: ghcr.io
+
 jobs:
   controller:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -35,23 +38,28 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ghcr.io
+          registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: nama image
         id: img
         run: |
-          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/controller" >> "$GITHUB_OUTPUT"
+          echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}/controller" >> "$GITHUB_OUTPUT"
+          echo "cache=${REGISTRY}/${GITHUB_REPOSITORY,,}/cache:controller" >> "$GITHUB_OUTPUT"
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
+          provenance: false # asal-usul dicatat oleh attest-build-provenance di bawah
+          sbom: false
           build-args: VERSION=${{ github.ref_name }}
           tags: |
             ${{ steps.img.outputs.name }}:${{ steps.img.outputs.version }}
             ${{ steps.img.outputs.name }}:latest
+          cache-from: type=registry,ref=${{ steps.img.outputs.cache }}
+          cache-to: type=registry,ref=${{ steps.img.outputs.cache }},mode=max,image-manifest=true,oci-mediatypes=true
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.img.outputs.name }}
@@ -60,7 +68,7 @@ jobs:
 
   agent:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,23 +89,39 @@ jobs:
 
   base-image:
     runs-on: ubuntu-24.04
-    # Kompilasi kernel guest: build terlama di rilis.
-    timeout-minutes: 120
+    # Tanpa cache (kernel berubah) kompilasi bisa lama; dengan cache hanya beberapa menit.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: kosongkan disk runner
-        # Cache build kernel + rootfs butuh beberapa GB; buang toolchain yang tidak dipakai.
-        run: |
-          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
-          df -h /
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: cache ref
+        id: cache
+        run: echo "ref=${REGISTRY}/${GITHUB_REPOSITORY,,}/cache:base-image" >> "$GITHUB_OUTPUT"
       - name: build kernel + rootfs
-        run: docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: image/Dockerfile
+          target: artifacts
+          outputs: type=local,dest=out
+          provenance: false
+          sbom: false
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+          cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max,image-manifest=true,oci-mediatypes=true
       - name: kompres rootfs
-        # Aset rilis maksimal 2 GiB per file. gzip dipilih karena agent bisa
-        # mengekstraknya dengan standard library Go (tanpa dependency).
+        # gzip: agent mengekstraknya dengan standard library Go. Batas aset rilis 2 GiB.
         run: |
           gzip -9 -n out/rootfs.ext4
           ls -lh out/
@@ -111,7 +135,7 @@ jobs:
   publish:
     needs: [controller, agent, base-image]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
@@ -139,8 +163,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Catatan tulisan tangan (perubahan penting, cara upgrade) diletakkan di atas
-          # catatan otomatis dari daftar PR; keduanya tampil di modal pembaruan konsol.
           notes=()
           if [[ -f "docs/releases/$GITHUB_REF_NAME.md" ]]; then
             notes=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")

@@ -148,7 +148,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: membangun image controller ke GHCR serta `sky-agent` dan base image VM sebagai aset GitHub Release, lengkap dengan checksum dan attestation. CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, run lama dibatalkan, timeout 15 menit, tanpa build image guest. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
+Rilis (`.github/workflows/release.yml`) hanya jalan saat tag `v*` di-push: membangun image controller ke GHCR serta `sky-agent` dan base image VM sebagai aset GitHub Release, lengkap dengan checksum dan attestation. CI (`.github/workflows/ci.yml`) sengaja hemat: tiga job paralel, hanya jalan bila kode berubah, run lama dibatalkan, tanpa build image guest. Build berat rilis (kernel, rootfs, controller) memakai cache registry GHCR lintas-tag. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
