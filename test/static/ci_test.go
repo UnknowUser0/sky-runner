@@ -2,18 +2,17 @@ package static
 
 import (
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
 // Pagar biaya CI: setiap workflow wajib punya concurrency dengan
-// cancel-in-progress, setiap job wajib timeout-minutes (maks 30 menit; 120
-// untuk workflow yang hanya dipicu tag rilis), dan tidak boleh memakai runner
-// sky-runner/self-hosted (CI tidak boleh bergantung pada infrastruktur yang
-// sedang diuji).
+// cancel-in-progress dan setiap job wajib timeout-minutes (maks 30 menit; 120
+// untuk job yang hanya jalan pada tag rilis). Job rilis wajib di runner
+// GitHub-hosted; job CI boleh memakai label sky-runner-* (dogfooding).
 func TestWorkflowsAreCheap(t *testing.T) {
 	files, _ := filepath.Glob("../../.github/workflows/*.yml")
 	if len(files) == 0 {
@@ -34,7 +33,7 @@ func TestWorkflowsAreCheap(t *testing.T) {
 				CancelInProgress bool   `yaml:"cancel-in-progress"`
 			} `yaml:"concurrency"`
 			Jobs map[string]struct {
-				RunsOn  any `yaml:"runs-on"`
+				RunsOn  any    `yaml:"runs-on"`
 				Timeout int    `yaml:"timeout-minutes"`
 				If      string `yaml:"if"`
 			} `yaml:"jobs"`
@@ -53,8 +52,13 @@ func TestWorkflowsAreCheap(t *testing.T) {
 			if j.Timeout <= 0 || j.Timeout > limit {
 				t.Errorf("%s job %s: timeout-minutes wajib 1..%d, sekarang %d", f, name, limit, j.Timeout)
 			}
-			if r, ok := j.RunsOn.(string); !ok || r == "self-hosted" || len(r) >= 10 && r[:10] == "sky-runner" {
-				t.Errorf("%s job %s: runs-on harus satu label runner GitHub-hosted, sekarang %v", f, name, j.RunsOn)
+			r, ok := j.RunsOn.(string)
+			if !ok || r == "self-hosted" {
+				t.Errorf("%s job %s: runs-on harus satu label (bukan self-hosted), sekarang %v", f, name, j.RunsOn)
+			}
+			// Rilis tidak boleh bergantung pada infrastruktur yang sedang diuji.
+			if strings.Contains(j.If, "refs/tags/") && !strings.HasPrefix(r, "ubuntu-") {
+				t.Errorf("%s job %s: job rilis harus di runner GitHub-hosted, sekarang %v", f, name, j.RunsOn)
 			}
 		}
 	}

@@ -265,8 +265,8 @@ func TestLabelsCRUD(t *testing.T) {
 
 // SSE: tanpa login ditolak; setelah login, perubahan data (label baru) memicu event "change".
 func TestEventsStream(t *testing.T) {
-	eventPoll = 50 * time.Millisecond
-	t.Cleanup(func() { eventPoll = 2 * time.Second })
+	eventPoll.Store(int64(50 * time.Millisecond))
+	t.Cleanup(func() { eventPoll.Store(int64(2 * time.Second)) })
 	srv, _, _ := newConsole(t)
 	admin := &client{t: t, srv: srv}
 	if code, _, _ := admin.do("GET", "/api/v1/events", nil); code != 401 {
