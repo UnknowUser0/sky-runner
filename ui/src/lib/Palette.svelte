@@ -13,7 +13,7 @@
 
   const pages = [
     ['Ringkasan', '/'], ['Host', '/hosts'], ['Job', '/jobs'], ['Tenant', '/tenants'],
-    ['Pengaturan GitHub App', '/settings/github'], ['Pembaruan', '/settings/updates'], ['Akun', '/settings/account'],
+    ['Pengaturan GitHub App', '/settings/github'], ['Label runs-on', '/labels'], ['Pembaruan', '/settings/updates'], ['Akun', '/settings/account'],
   ]
   $effect(() => {
     if (!open) return

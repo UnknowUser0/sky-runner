@@ -5,6 +5,7 @@
   import Auth from './pages/Auth.svelte'
   import Shell from './Shell.svelte'
   import UserApp from './UserApp.svelte'
+  import { ws } from './lib/workspace.svelte.js'
   import ConfirmHost from './lib/ConfirmHost.svelte'
 
   let st = $state(null)
@@ -32,7 +33,7 @@
 {:else if !st.authenticated}
   <Auth mode="login" version={st.version} ondone={load} />
 {:else}
-  {#if st.user?.role === 'admin'}<Shell {st} reload={load} />{:else}<UserApp {st} reload={load} />{/if}
+  {#if st.user?.role === 'admin' && ws.mode === 'admin'}<Shell {st} reload={load} />{:else}<UserApp {st} reload={load} />{/if}
 {/if}
 
 <ConfirmHost />

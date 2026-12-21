@@ -29,7 +29,8 @@ import (
 type Admin interface {
 	Reader
 	JobDetail(ctx context.Context, jobID int64) (*store.JobRow, []store.VMEvent, error)
-	CreateJoinToken(ctx context.Context, ttl time.Duration) (string, error)
+	CreateJoinToken(ctx context.Context, ttl time.Duration, name string) (string, error)
+	DeleteHost(ctx context.Context, id string) error
 	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
 	RevokeHost(ctx context.Context, hostID string) error
 	SetHostDraining(ctx context.Context, host string, drain bool) error
@@ -139,6 +140,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/hosts", c.authed(c.hostNew))
 	mux.Handle("GET /api/v1/hosts/join/{id}", c.authed(c.joinStatus))
 	mux.Handle("POST /api/v1/hosts/{id}/revoke", c.authed(c.hostRevoke))
+	mux.Handle("DELETE /api/v1/hosts/{id}", c.authed(c.hostDelete))
 	mux.Handle("POST /api/v1/hosts/{id}/drain", c.authed(c.hostDrain(true)))
 	mux.Handle("POST /api/v1/hosts/{id}/undrain", c.authed(c.hostDrain(false)))
 	mux.Handle("GET /api/v1/jobs", c.authed(c.jobs))
@@ -377,6 +379,10 @@ func (c *Console) fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
+	case errors.Is(err, store.ErrConflict):
+		jsonErr(w, http.StatusConflict, strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": "))
+	case errors.Is(err, store.ErrInvalidValue):
+		jsonErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrInvalidValue.Error()+": "))
 	default:
 		c.Log.Error("api", "err", err)
 		jsonErr(w, http.StatusServiceUnavailable, "database error")
@@ -534,7 +540,13 @@ func (c *Console) hostNew(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	tok, err := c.A.CreateJoinToken(ctx, joinTTL)
+	var in struct {
+		Name string `json:"name"`
+	}
+	if r.ContentLength > 0 && !readJSON(w, r, &in) {
+		return
+	}
+	tok, err := c.A.CreateJoinToken(ctx, joinTTL, strings.ToLower(strings.TrimSpace(in.Name)))
 	if err != nil {
 		c.fail(w, err)
 		return
@@ -566,6 +578,16 @@ func (c *Console) hostRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Log.Info("host dicabut lewat konsol", "host", id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (c *Console) hostDelete(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	if err := c.A.DeleteHost(ctx, r.PathValue("id")); err != nil {
+		c.fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

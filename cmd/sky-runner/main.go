@@ -41,7 +41,7 @@ Pemakaian:
   sky-runner serve         jalankan controller (migrasi otomatis saat start)
   sky-runner migrate       jalankan migrasi lalu keluar
   sky-runner healthcheck   cek /readyz lokal (dipakai healthcheck Docker)
-  sky-runner host join-token [--ttl 1h]
+  sky-runner host join-token [--ttl 1h] [--name nama]
                            buat token sekali pakai untuk mendaftarkan host agent
   sky-runner status        ringkasan antrean, VM, host, kapasitas
   sky-runner jobs [--limit 30] [--tenant ID]
@@ -310,14 +310,15 @@ func healthcheck() error {
 	return nil
 }
 
-// hostCmd: `sky-runner host join-token [--ttl 1h]`. Dijalankan di container
+// hostCmd: `sky-runner host join-token [--ttl 1h] [--name nama]`. Dijalankan di container
 // controller (docker compose exec), memakai koneksi database yang sama.
 func hostCmd(args []string) error {
 	if len(args) == 0 || args[0] != "join-token" {
-		return errors.New("pemakaian: sky-runner host join-token [--ttl 1h]")
+		return errors.New("pemakaian: sky-runner host join-token [--ttl 1h] [--name nama]")
 	}
 	fs := flag.NewFlagSet("join-token", flag.ContinueOnError)
 	ttl := fs.Duration("ttl", time.Hour, "masa berlaku token")
+	hname := fs.String("name", "", "nama host yang akan dipakai (kosong = nama dari agent)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -331,7 +332,7 @@ func hostCmd(args []string) error {
 		return err
 	}
 	defer pool.Close()
-	tok, err := store.New(pool).CreateJoinToken(ctx, *ttl)
+	tok, err := store.New(pool).CreateJoinToken(ctx, *ttl, *hname)
 	if err != nil {
 		return err
 	}

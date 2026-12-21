@@ -107,7 +107,7 @@ func setup(t *testing.T) *env {
 	e := &env{t: t, srv: srv, st: st, gh: gh,
 		rec: &reconcile.Reconciler{Store: st, GitHub: gh, Log: log, HeartbeatTimeout: time.Minute, BootTimeout: time.Minute, IdleTimeout: time.Minute}}
 
-	join, err := st.CreateJoinToken(ctx, time.Hour)
+	join, err := st.CreateJoinToken(ctx, time.Hour, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +535,7 @@ func TestArtifacts(t *testing.T) {
 		return resp.StatusCode, string(b), resp.Header
 	}
 
-	join, err := e.st.CreateJoinToken(ctx, time.Hour)
+	join, err := e.st.CreateJoinToken(ctx, time.Hour, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func TestJoinTokenStatus(t *testing.T) {
 		}
 		return s
 	}
-	join, err := e.st.CreateJoinToken(ctx, time.Hour)
+	join, err := e.st.CreateJoinToken(ctx, time.Hour, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +629,7 @@ func TestJoinTokenStatus(t *testing.T) {
 		t.Fatalf("setelah dicabut: %+v", s)
 	}
 
-	old, _ := e.st.CreateJoinToken(ctx, time.Hour)
+	old, _ := e.st.CreateJoinToken(ctx, time.Hour, "")
 	if _, err := e.st.Pool.Exec(ctx, `UPDATE host_join_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = decode($1, 'hex')`, store.JoinTokenID(old)); err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +647,7 @@ func TestJoinTokenStatus(t *testing.T) {
 // mengembalikan token-nya.
 func (e *env) addHost(name string) string {
 	e.t.Helper()
-	join, err := e.st.CreateJoinToken(context.Background(), time.Hour)
+	join, err := e.st.CreateJoinToken(context.Background(), time.Hour, "")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -944,5 +944,82 @@ func TestNotifications(t *testing.T) {
 		if it.Kind != "host_down" {
 			t.Fatalf("admin tidak boleh melihat notifikasi tenant: %+v", it)
 		}
+	}
+}
+
+// Nama dari konsol menang atas nama mesin; host dicabut tidak menahan namanya
+// dan bisa dihapus, tetapi host aktif tidak.
+func TestHostNameFromTokenAndDelete(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.st.CreateJoinToken(ctx, time.Hour, "Nama Salah!"); !errors.Is(err, store.ErrInvalidValue) {
+		t.Fatalf("nama tak valid: %v", err)
+	}
+	reg := func(token, machineName string, want int) string {
+		var out struct {
+			HostID string `json:"host_id"`
+		}
+		var dst any
+		if want == 201 {
+			dst = &out
+		}
+		e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": token,
+			"host": map[string]any{"name": machineName, "vcpu_total": 4, "memory_mib_total": 8192, "disk_gib_total": 50}}, want, dst)
+		return out.HostID
+	}
+	tok, err := e.st.CreateJoinToken(ctx, time.Hour, "kvm-sg-09")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := reg(tok, "debian-vm", 201)
+	if got := e.scalar(`SELECT name FROM hosts WHERE id = $1`, id); got != "kvm-sg-09" {
+		t.Fatalf("nama host = %q, mau kvm-sg-09", got)
+	}
+	if err := e.st.DeleteHost(ctx, id); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("hapus host aktif: %v", err)
+	}
+	if err := e.st.RevokeHost(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	tok2, _ := e.st.CreateJoinToken(ctx, time.Hour, "kvm-sg-09")
+	id2 := reg(tok2, "debian-vm", 201) // nama yang sama boleh dipakai lagi setelah dicabut
+	if err := e.st.DeleteHost(ctx, id); err != nil {
+		t.Fatalf("hapus host dicabut: %v", err)
+	}
+	if got := e.scalar(`SELECT count(*) FROM hosts WHERE id = $1`, id); got != "0" {
+		t.Fatalf("host masih ada: %s", got)
+	}
+	tok3, _ := e.st.CreateJoinToken(ctx, time.Hour, "kvm-sg-09")
+	reg(tok3, "x", 409) // masih dipakai host aktif id2
+	_ = id2
+}
+
+// Tenant milik admin tidak kena limit; milik user biasa tetap.
+func TestAdminTenantUnlimited(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.hook("", "queued", 5000, 1, true, "")
+	var inst int64
+	if err := e.st.Pool.QueryRow(ctx, `SELECT installation_id FROM tenants LIMIT 1`).Scan(&inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE tenants SET limits = '{"max_jobs_per_day":{"enabled":true,"value":1},"max_parallel":{"enabled":true,"value":1}}'`); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 5001, 1, true, "")
+	if got := e.scalar(`SELECT status FROM jobs WHERE id = 5001`); got != "rejected" {
+		t.Fatalf("user biasa lewat limit: %s", got)
+	}
+	if _, err := e.st.Pool.Exec(ctx, `WITH u AS (INSERT INTO users (username, role, password_hash) VALUES ('boss@test.local', 'admin', 'x') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, $1 FROM u`, inst); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 5002, 1, true, "")
+	if got := e.scalar(`SELECT status FROM jobs WHERE id = 5002`); got == "rejected" {
+		t.Fatal("tenant admin ditolak limit")
+	}
+	rows, err := e.st.Tenants(ctx)
+	if err != nil || len(rows) == 0 || !rows[0].Unlimited || rows[0].MaxJobs != 0 {
+		t.Fatalf("tenant admin: %+v %v", rows, err)
 	}
 }

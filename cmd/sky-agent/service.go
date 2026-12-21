@@ -60,7 +60,7 @@ func logs(args []string) error {
 	}
 	a := []string{"-u", unitName, "--no-pager", "-n", strconv.Itoa(*n)}
 	if *since != "" {
-		a = append(a, "--since", *since)
+		a = append(a, "--since", journalSince(*since))
 	}
 	if *follow {
 		a = append(a, "-f")
@@ -192,4 +192,22 @@ func pct(a, b int) int {
 		return 0
 	}
 	return a * 100 / b
+}
+
+// journalSince mengubah "10m"/"2h"/"1d" menjadi waktu relatif yang dimengerti journalctl ("-10min");
+// nilai lain (mis. "2026-01-02 10:00") diteruskan apa adanya.
+func journalSince(v string) string {
+	if len(v) > 1 {
+		if _, err := strconv.Atoi(v[:len(v)-1]); err == nil {
+			switch v[len(v)-1] {
+			case 's':
+				return "-" + v[:len(v)-1] + "s"
+			case 'm':
+				return "-" + v[:len(v)-1] + "min"
+			case 'h', 'd':
+				return "-" + v
+			}
+		}
+	}
+	return v
 }

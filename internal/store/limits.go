@@ -49,6 +49,18 @@ func DefaultLimits() LimitSet {
 	return s
 }
 
+// adminOwnedSQL: true bila tenant ($1) dimiliki akun admin.
+const adminOwnedSQL = `EXISTS (SELECT 1 FROM user_installations ui JOIN users u ON u.id = ui.user_id WHERE ui.installation_id = $1 AND u.role = 'admin')`
+
+// unlimited: semua limit dimatikan (nilai bawaan tetap diisi supaya UI punya angka).
+func unlimited() LimitSet {
+	s := LimitSet{}
+	for _, d := range limitDefs {
+		s[d.Key] = Limit{Enabled: false, Value: d.Default.Value}
+	}
+	return s
+}
+
 // Get mengembalikan nilai bila limit aktif.
 func (s LimitSet) Get(key string) (int, bool) {
 	l, ok := s[key]

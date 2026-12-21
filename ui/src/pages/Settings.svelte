@@ -3,13 +3,11 @@
   import GitHub from './GitHub.svelte'
   import Updates from './Updates.svelte'
   import Account from './Account.svelte'
-  import Labels from './Labels.svelte'
 
   let { st, reload, onlogout } = $props()
   const tab = $derived(route.seg[1] ?? 'github')
   const items = $derived([
     ['github', 'GitHub App', !st.github_configured || !st.github_login],
-    ['labels', 'Label runs-on', false],
     ['updates', 'Pembaruan', !!st.update?.available],
     ['account', 'Akun', false],
   ])
@@ -25,7 +23,6 @@
     </nav>
     <div class="panel">
       {#if tab === 'github'}<GitHub reloadState={reload} />
-      {:else if tab === 'labels'}<Labels />
       {:else if tab === 'updates'}<Updates />
       {:else if tab === 'account'}<Account {st} {onlogout} />
       {:else}<p class="soft">Bagian pengaturan <code>{tab}</code> tidak ada.</p>{/if}

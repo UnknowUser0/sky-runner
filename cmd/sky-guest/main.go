@@ -56,7 +56,7 @@ func mount(src, target, fstype string, flags uintptr, data string) {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		fatal("mkdir %s: %v", target, err)
 	}
-	if err := unix.Mount(src, target, fstype, flags, data); err != nil {
+	if err := unix.Mount(src, target, fstype, flags, data); err != nil && !(fstype == "devtmpfs" && err == unix.EBUSY) { // kernel dengan DEVTMPFS_MOUNT sudah memasangnya
 		fatal("mount %s -> %s (%s): %v", src, target, fstype, err)
 	}
 }

@@ -4,11 +4,11 @@ const min = (n) => new Date(Date.now() - n * 60_000).toISOString()
 const sec = (n) => new Date(Date.now() - n * 1000).toISOString()
 
 const hosts = [
-  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22,
+  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22, used_memory_mib: 90112,
     info: { hostname: 'kvm-sg-01', os: 'Ubuntu 24.04.1 LTS', kernel: '6.8.0-45-generic', arch: 'amd64', cpu_model: 'AMD EPYC 7543 32-Core Processor', cpu_threads: 36, kvm: true, memory_total_mib: 131072, disk_total_gib: 1900, disk_free_gib: 1640, uptime_sec: '1234567' } },
-  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10 },
-  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: '0.3.0', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4 },
-  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: '0.3.0', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0 },
+  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10, used_memory_mib: 40960 },
+  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: '0.3.0', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4, used_memory_mib: 16384 },
+  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: '0.3.0', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0, used_memory_mib: 0 },
 ]
 const labels = ['sky-runner-small', 'sky-runner-medium', 'sky-runner-large']
 const repos = ['acme/api', 'acme/web', 'acme/mobile', 'budi-dev/portfolio', 'nusa-labs/ingest', 'nusa-labs/dashboard']
@@ -134,6 +134,7 @@ export function mockApi(opts = {}) {
         if (p.startsWith('/users/')) { const u = users.find((x) => String(x.id) === p.slice(7)); if (m === 'DELETE') users.splice(users.indexOf(u), 1); else u.disabled = JSON.parse(body || '{}').disabled; return send(res, 200, { ok: true }) }
         if (p === '/github/oauth') return send(res, 200, { ok: true })
         if (p === '/overview') return send(res, 200, overview())
+        if (p.startsWith('/hosts/') && m === 'DELETE') { const i = hosts.findIndex((h) => h.id === p.slice(7)); if (i >= 0) hosts.splice(i, 1); return send(res, 200, { ok: true }) }
         if (p === '/hosts' && m === 'GET') return send(res, 200, hosts)
         if (p === '/hosts' && m === 'POST') return send(res, 200, { id: 'jt-demo', command: 'curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_demo0123456789', register_command: 'sudo sky-agent register --controller https://runner.contoh.com --join srj_demo0123456789 && sudo systemctl restart sky-agent', expires_in: 3600 })
         if (p.startsWith('/hosts/join/')) return send(res, 200, { state: 'waiting', host_name: '' })

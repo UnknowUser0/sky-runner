@@ -50,9 +50,10 @@
   }
 </script>
 
-<div class="head">
+<div class="page">
+<div class="pagehead">
   <div>
-    <h2>Label runs-on</h2>
+    <h1>Label runs-on</h1>
     <p class="soft">Nama yang dipakai workflow di <code>runs-on</code>, dan ukuran VM untuk tiap nama. Perubahan berlaku untuk job berikutnya.</p>
   </div>
   <button class="btn primary" onclick={add}>Tambah label</button>
@@ -73,6 +74,7 @@
     {/each}
   </div>
 {:else if !err}<p class="soft">Memuat…</p>{/if}
+</div>
 
 {#if f}
   <Modal title={f.old ? 'Ubah label' : 'Tambah label'} onclose={() => (f = null)}>
@@ -93,8 +95,6 @@
 {/if}
 
 <style>
-  .head { display: flex; justify-content: space-between; gap: 16px; align-items: start; margin-bottom: 20px; flex-wrap: wrap; }
-  .head p { margin-top: 4px; max-width: 56ch; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--rule); }
   .nm { overflow-wrap: anywhere; }
   .acts { display: flex; gap: 4px; }

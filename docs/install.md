@@ -208,7 +208,7 @@ Base image kustom (misalnya setelah mengubah `image/packages.txt`; base image no
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
-Di konsol web buka **Host → Tambah host**. Modal menampilkan satu perintah untuk mesin agent, misalnya:
+Di konsol web buka **Host → Tambah host**. Isi **nama host** (nama inilah yang tampil di konsol, apa pun hostname mesinnya), lalu modal menampilkan satu perintah untuk mesin agent, misalnya:
 
 ```bash
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
@@ -219,7 +219,7 @@ Salin, jalankan di mesin ber-KVM, dan biarkan modal terbuka. Modal memeriksa sta
 Token juga bisa dibuat dari CLI di mesin control plane, lalu dipakai dengan perintah di atas:
 
 ```bash
-docker compose exec controller /sky-runner host join-token    # sekali pakai, berlaku 1 jam
+docker compose exec controller /sky-runner host join-token --name kvm-sg-01   # sekali pakai, berlaku 1 jam
 ```
 
 Skrip pemasang (`/install/agent.sh` disajikan controller, isinya sama dengan `scripts/install-agent.sh` versi controller itu, jadi tidak perlu clone repo):

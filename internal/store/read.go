@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -121,6 +122,7 @@ type HostRow struct {
 	LastHeartbeat *time.Time      `json:"last_heartbeat"`
 	ActiveVMs     int             `json:"active_vms"`
 	UsedVCPU      int             `json:"used_vcpu"`
+	UsedMemoryMiB int             `json:"used_memory_mib"`
 	Info          json.RawMessage `json:"info"`
 }
 
@@ -137,7 +139,7 @@ func hostStatusSQL(p string) string {
 func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
-		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, h.info
+		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, h.info
 		FROM hosts h
 		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
 		GROUP BY h.id ORDER BY h.name`)
@@ -167,6 +169,7 @@ type TenantRow struct {
 	MaxJobs        int      `json:"max_jobs"`
 	MaxMinutes     int      `json:"max_minutes"`
 	MaxTimeout     int      `json:"max_timeout"`
+	Unlimited      bool     `json:"unlimited"` // dimiliki akun admin: tanpa limit
 }
 
 const tenantSelect = `
@@ -177,7 +180,8 @@ const tenantSelect = `
 	  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
 	     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
 	     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
-	  t.runner_group_id, t.repo_mode, (SELECT count(*) FROM tenant_repos r WHERE r.installation_id = t.installation_id)::int, t.limits
+	  t.runner_group_id, t.repo_mode, (SELECT count(*) FROM tenant_repos r WHERE r.installation_id = t.installation_id)::int, t.limits,
+	  EXISTS (SELECT 1 FROM user_installations ui JOIN users u ON u.id = ui.user_id WHERE ui.installation_id = t.installation_id AND u.role = 'admin')
 	FROM tenants t`
 
 func (s *Store) scanTenants(ctx context.Context, where string, args ...any) ([]TenantRow, error) {
@@ -195,15 +199,23 @@ func (s *Store) scanTenants(ctx context.Context, where string, args ...any) ([]T
 		var t TenantRow
 		var raw []byte
 		if err := rows.Scan(&t.InstallationID, &t.Login, &t.Type, &t.Suspended, &t.AllowForkJobs, &t.ActiveVMs, &t.JobsToday,
-			&t.MinutesToday, &t.RunnerGroupID, &t.RepoMode, &t.RepoCount, &raw); err != nil {
+			&t.MinutesToday, &t.RunnerGroupID, &t.RepoMode, &t.RepoCount, &raw, &t.Unlimited); err != nil {
 			return nil, err
 		}
 		t.Overrides = parseOverride(raw)
 		t.Limits = Effective(global, t.Overrides)
-		t.MaxParallel, _ = t.Limits.Get("max_parallel")
-		t.MaxJobs, _ = t.Limits.Get("max_jobs_per_day")
-		t.MaxMinutes, _ = t.Limits.Get("max_minutes_per_day")
-		t.MaxTimeout, _ = t.Limits.Get("max_job_timeout_minutes")
+		if t.Unlimited {
+			t.Limits = unlimited()
+		}
+		// 0 = limit dimatikan (tanpa batas).
+		on := func(k string) int {
+			if v, ok := t.Limits.Get(k); ok {
+				return v
+			}
+			return 0
+		}
+		t.MaxParallel, t.MaxJobs = on("max_parallel"), on("max_jobs_per_day")
+		t.MaxMinutes, t.MaxTimeout = on("max_minutes_per_day"), on("max_job_timeout_minutes")
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -268,10 +280,19 @@ func (s *Store) SetHostDraining(ctx context.Context, host string, drain bool) er
 	return err
 }
 
+// DeleteHost menghapus host yang sudah dicabut beserta riwayat VM-nya.
+func (s *Store) DeleteHost(ctx context.Context, id string) error {
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND status = 'revoked'`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: hanya host yang sudah dicabut yang bisa dihapus", ErrConflict)
+	}
+	return err
+}
+
 // RevokeHost mencabut token host; VM aktifnya ditandai gagal (agent tidak bisa lagi lapor).
 func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE hosts SET status = 'revoked' WHERE id = $1 OR name = $1`, hostID)
+		tag, err := tx.Exec(ctx, `UPDATE hosts SET status = 'revoked' WHERE id = $1 OR (name = $1 AND status <> 'revoked')`, hostID)
 		if err != nil {
 			return err
 		}

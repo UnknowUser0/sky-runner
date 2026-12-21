@@ -13,6 +13,8 @@
   import Limits from './pages/Limits.svelte'
   import Users from './pages/Users.svelte'
   import Settings from './pages/Settings.svelte'
+  import Labels from './pages/Labels.svelte'
+  import { setWs } from './lib/workspace.svelte.js'
 
   let { st, reload } = $props()
   let palette = $state(false)
@@ -25,6 +27,7 @@
     ['jobs', 'Job', '/jobs', 'jobs'],
     ['tenants', 'Tenant', '/tenants', 'tenants'],
     ['limits', 'Limit', '/limits', 'limits'],
+    ['labels', 'Label', '/labels', 'tag'],
     ['users', 'Pengguna', '/users', 'users'],
   ]
   const dark = $derived(theme.mode === 'dark' || (theme.mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches))
@@ -69,6 +72,7 @@
       {/each}
     </nav>
     <div class="foot">
+      <button class="menu-a swap" onclick={() => setWs('user')}><Icon name="swap" size={17} />Workspace pengguna</button>
       <a class="menu-a" href="#/settings" aria-current={section === 'settings' ? 'page' : undefined}>
         <Icon name="settings" size={17} />Pengaturan{#if attention}<i class="flag" aria-label="ada yang perlu ditangani"></i>{/if}
       </a>
@@ -82,6 +86,7 @@
     {:else if section === 'jobs'}<Jobs />
     {:else if section === 'tenants'}<Tenants />
     {:else if section === 'limits'}<Limits />
+    {:else if section === 'labels'}<Labels />
     {:else if section === 'users'}<Users {st} />
     {:else if section === 'settings'}<Settings {st} {reload} onlogout={logout} />
     {:else}
@@ -126,6 +131,7 @@
   .menu a, .menu-a { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 10px; text-decoration: none; border-left: 3px solid transparent; color: var(--soft); font-weight: 500; }
   .menu a:hover, .menu-a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
   .menu a[aria-current='page'], .menu-a[aria-current='page'] { color: var(--ink); border-left-color: var(--cobalt); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+  .swap { background: none; border: 0; border-left: 3px solid transparent; font: inherit; font-weight: 500; text-align: left; cursor: pointer; width: 100%; }
   .foot { margin-top: auto; display: grid; gap: 8px; border-top: 1px solid var(--rule); padding-top: 10px; }
   .flag { position: absolute; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
   .view { animation: view-in 260ms cubic-bezier(0.2, 0.7, 0.2, 1); }

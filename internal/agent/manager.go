@@ -222,6 +222,15 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 
 	bootCtx, cancelBoot := context.WithTimeout(ctx, m.BootTimeout)
 	defer cancelBoot()
+	// Guest yang mati saat boot (kernel panic, init gagal) tidak perlu ditunggu sampai BootTimeout.
+	vmDown := m.RT.Exited(s.ID)
+	go func() {
+		select {
+		case <-vmDown:
+			cancelBoot()
+		case <-bootCtx.Done():
+		}
+	}()
 	cfg, err := m.Ctrl.JITConfig(bootCtx, s.ID)
 	if err != nil {
 		fail("jitconfig", err)
@@ -230,6 +239,11 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 	err = m.RT.ServeJIT(bootCtx, s.ID, cfg)
 	cfg = "" // jangan simpan credential lebih lama dari perlu
 	if err != nil {
+		select {
+		case <-vmDown:
+			err = errors.New("VM berhenti sebelum runner siap; lihat log konsol di /var/lib/sky-runner/logs/" + s.ID + ".log")
+		default:
+		}
 		fail("serve_jit", err)
 		return
 	}

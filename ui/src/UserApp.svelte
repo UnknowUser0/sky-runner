@@ -8,6 +8,8 @@
   import Status from './lib/Status.svelte'
   import CopyField from './lib/CopyField.svelte'
   import Bell from './lib/Bell.svelte'
+  import Icon from './lib/Icon.svelte'
+  import { setWs } from './lib/workspace.svelte.js'
   import { githubError } from './lib/flash.js'
 
   let { st, reload } = $props()
@@ -76,6 +78,7 @@
   <div class="right">
     <span class="who">{#if u.avatar}<img src={u.avatar} alt="" width="26" height="26" />{/if}<span>{u.github_login ? '@' + u.github_login : u.email}</span></span>
     <Bell links={false} />
+    {#if u.role === 'admin'}<button class="btn" onclick={() => setWs('admin')}><Icon name="swap" size={15} />Workspace admin</button>{/if}
     <button class="btn quiet" onclick={() => setTheme(theme.mode === 'dark' ? 'light' : 'dark')}>{theme.mode === 'dark' ? 'Terang' : 'Gelap'}</button>
     <button class="btn" onclick={logout}>Keluar</button>
   </div>
@@ -119,7 +122,11 @@
               </button>
               <div class="use">
                 {#each [['VM bersamaan', t.active_vms, t.max_parallel], ['Job hari ini', t.jobs_today, t.max_jobs], ['Menit hari ini', Math.round(t.minutes_today), t.max_minutes]] as [label, a, m]}
-                  <span class="m"><small class="soft">{label}: {a} dari {m || 'tanpa batas'}</small><span class="bar"><i style:width={pct(a, m) + '%'} class:hot={pct(a, m) >= 90}></i></span></span>
+                  {#if t.unlimited}
+                    <span class="m"><small class="soft">{label}: {a}</small><span class="inf"><Icon name="infinity" size={18} />Tanpa batas</span></span>
+                  {:else}
+                    <span class="m"><small class="soft">{label}: {a} dari {m || 'tanpa batas'}</small><span class="bar"><i style:width={pct(a, m) + '%'} class:hot={pct(a, m) >= 90}></i></span></span>
+                  {/if}
                 {/each}
               </div>
               {#if open === t.installation_id}
@@ -195,6 +202,7 @@
   .irow { grid-template-columns: 1fr auto auto; border-bottom: 0; }
   .use { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 0 4px 14px; }
   .m { display: grid; gap: 5px; }
+  .inf { display: flex; align-items: center; gap: 6px; color: var(--cobalt); font-weight: 600; font-size: 13px; height: 6px; line-height: 6px; margin-top: 4px; }
   .bar { display: block; height: 6px; background: var(--rule); }
   .bar i { display: block; height: 100%; background: var(--cobalt); }
   .bar i.hot { background: var(--red); }

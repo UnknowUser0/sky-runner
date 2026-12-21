@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -122,7 +123,7 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	if err != nil {
 		return "", "", err
 	}
-	eff, err := effectiveLimits(ctx, tx, t.override)
+	eff, err := effectiveLimits(ctx, tx, ev.InstallationID, t.override)
 	if err != nil {
 		return "", "", err
 	}
@@ -306,12 +307,20 @@ func newID(prefix string) string {
 }
 
 // CreateJoinToken membuat token sekali pakai untuk mendaftarkan host baru.
-func (s *Store) CreateJoinToken(ctx context.Context, ttl time.Duration) (string, error) {
+// name (boleh kosong) menjadi nama host saat mendaftar, apa pun yang dikirim agent.
+func (s *Store) CreateJoinToken(ctx context.Context, ttl time.Duration, name string) (string, error) {
+	if name != "" && !validHostName(name) {
+		return "", fmt.Errorf("%w: nama host 1-63 karakter: huruf kecil, angka, titik, minus, garis bawah", ErrInvalidValue)
+	}
 	tok, h := newToken("srj_")
-	_, err := s.Pool.Exec(ctx, `INSERT INTO host_join_tokens (token_hash, expires_at) VALUES ($1, now() + $2::interval)`,
-		h, fmt.Sprintf("%d seconds", int(ttl.Seconds())))
+	_, err := s.Pool.Exec(ctx, `INSERT INTO host_join_tokens (token_hash, expires_at, host_name) VALUES ($1, now() + $2::interval, NULLIF($3, ''))`,
+		h, fmt.Sprintf("%d seconds", int(ttl.Seconds())), name)
 	return tok, err
 }
+
+var hostNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+
+func validHostName(n string) bool { return hostNameRe.MatchString(n) }
 
 // JoinTokenValid: join token ada, belum dipakai, dan belum kedaluwarsa.
 // Dipakai agar installer bisa mengunduh sky-agent sebelum host terdaftar.
@@ -408,9 +417,13 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 	hostToken, th := newToken("srh_")
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT used_at IS NULL AND expires_at > now() FROM host_join_tokens WHERE token_hash = $1 FOR UPDATE`,
-			hashToken(joinToken)).Scan(&ok); err != nil || !ok {
+		var fixed *string
+		if err := tx.QueryRow(ctx, `SELECT used_at IS NULL AND expires_at > now(), host_name FROM host_join_tokens WHERE token_hash = $1 FOR UPDATE`,
+			hashToken(joinToken)).Scan(&ok, &fixed); err != nil || !ok {
 			return ErrInvalidToken
+		}
+		if fixed != nil {
+			h.Name = *fixed // nama dari konsol menang atas nama mesin
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO hosts (id, name, token_hash, vcpu_total, memory_mib_total, disk_gib_total, agent_version, info, last_heartbeat_at)
@@ -432,7 +445,15 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 }
 
 // effectiveLimits menggabungkan limit global (settings) dengan override tenant.
-func effectiveLimits(ctx context.Context, tx pgx.Tx, override []byte) (LimitSet, error) {
+// Tenant milik akun admin tidak dibatasi apa pun.
+func effectiveLimits(ctx context.Context, tx pgx.Tx, installation int64, override []byte) (LimitSet, error) {
+	var admin bool
+	if err := tx.QueryRow(ctx, `SELECT `+adminOwnedSQL, installation).Scan(&admin); err != nil {
+		return nil, err
+	}
+	if admin {
+		return unlimited(), nil
+	}
 	var raw []byte
 	err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, settingLimits).Scan(&raw)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -604,7 +625,7 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 				FROM tenants t WHERE t.installation_id = $1 FOR UPDATE`, c.inst).Scan(&suspended, &override, &c.vm.AllowForkJobs, &active); err != nil {
 				return err
 			}
-			eff, err := effectiveLimits(ctx, tx, override)
+			eff, err := effectiveLimits(ctx, tx, c.inst, override)
 			if err != nil {
 				return err
 			}

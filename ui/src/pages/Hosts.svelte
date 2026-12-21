@@ -1,6 +1,7 @@
 <script>
   import Select from '../lib/Select.svelte'
-  import { get, post } from '../lib/api.js'
+  import { get, post, api } from '../lib/api.js'
+  import { confirmDialog } from '../lib/confirm.svelte.js'
   import { ago, clock, copy, duration, gib } from '../lib/format.js'
   import { route, go, href, replaceQuery } from '../lib/router.svelte.js'
   import Status from '../lib/Status.svelte'
@@ -14,7 +15,10 @@
   let err = $state('')
   let q = $state('')
   let sort = $state('name')
-  let add = $state(null) // { command, id, state, name }
+  let add = $state(null) // { stage: 'name' } lalu { command, id, state, name }
+  let newName = $state('')
+  let nameErr = $state('')
+  let creating = $state(false)
   let revoke = $state(null)
   let confirmText = $state('')
 
@@ -58,14 +62,33 @@
   $effect(() => {
     if (route.q.add && !add) newHost()
   })
-  async function newHost() {
+  function newHost() {
+    newName = ''
+    nameErr = ''
+    add = { stage: 'name' }
+  }
+  async function createToken(e) {
+    e.preventDefault()
+    nameErr = ''
+    creating = true
     try {
-      const r = await post('/hosts')
-      add = { command: r.command, register: r.register_command, id: r.id, state: 'waiting', name: '', until: Date.now() + (r.expires_in ?? 3600) * 1000 }
+      const r = await post('/hosts', { name: newName.trim() })
+      add = { command: r.command, register: r.register_command, id: r.id, state: 'waiting', name: newName.trim(), until: Date.now() + (r.expires_in ?? 3600) * 1000 }
       poll(r.id)
+    } catch (x) {
+      nameErr = x.message
+    } finally {
+      creating = false
+    }
+  }
+  async function removeHost(h) {
+    if (!(await confirmDialog({ title: 'Hapus host?', message: `${h.name} dihapus sepenuhnya beserta riwayat VM-nya. Nama ini bisa dipakai host baru.`, action: 'Hapus', danger: true }))) return
+    try {
+      await api('DELETE', '/hosts/' + h.id)
+      go('/hosts')
+      await load()
     } catch (e) {
       err = e.message
-      replaceQuery({ add: '' })
     }
   }
   let now = $state(Date.now())
@@ -140,13 +163,13 @@
     <p class="empty">{hosts.length ? `Tidak ada host bernama “${q}”.` : 'Belum ada host. Klik Tambah host untuk mendapat satu perintah yang dijalankan di mesin ber-KVM.'}</p>
   {:else}
     <div class="rows">
-      <div class="row head hostrow"><span>Nama</span><span>vCPU terpakai</span><span class="r">VM</span><span class="r">RAM</span><span class="r">Heartbeat</span></div>
+      <div class="row head hostrow"><span>Nama</span><span>vCPU terpakai</span><span class="r">VM</span><span class="r">RAM terpakai</span><span class="r">Heartbeat</span></div>
       {#each shown as h (h.id)}
         <a class="row hostrow" href={'#/hosts/' + h.id} aria-current={route.seg[1] === h.id ? 'true' : undefined}>
           <span class="name"><b>{h.name}</b><Status status={h.status} /></span>
           <span class="cap"><SlotMap total={h.vcpu} used={h.used_vcpu} state={h.status} /><small class="soft">{h.used_vcpu} dari {h.vcpu}</small></span>
           <span class="r">{h.active_vms}</span>
-          <span class="r">{gib(h.memory_mib)} GiB</span>
+          <span class="r">{gib(h.used_memory_mib)} / {gib(h.memory_mib)} GiB</span>
           <span class="r soft">{ago(h.last_heartbeat)}</span>
         </a>
       {/each}
@@ -165,7 +188,7 @@
         {#if current.status === 'unhealthy'}<p class="error">Tidak ada heartbeat sejak {clock(current.last_heartbeat)}. Cek service <code>sky-agent</code> di mesinnya.</p>{/if}
       </section>
       <dl class="defs">
-        <dt>RAM</dt><dd>{gib(current.memory_mib)} GiB</dd>
+        <dt>RAM untuk VM</dt><dd>{gib(current.used_memory_mib)} GiB terpakai dari {gib(current.memory_mib)} GiB</dd>
         <dt>Disk</dt><dd>{current.disk_gib} GiB</dd>
         <dt>Heartbeat</dt><dd>{ago(current.last_heartbeat)}</dd>
         <dt>ID</dt><dd class="mono">{current.id}</dd>
@@ -184,10 +207,14 @@
             <dt>KVM</dt><dd>{i.kvm ? 'tersedia' : 'tidak ada, VM tidak bisa jalan'}</dd>
             {#if i.uptime_sec}<dt>Menyala</dt><dd>{duration(new Date(Date.now() - i.uptime_sec * 1000))}</dd>{/if}
           </dl>
-          <p class="hint" style="margin-top:8px">Kapasitas VM di atas sudah dikurangi cadangan host. Angka ini diperbarui otomatis tiap heartbeat.</p>
+          {#if i.memory_total_mib}
+            <p class="hint" style="margin-top:8px">Dari {i.cpu_threads} vCPU dan {gib(i.memory_total_mib)} GiB RAM fisik, {i.cpu_threads - current.vcpu} vCPU dan {gib(i.memory_total_mib - current.memory_mib)} GiB disisihkan untuk sistem host (<code>SKY_RESERVED_VCPU</code> dan <code>SKY_RESERVED_MEMORY_MIB</code> di <code>/etc/sky-runner/agent.env</code>, lalu <code>sky-agent restart</code>). Kapasitas VM diperbarui tiap heartbeat.</p>
+          {/if}
         </section>
       {/if}
-      {#if current.status !== 'revoked'}
+      {#if current.status === 'revoked'}
+        <div class="tools"><button class="btn danger" onclick={() => removeHost(current)}>Hapus host</button></div>
+      {:else}
         <div class="tools">
           {#if current.status === 'draining'}
             <button class="btn" onclick={() => act(current, 'undrain')}>Buka kembali</button>
@@ -215,7 +242,18 @@
   {/if}
 {/if}
 
-{#if add}
+{#if add?.stage === 'name'}
+  <Modal title="Tambah host" onclose={closeAdd}>
+    <form onsubmit={createToken} class="nameform">
+      <label class="field">Nama host
+        <input class="input mono" bind:value={newName} required maxlength="63" pattern="[a-z0-9][a-z0-9._\-]*" placeholder="kvm-sg-01" autocomplete="off" />
+        <span class="hint">Nama ini yang tampil di konsol, apa pun nama mesinnya. Huruf kecil, angka, titik, minus, garis bawah.</span>
+      </label>
+      {#if nameErr}<p class="error" role="alert">{nameErr}</p>{/if}
+      <div class="foot"><button type="button" class="btn" onclick={closeAdd}>Batal</button><button class="btn primary" disabled={creating}>{creating ? 'Membuat…' : 'Buat perintah'}</button></div>
+    </form>
+  </Modal>
+{:else if add}
   <Modal title="Tambah host" onclose={closeAdd}>
     <p class="soft lead">Pasang agent di satu mesin Linux. Perintah ini sekali pakai dan mendaftarkan mesin ke controller.</p>
     <div class="chips" role="group" aria-label="Cara pemasangan">
@@ -263,7 +301,8 @@
 {/if}
 
 <style>
-  .hostrow { grid-template-columns: minmax(150px, 1.2fr) 2fr 60px 90px 110px; }
+  .nameform { display: grid; gap: 16px; }
+  .hostrow { grid-template-columns: minmax(150px, 1.2fr) 2fr 60px 130px 110px; }
   .name { display: grid; gap: 2px; }
   .cap { display: grid; gap: 4px; }
   .cap small { font-size: 13px; }
