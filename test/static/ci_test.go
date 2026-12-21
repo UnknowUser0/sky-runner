@@ -53,8 +53,13 @@ func TestWorkflowsAreCheap(t *testing.T) {
 			if j.Timeout <= 0 || j.Timeout > limit {
 				t.Errorf("%s job %s: timeout-minutes wajib 1..%d, sekarang %d", f, name, limit, j.Timeout)
 			}
-			if r, ok := j.RunsOn.(string); !ok || r == "self-hosted" || len(r) >= 10 && r[:10] == "sky-runner" {
-				t.Errorf("%s job %s: runs-on harus satu label runner GitHub-hosted, sekarang %v", f, name, j.RunsOn)
+			r, ok := j.RunsOn.(string)
+			if !ok || r == "self-hosted" {
+				t.Errorf("%s job %s: runs-on harus satu label (bukan self-hosted), sekarang %v", f, name, j.RunsOn)
+			}
+			// Rilis tidak boleh bergantung pada infrastruktur yang sedang diuji.
+			if strings.Contains(j.If, "refs/tags/") && !strings.HasPrefix(r, "ubuntu-") {
+				t.Errorf("%s job %s: job rilis harus di runner GitHub-hosted, sekarang %v", f, name, j.RunsOn)
 			}
 		}
 	}
