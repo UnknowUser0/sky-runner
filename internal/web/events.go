@@ -7,10 +7,14 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-var eventPoll = 2 * time.Second // var: test mempercepat
+// eventPoll atomik karena goroutine hub hidup lebih lama dari test yang mengubahnya.
+var eventPoll atomic.Int64
+
+func init() { eventPoll.Store(int64(2 * time.Second)) }
 
 // hub membandingkan sidik jari data tiap eventPoll selama ada pelanggan SSE
 // (tanpa pelanggan tidak ada query sama sekali) dan menyiarkan topik yang berubah.
@@ -38,7 +42,7 @@ func (h *hub) subscribe(c *Console) (chan []string, func()) {
 func (h *hub) loop(c *Console) {
 	var last map[string]string
 	for {
-		time.Sleep(eventPoll)
+		time.Sleep(time.Duration(eventPoll.Load()))
 		h.mu.Lock()
 		if len(h.subs) == 0 {
 			h.running = false
