@@ -233,7 +233,7 @@ Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diu
 3. **Environment** (tab Environment; Dokploy menulisnya ke `.env` di sebelah compose file, dan compose membacanya untuk `${...}`):
 
    ```env
-   SKY_VERSION=0.1.0
+   SKY_VERSION=0.2.0
    SKY_PUBLIC_URL=https://runner.contoh.com
    GITHUB_APP_ID=123456
    SKY_SECRETS_DIR=/etc/sky-runner/secrets
