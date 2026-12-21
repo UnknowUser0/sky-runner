@@ -1,4 +1,5 @@
 <script>
+  import { live as watch } from '../lib/live.js'
   import { get } from '../lib/api.js'
   import { ago, duration, gib } from '../lib/format.js'
   import { href } from '../lib/router.svelte.js'
@@ -25,8 +26,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 10000)
-    return () => clearInterval(t)
+    return watch(['hosts', 'jobs', 'tenants'], load, 30000)
   })
 
   let range = $state('24h')

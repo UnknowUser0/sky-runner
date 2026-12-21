@@ -326,7 +326,7 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 
 ## 11. Base image (dibangun CI, tanpa Docker socket)
 
-`image/Dockerfile` dibangun oleh workflow rilis (`.github/workflows/release.yml`, job `base-image`) untuk setiap tag `v*`. Tidak ada service Compose untuk ini dan control plane tidak menyimpan image. Hasilnya aset GitHub Release (`vmlinux`, `rootfs.ext4.gz`, `software-list.txt`, `SHA256SUMS`) yang diunduh langsung oleh setiap host agent, sekali per versi. Build manual untuk base image kustom:
+`image/Dockerfile` dibangun oleh pipeline rilis (`.github/workflows/ci.yml`, job `base-image`, hanya untuk tag) untuk setiap tag `v*`. Tidak ada service Compose untuk ini dan control plane tidak menyimpan image. Hasilnya aset GitHub Release (`vmlinux`, `rootfs.ext4.gz`, `software-list.txt`, `SHA256SUMS`) yang diunduh langsung oleh setiap host agent, sekali per versi. Build manual untuk base image kustom:
 
 ```bash
 docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .

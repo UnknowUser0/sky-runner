@@ -1,4 +1,5 @@
 <script>
+  import { live } from '../lib/live.js'
   import { get, api, post } from '../lib/api.js'
   import { ago } from '../lib/format.js'
   import { passwordOk } from '../lib/password.js'
@@ -28,7 +29,7 @@
     }
     loaded = true
   }
-  load()
+  $effect(() => live(['users'], load, 60000))
 
   const admins = $derived(users.filter((u) => u.role === 'admin'))
   const people = $derived(users.filter((u) => u.role !== 'admin'))

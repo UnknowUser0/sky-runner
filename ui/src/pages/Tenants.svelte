@@ -1,4 +1,5 @@
 <script>
+  import { live } from '../lib/live.js'
   import Select from '../lib/Select.svelte'
   const MODES = [{ value: 'inherit', label: 'Ikuti global' }, { value: 'custom', label: 'Atur sendiri' }, { value: 'off', label: 'Matikan' }]
   import { get, api } from '../lib/api.js'
@@ -23,8 +24,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 15000)
-    return () => clearInterval(t)
+    return live(['tenants', 'jobs'], load, 30000)
   })
   const shown = $derived(tenants.filter((t) => t.login.toLowerCase().includes(q.toLowerCase())))
   const current = $derived(route.seg[1] ? tenants.find((t) => String(t.installation_id) === route.seg[1]) : null)

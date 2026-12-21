@@ -1,4 +1,5 @@
 <script>
+  import { live } from '../lib/live.js'
   import { get, api } from '../lib/api.js'
   import Modal from '../lib/Modal.svelte'
   import { confirmDialog } from '../lib/confirm.svelte.js'
@@ -16,7 +17,7 @@
       err = e.message
     }
   }
-  load()
+  $effect(() => live(['labels'], load, 60000))
 
   const add = () => ((formErr = ''), (f = { old: '', name: 'sky-runner-', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }))
   const edit = (r) => ((formErr = ''), (f = { old: r.name, ...r }))

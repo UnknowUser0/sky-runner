@@ -52,6 +52,7 @@ type Admin interface {
 	DeleteUser(ctx context.Context, id int64) error
 	Labels(ctx context.Context) ([]store.LabelRow, error)
 	LabelSet(ctx context.Context) (*labels.Set, error)
+	Fingerprint(ctx context.Context) (map[string]string, error)
 	CreateLabel(ctx context.Context, r store.LabelRow) error
 	UpdateLabel(ctx context.Context, old string, r store.LabelRow) error
 	DeleteLabel(ctx context.Context, name string) error
@@ -113,6 +114,7 @@ type Console struct {
 	// oauthPending: state OAuth -> user yang memulainya (cookie sesi Strict tidak ikut
 	// saat GitHub mengalihkan balik). shortcut: di memori, hilang saat restart; ulangi saja.
 	oauthPending sync.Map
+	hub          hub
 	// dist menggantikan UI yang di-embed (test).
 	dist fs.FS
 }
@@ -135,6 +137,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/invite/accept", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteAccept)))))
 	c.registerWorkspaces(mux)
 
+	mux.Handle("GET /api/v1/events", c.authedAny(c.events))
 	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
 	mux.Handle("GET /api/v1/hosts", c.authed(c.hosts))
 	mux.Handle("POST /api/v1/hosts", c.authed(c.hostNew))

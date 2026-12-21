@@ -2,6 +2,7 @@ package static
 
 import (
 	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 
@@ -34,7 +35,8 @@ func TestWorkflowsAreCheap(t *testing.T) {
 			} `yaml:"concurrency"`
 			Jobs map[string]struct {
 				RunsOn  any `yaml:"runs-on"`
-				Timeout int `yaml:"timeout-minutes"`
+				Timeout int    `yaml:"timeout-minutes"`
+				If      string `yaml:"if"`
 			} `yaml:"jobs"`
 		}
 		if err := yaml.Unmarshal(raw, &wf); err != nil {
@@ -43,11 +45,11 @@ func TestWorkflowsAreCheap(t *testing.T) {
 		if wf.Concurrency.Group == "" || !wf.Concurrency.CancelInProgress {
 			t.Errorf("%s: concurrency + cancel-in-progress wajib", f)
 		}
-		limit := 30
-		if push, ok := wf.On["push"]; ok && len(wf.On) == 1 && len(push.Tags) > 0 && len(push.Branches) == 0 {
-			limit = 120 // hanya rilis bertag: jarang jalan, boleh lama (kompilasi kernel)
-		}
 		for name, j := range wf.Jobs {
+			limit := 30
+			if strings.Contains(j.If, "refs/tags/") {
+				limit = 120 // job rilis (hanya tag): jarang jalan, boleh lama (kompilasi kernel)
+			}
 			if j.Timeout <= 0 || j.Timeout > limit {
 				t.Errorf("%s job %s: timeout-minutes wajib 1..%d, sekarang %d", f, name, limit, j.Timeout)
 			}

@@ -1,4 +1,5 @@
 <script>
+  import { live } from '../lib/live.js'
   import { get } from '../lib/api.js'
   import { ago, duration, clock } from '../lib/format.js'
   import { route, go, href, replaceQuery } from '../lib/router.svelte.js'
@@ -20,8 +21,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 10000)
-    return () => clearInterval(t)
+    return live(['jobs'], load, 30000)
   })
 
   const filters = [

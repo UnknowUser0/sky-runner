@@ -1,6 +1,6 @@
 # Base image sky-runner: kernel + rootfs guest microVM.
 #
-# Dibangun CI rilis (.github/workflows/release.yml) menjadi aset GitHub Release;
+# Dibangun pipeline rilis (.github/workflows/ci.yml, job base-image) menjadi aset GitHub Release;
 # host agent mengunduhnya sendiri. Tidak ada service Compose untuk ini.
 # Build manual (mis. base image kustom, lihat docs/install.md):
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .

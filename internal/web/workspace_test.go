@@ -1,12 +1,15 @@
 package web
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
@@ -258,4 +261,40 @@ func TestLabelsCRUD(t *testing.T) {
 	if code, _, _ := admin.do("DELETE", "/api/v1/labels/sky-runner-small", nil); code != 409 {
 		t.Fatalf("hapus label terakhir = %d, mau 409", code)
 	}
+}
+
+// SSE: tanpa login ditolak; setelah login, perubahan data (label baru) memicu event "change".
+func TestEventsStream(t *testing.T) {
+	eventPoll = 50 * time.Millisecond
+	t.Cleanup(func() { eventPoll = 2 * time.Second })
+	srv, _, _ := newConsole(t)
+	admin := &client{t: t, srv: srv}
+	if code, _, _ := admin.do("GET", "/api/v1/events", nil); code != 401 {
+		t.Fatalf("tanpa login = %d, mau 401", code)
+	}
+	_, _, ck := admin.do("POST", "/api/v1/setup", creds{"admin@contoh.com", "Password-Panjang1!"})
+	admin.jar = ck
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/v1/events", nil)
+	for _, c := range ck {
+		req.AddCookie(c)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("buka stream: %v %v", err, resp)
+	}
+	defer resp.Body.Close()
+	go func() {
+		time.Sleep(300 * time.Millisecond) // beri hub waktu mengambil sidik jari awal
+		admin.do("POST", "/api/v1/labels", map[string]any{"name": "sky-runner-live", "vcpu": 2, "memory_mib": 4096, "disk_gib": 20})
+	}()
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "data: ") && strings.Contains(sc.Text(), "labels") {
+			return
+		}
+	}
+	t.Fatalf("event labels tidak datang: %v", sc.Err())
 }

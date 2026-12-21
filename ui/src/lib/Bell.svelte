@@ -1,4 +1,5 @@
 <script>
+  import { live } from './live.js'
   // Lonceng notifikasi. links=false untuk workspace pengguna (tidak punya router).
   import { get, post } from './api.js'
   import { ago } from './format.js'
@@ -21,8 +22,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 30000)
-    return () => clearInterval(t)
+    return live(['notifications'], load, 60000)
   })
   async function toggle() {
     open = !open

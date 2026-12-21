@@ -1,4 +1,5 @@
 <script>
+  import { live } from './lib/live.js'
   // Workspace pengguna: masuk dengan GitHub, pilih repo, pakai di workflow.
   import { get, api, post } from './lib/api.js'
   import { ago, duration } from './lib/format.js'
@@ -29,8 +30,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 15000)
-    return () => clearInterval(t)
+    return live(['jobs', 'tenants', 'notifications'], load, 30000)
   })
   async function logout() {
     await post('/logout').catch(() => {})

@@ -1,4 +1,5 @@
 <script>
+  import { live } from '../lib/live.js'
   import Select from '../lib/Select.svelte'
   import { get, post, api } from '../lib/api.js'
   import { confirmDialog } from '../lib/confirm.svelte.js'
@@ -33,8 +34,7 @@
   }
   $effect(() => {
     load()
-    const t = setInterval(load, 10000)
-    return () => clearInterval(t)
+    return live(['hosts', 'jobs'], load, 30000)
   })
 
   const shown = $derived(
