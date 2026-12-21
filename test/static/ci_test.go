@@ -2,18 +2,17 @@ package static
 
 import (
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
 // Pagar biaya CI: setiap workflow wajib punya concurrency dengan
-// cancel-in-progress, setiap job wajib timeout-minutes (maks 30 menit; 120
-// untuk workflow yang hanya dipicu tag rilis), dan tidak boleh memakai runner
-// sky-runner/self-hosted (CI tidak boleh bergantung pada infrastruktur yang
-// sedang diuji).
+// cancel-in-progress dan setiap job wajib timeout-minutes (maks 30 menit; 120
+// untuk job yang hanya jalan pada tag rilis). Job rilis wajib di runner
+// GitHub-hosted; job CI boleh memakai label sky-runner-* (dogfooding).
 func TestWorkflowsAreCheap(t *testing.T) {
 	files, _ := filepath.Glob("../../.github/workflows/*.yml")
 	if len(files) == 0 {
@@ -34,7 +33,7 @@ func TestWorkflowsAreCheap(t *testing.T) {
 				CancelInProgress bool   `yaml:"cancel-in-progress"`
 			} `yaml:"concurrency"`
 			Jobs map[string]struct {
-				RunsOn  any `yaml:"runs-on"`
+				RunsOn  any    `yaml:"runs-on"`
 				Timeout int    `yaml:"timeout-minutes"`
 				If      string `yaml:"if"`
 			} `yaml:"jobs"`
