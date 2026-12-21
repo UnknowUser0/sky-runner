@@ -101,51 +101,62 @@ Halaman App → **Install App** → pilih akun/organisasi → *All repositories*
 
 Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan tidak mengizinkan repo publik. Kalau job dari repo publik tetap `queued` walau VM sudah siap, buka **Organization settings → Actions → Runner groups → Default** dan izinkan repo publik, atau buat runner group khusus lalu isi `runner_group_id` tenant (perlu dicek ulang: nama menu persis di UI GitHub saat ini).
 
-## 5. Jalankan control plane
+## 5. Jalankan control plane (mesin tanpa KVM)
+
+Control plane (Caddy, controller, Postgres) berjalan di Docker Compose dan **tidak butuh KVM**. Ia bisa di VPS biasa, terpisah dari mesin agent.
 
 ```bash
-cp .env.example .env
-nano .env        # SKY_DOMAIN, ACME_EMAIL, GITHUB_APP_ID
-docker compose up -d
-docker compose ps                # semua service healthy
-docker compose logs -f controller
+git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
+cp .env.example .env && nano .env     # SKY_DOMAIN, ACME_EMAIL, GITHUB_APP_ID
+sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem
 ```
 
-Cek konfigurasi dari sisi controller:
+`install-controller.sh` melakukan, dan aman dijalankan ulang:
 
-```bash
-docker compose exec controller /sky-runner doctor
-```
+1. memasang Docker Engine + Compose plugin dari repo apt resmi Docker bila belum ada (Debian/Ubuntu; distro lain: pasang manual dulu);
+2. preflight `--role controller`;
+3. memeriksa `.env` (berhenti dan memberi tahu bila `SKY_DOMAIN`, `ACME_EMAIL`, atau `GITHUB_APP_ID` kosong);
+4. membuat secret (`init-secrets.sh`, mode 0400);
+5. `docker compose up --wait` dan `sky-runner doctor`;
+6. membangun base image VM (kernel + rootfs) yang nanti diunduh host agent. Build pertama mengompilasi kernel, jadi butuh waktu (belasan sampai puluhan menit, bergantung CPU) dan beberapa GB ruang. Lewati dengan `--no-image` bila mau dijalankan nanti: `docker compose --profile build run --rm image-builder`.
 
 `doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
 
-Dashboard: `https://<SKY_DOMAIN>/dashboard` (user `admin`, password: `sudo cat secrets/dashboard_password`). Dashboard hanya-baca. Untuk mematikannya, kosongkan file itu (`sudo truncate -s 0 secrets/dashboard_password`) lalu `docker compose up -d controller`; `/dashboard` akan menjawab 404.
+**Konsol web:** buka `https://<SKY_DOMAIN>/` dan masuk dengan password di `secrets/dashboard_password` (`sudo cat secrets/dashboard_password`). Dari konsol kamu bisa melihat antrean, job, dan host, menambah host (membuat join token beserta perintah pemasangannya), mencabut host, dan mengubah kuota tenant. Untuk mematikan konsol, kosongkan file itu (`sudo truncate -s 0 secrets/dashboard_password`) lalu `docker compose up -d controller`.
 
 Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`.
 
-## 5b. Pasang host agent
+Rebuild base image (misalnya setelah mengubah `image/packages.txt` atau menaikkan versi runner): `docker compose --profile build build image-builder && docker compose --profile build run --rm image-builder`, lalu jalankan ulang `install-agent.sh` di setiap host agent.
 
-Base image VM (kernel + rootfs) dibuat sekali. Build pertama mengompilasi kernel, jadi butuh waktu (bergantung CPU, umumnya belasan sampai puluhan menit) dan beberapa GB ruang untuk cache build Docker:
+## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
+
+Buat join token, lewat konsol web (**Host → Tambah host**, perintah lengkap langsung ditampilkan) atau di mesin control plane:
 
 ```bash
-docker compose --profile build run --rm image-builder
-ls -lh /var/lib/sky-runner/images        # vmlinux, rootfs.ext4, software-list.txt
+docker compose exec controller /sky-runner host join-token    # sekali pakai, berlaku 1 jam
 ```
 
-Rebuild (misalnya setelah mengubah `image/packages.txt` atau menaikkan versi runner): `docker compose --profile build build image-builder` lalu jalankan perintah di atas lagi. Rollback base image: salin `*.prev` menimpa file aktif; VM baru memakai versi itu.
-
-Lalu pasang agent sebagai systemd service. Skrip ini menjalankan preflight, mengunduh Firecracker + jailer (versi dipin, checksum diverifikasi), membangun `sky-agent` lewat `docker build` (tanpa Docker socket di container), memasang unit systemd, dan mendaftarkan host ke controller dengan token sekali pakai:
+Di mesin agent:
 
 ```bash
-sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"
+git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
+sudo ./scripts/install-agent.sh --controller https://<SKY_DOMAIN> --join <token>
 journalctl -u sky-agent -f
 ```
 
-Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`.
+`install-agent.sh`:
 
-Upgrade: `git pull && sudo ./scripts/install-agent.sh`. Rollback ke binary sebelumnya: `sudo ./scripts/install-agent.sh --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart.
+1. memasang paket yang dibutuhkan bila belum ada: `nftables`, `iproute2`, `e2fsprogs`, `curl`, `ca-certificates` (Debian/Ubuntu). `nftables.service` sengaja tidak diaktifkan, karena konfigurasi bawaannya menghapus semua aturan saat boot;
+2. menjalankan preflight `--role agent`;
+3. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
+4. mengunduh `sky-agent` dan base image VM **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
+5. memasang unit systemd, mendaftarkan host, dan menjalankan agent.
 
-Host tambahan (multi-host): clone repo di host itu, jalankan `preflight.sh --role agent`, lalu `install-agent.sh --join <token> --controller https://<domain-controller>`. Token dibuat di host controller.
+Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 20) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
+
+Upgrade agent dan base image: `git pull && sudo ./scripts/install-agent.sh` (tanpa `--join`; token host dibaca dari pendaftaran sebelumnya, hanya file yang berubah yang diunduh). Rollback binary: `sudo ./scripts/install-agent.sh --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart.
+
+Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 
 ## 6. Nested virtualization
 
@@ -213,7 +224,8 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
-| `sky-agent` gagal start: `base image belum ada` | image-builder belum dijalankan | §5b |
+| `sky-agent` gagal start: `base image belum ada` | base image belum dibangun di control plane | §5, lalu jalankan ulang `install-agent.sh` |
+| `install-agent.sh`: `401` saat mengunduh artefak | join token salah, kedaluwarsa (1 jam), atau sudah dipakai | buat token baru |
 | `sky-agent`: `pindah ke cgroup leaf` | Unit tanpa `Delegate=yes` atau cgroup v1 | Pasang ulang unit dari `deploy/`; host harus cgroup v2 |
 | VM boot tetapi job tidak pernah jalan, log agent `serve_jit` timeout | Guest tidak bisa mengambil JIT lewat vsock, atau kernel guest tanpa vsock | Lihat `/var/lib/sky-runner/logs/<id>.log` (konsol guest) |
 | Job jalan tetapi tidak bisa mengunduh apa pun | Trafik VM dijatuhkan chain FORWARD Docker, atau uplink salah | `sudo iptables -L DOCKER-USER -n` harus berisi aturan `srh+`; cek `SKY_UPLINK` |

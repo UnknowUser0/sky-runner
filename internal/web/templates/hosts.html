@@ -1,0 +1,28 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Host agent</h1>
+  <form method="post" action="/hosts/new"><button class="btn primary" type="submit">+ Tambah host</button></form>
+</div>
+<div class="cards">
+{{range .Data}}
+  <section class="card host-card" id="{{.ID}}">
+    <div class="card-head"><b>{{.Name}}</b>{{template "pill" .Status}}</div>
+    <dl class="facts compact">
+      <div><dt>VM aktif</dt><dd>{{.ActiveVMs}}</dd></div>
+      <div><dt>vCPU</dt><dd>{{.UsedVCPU}} / {{.VCPU}}</dd></div>
+      <div><dt>RAM</dt><dd>{{.MemoryMiB}} MiB</dd></div>
+      <div><dt>Disk</dt><dd>{{.DiskGiB}} GiB</dd></div>
+      <div><dt>Heartbeat</dt><dd>{{ago .LastHeartbeat}}</dd></div>
+      <div><dt>Agent</dt><dd>{{if .AgentVersion}}{{.AgentVersion}}{{else}}-{{end}}</dd></div>
+    </dl>
+    <progress value="{{.UsedVCPU}}" max="{{.VCPU}}"></progress>
+    <div class="card-foot"><code class="muted">{{.ID}}</code>{{if ne .Status "revoked"}}<a class="btn danger sm" href="/hosts/{{.ID}}/revoke">Cabut</a>{{end}}</div>
+  </section>
+{{else}}
+  <section class="card empty">
+    <b>Belum ada host agent</b>
+    <p class="muted">Host agent adalah mesin ber-KVM yang menjalankan microVM. Tekan <b>Tambah host</b> untuk mendapat perintah pemasangan.</p>
+  </section>
+{{end}}
+</div>
+{{end}}

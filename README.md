@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: semua tahap kode (1–7) selesai, belum rilis.** Controller, host agent, guest image, CLI, dan dashboard sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: semua tahap kode (1–7) selesai, belum rilis.** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -50,16 +50,18 @@ Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh 
 
 ## Quickstart
 
-> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Build image pertama (langkah 5) mengompilasi kernel dan butuh waktu.
+> Buat GitHub App dulu ([docs/install.md §4](docs/install.md#4-membuat-github-app)). Build base image pertama (langkah 2) mengompilasi kernel dan butuh waktu.
 
 ```bash
-git clone <repo> sky-runner && cd sky-runner
-sudo ./scripts/preflight.sh                                  # 1. cek mesin: semua harus PASS
-sudo ./scripts/init-secrets.sh ~/Downloads/app.private-key.pem   # 2. secret (mode 0400)
-cp .env.example .env && nano .env                            # 3. domain, email ACME, GitHub App ID
-docker compose up -d                                         # 4. Caddy + controller + Postgres
-docker compose --profile build run --rm image-builder        # 5. base image VM, sekali saja
-sudo ./scripts/install-agent.sh --join "$(docker compose exec controller /sky-runner host join-token)"  # 6. host agent
+# Mesin control plane (tanpa KVM):
+git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
+cp .env.example .env && nano .env                                    # 1. domain, email ACME, GitHub App ID
+sudo ./scripts/install-controller.sh ~/Downloads/app.private-key.pem  # 2. Docker, secret, control plane, base image VM
+# 3. buka https://<domain>/ → Host → Tambah host, salin perintahnya
+
+# Mesin agent (ber-KVM, tanpa Docker):
+git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
+sudo ./scripts/install-agent.sh --controller https://<domain> --join <token>   # 4. paket, Firecracker, agent
 ```
 
 Panduan lengkap (GitHub App, DNS/TLS, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
@@ -104,7 +106,7 @@ sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
 sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
-- **Dashboard:** `https://<SKY_DOMAIN>/dashboard`, user `admin`, password di `secrets/dashboard_password`. Hanya-baca, tanpa JavaScript, refresh tiap 15 detik.
+- **Konsol web:** `https://<SKY_DOMAIN>/`, password di `secrets/dashboard_password`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah/cabut host, ubah kuota tenant. Tema gelap, tanpa aset eksternal, JavaScript hanya untuk tombol salin.
 - **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
 - **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
 
@@ -139,7 +141,7 @@ CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, ru
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
 | 4 | Host agent + lifecycle microVM | kode selesai |
 | 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
-| 6 | CLI, dashboard minimal, observability | selesai |
+| 6 | CLI, konsol web, observability | selesai |
 | 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
 
 ## FAQ

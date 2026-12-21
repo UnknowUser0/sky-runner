@@ -58,7 +58,7 @@ flowchart TB
 
 | Boundary | Yang melintas | Kontrol |
 |---|---|---|
-| B1: Internet → Caddy/controller | Webhook, API agent, dashboard | TLS, batas body, rate limit, HMAC (webhook), token host (agent), Basic Auth + CSP (dashboard, hanya-baca). `/metrics`, `/healthz`, `/readyz` diblokir Caddy. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
+| B1: Internet → Caddy/controller | Webhook, API agent, dashboard | TLS, batas body, rate limit, HMAC (webhook), token host (agent), konsol web: password admin, cookie sesi HttpOnly + SameSite=Strict + HMAC, cek Origin untuk POST (CSRF), CSP `self` tanpa aset eksternal, rate limit login. `/metrics`, `/healthz`, `/readyz` diblokir Caddy. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
 | B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
 | B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
 | B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |
@@ -144,7 +144,9 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Data tersisa antar-job | Scratch disk baru per job, rootfs read-only, file dihapus | Data di file sparse yang dihapus bisa tersisa di blok disk host; hanya terbaca oleh root host. Enkripsi disk host disarankan |
 | DoS kapasitas oleh satu tenant | Kuota paralel/harian/menit, cgroup, timeout | Bandwidth belum dibatasi di v1 |
 | Job membanjiri serial console untuk memenuhi disk host | Log konsol per VM dibatasi 16 MiB di agent, dihapus setelah 7 hari (tmpfiles) | Tidak ada |
-| Tebak password dashboard | Basic Auth dengan perbandingan waktu-konstan, rate limit 120/menit per IP, password acak 40 karakter dari `init-secrets.sh`, dashboard hanya-baca | Kalau password bocor, penyerang melihat nama repo, tenant, dan host (tanpa secret). Dashboard bisa dimatikan |
+| Tebak password konsol web | Perbandingan waktu-konstan, rate limit login 10/menit per IP, password acak 40 karakter dari `init-secrets.sh` | Kalau password bocor, penyerang bisa melihat repo/tenant/host, membuat join token, mencabut host, dan mengubah kuota (bukan membaca secret GitHub). Ganti password = semua sesi batal. Konsol bisa dimatikan |
+| CSRF terhadap konsol | Cookie SameSite=Strict, POST ditolak bila `Origin`/`Sec-Fetch-Site` lintas situs, form-action `self` | Tidak ada |
+| Artefak agent dipalsukan atau dicuri | Unduhan hanya lewat HTTPS dengan join token yang masih berlaku atau token host; installer memverifikasi sha256 dari manifest controller; nama file allowlist | Artefak tidak berisi secret, jadi pencurian berdampak kecil. Bila controller disusupi, ia bisa menyajikan agent palsu; ini sama dengan risiko "controller disusupi" |
 | Penyalahgunaan setelah host dicabut | `sky hosts revoke` menolak token host, menandai VM-nya gagal, dan mengantrekan ulang request yang belum mulai | VM yang sudah berjalan di host itu tetap hidup sampai agent dihentikan; hentikan service di host tersebut |
 | Side-channel CPU (Spectre-class) | Disarankan: kernel host dengan mitigasi aktif, SMT dimatikan untuk multi-tenant tidak tepercaya (lihat [prod-host-setup Firecracker](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md)) | Mitigasi penuh mengurangi performa; keputusan operator |
 | Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |

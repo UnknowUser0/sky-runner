@@ -1,0 +1,52 @@
+{{define "layout"}}<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+<title>{{.Title}} · sky-runner</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+{{if .Nav}}
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="22" height="22"><span>sky-runner</span></a>
+    <span class="crumb">/ control plane</span>
+    <span class="spacer"></span>
+    {{if .Version}}<span class="ver">{{.Version}}</span>{{end}}
+    <form method="post" action="/logout"><button class="btn ghost sm" type="submit">Keluar</button></form>
+  </div>
+  <nav class="tabs" aria-label="Navigasi utama">
+    <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Ringkasan</a>
+    <a href="/jobs" {{if eq .Nav "jobs"}}aria-current="page"{{end}}>Job</a>
+    <a href="/hosts" {{if eq .Nav "hosts"}}aria-current="page"{{end}}>Host</a>
+    <a href="/tenants" {{if eq .Nav "tenants"}}aria-current="page"{{end}}>Tenant</a>
+  </nav>
+</header>
+{{end}}
+<main class="{{if .Nav}}wrap{{else}}center{{end}}">
+{{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "pill"}}<span class="pill {{tone .}}"><i></i>{{.}}</span>{{end}}
+
+{{define "jobrows"}}
+<div class="table-wrap"><table>
+<thead><tr><th>Job</th><th>Repo</th><th>Label</th><th>Status</th><th>Host</th><th>Masuk</th></tr></thead>
+<tbody>
+{{range .}}<tr>
+  <td><a href="/jobs/{{.ID}}">#{{.ID}}</a></td>
+  <td>{{.Repo}}</td>
+  <td><code>{{.Label}}</code></td>
+  <td>{{template "pill" .Status}}{{if .Conclusion}} <small class="muted">{{.Conclusion}}</small>{{end}}{{if .RejectReason}} <small class="muted">{{.RejectReason}}</small>{{end}}</td>
+  <td>{{if .Host}}{{.Host}}{{else}}<span class="muted">-</span>{{end}}</td>
+  <td class="muted">{{since .QueuedAt}}</td>
+</tr>{{else}}<tr><td colspan="6" class="muted">Belum ada job.</td></tr>{{end}}
+</tbody></table></div>
+{{end}}

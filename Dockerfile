@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}"
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
       -o /out/sky-agent ./cmd/sky-agent
 
-# Hanya untuk mengekspor binary agent ke host (scripts/install-agent.sh):
+# Untuk pengembangan: ekspor binary agent tanpa menjalankan controller.
 #   docker build --target agent-bin --output type=local,dest=./bin .
 FROM scratch AS agent-bin
 COPY --from=build /out/sky-agent /sky-agent
@@ -19,6 +19,9 @@ COPY --from=build /out/sky-agent /sky-agent
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/sky-runner /sky-runner
+# sky-agent ikut di image controller: host agent mengunduhnya dari controller
+# (GET /agent/v1/artifacts/sky-agent), jadi versi agent selalu sama dengan controller.
+COPY --from=build /out/sky-agent /sky-agent
 # uid 65532 = "nonroot". File di secrets/ harus dimiliki uid ini (scripts/init-secrets.sh).
 USER 65532:65532
 EXPOSE 8080

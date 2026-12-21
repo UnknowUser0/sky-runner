@@ -491,3 +491,75 @@ func TestAdminReads(t *testing.T) {
 		t.Fatalf("request setelah revoke = %s", s)
 	}
 }
+
+// TestArtifacts: installer mengunduh sky-agent dan base image dengan join token
+// (tanpa memakainya habis) atau token host; nama di luar allowlist ditolak.
+func TestArtifacts(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	agentBin := dir + "/sky-agent"
+	if err := os.WriteFile(agentBin, []byte("ELF-palsu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/vmlinux", []byte("kernel"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mux := http.NewServeMux()
+	api := &agentapi.API{Store: e.st, JIT: e.gh, Log: log, Artifacts: &agentapi.Artifacts{AgentBinary: agentBin, ImagesDir: dir}}
+	api.Register(mux, func(h http.Handler) http.Handler { return h })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	get := func(path, tok string) (int, string, http.Header) {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), resp.Header
+	}
+
+	join, err := e.st.CreateJoinToken(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := get("/agent/v1/artifacts", ""); code != 401 {
+		t.Fatalf("tanpa token = %d", code)
+	}
+	if code, _, _ := get("/agent/v1/artifacts", "srj_palsu"); code != 401 {
+		t.Fatalf("join token palsu = %d", code)
+	}
+	code, body, _ := get("/agent/v1/artifacts", join)
+	if code != 200 || !strings.Contains(body, `"name":"sky-agent"`) || !strings.Contains(body, `"name":"vmlinux"`) || strings.Contains(body, "rootfs") {
+		t.Fatalf("manifest = %d %s", code, body)
+	}
+	code, body, h := get("/agent/v1/artifacts/sky-agent", join)
+	sum := sha256.Sum256([]byte("ELF-palsu"))
+	if code != 200 || body != "ELF-palsu" || h.Get("X-Sky-SHA256") != hex.EncodeToString(sum[:]) {
+		t.Fatalf("unduh = %d %q %v", code, body, h)
+	}
+	if ok, _ := e.st.JoinTokenValid(ctx, join); !ok {
+		t.Fatal("unduhan tidak boleh memakai habis join token")
+	}
+	if code, _, _ := get("/agent/v1/artifacts/vmlinux", e.token); code != 200 {
+		t.Fatalf("token host = %d", code)
+	}
+	for _, bad := range []string{"rootfs.ext4", "..%2Fetc%2Fpasswd", "credentials.json"} {
+		if code, _, _ := get("/agent/v1/artifacts/"+bad, e.token); code != 404 {
+			t.Fatalf("%s = %d, mau 404", bad, code)
+		}
+	}
+	// Join token yang sudah dipakai register tidak berlaku lagi untuk unduhan.
+	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
+		"host": map[string]any{"name": "host-3", "vcpu_total": 4, "memory_mib_total": 4096, "disk_gib_total": 50}}, 201, nil)
+	if code, _, _ := get("/agent/v1/artifacts", join); code != 401 {
+		t.Fatalf("join token terpakai = %d", code)
+	}
+}

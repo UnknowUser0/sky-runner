@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Query baca untuk CLI, dashboard, dan /metrics. Semua dibatasi (LIMIT / jendela
@@ -145,6 +146,8 @@ type TenantRow struct {
 	MaxJobs        int
 	MinutesToday   float64
 	MaxMinutes     int
+	MaxTimeout     int
+	RunnerGroupID  int64
 }
 
 func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
@@ -158,7 +161,7 @@ func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
 		  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
 		     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
 		     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
-		  t.max_minutes_per_day
+		  t.max_minutes_per_day, t.max_job_timeout_minutes, t.runner_group_id
 		FROM tenants t ORDER BY t.account_login`)
 	if err != nil {
 		return nil, err
@@ -260,7 +263,11 @@ func (s *Store) UpdateTenant(ctx context.Context, installation int64, u TenantUp
 		WHERE installation_id = $1`,
 		installation, u.MaxParallel, u.MaxJobs, u.MaxMinutes, u.MaxTimeout, u.RunnerGroupID, u.AllowForkJobs, u.Suspended)
 	if err != nil {
-		return fmt.Errorf("update tenant: %w", err) // CHECK constraint menolak nilai tidak valid
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23514" { // CHECK constraint: nilai di luar batas
+			return fmt.Errorf("%w: %s", ErrInvalidValue, pe.ConstraintName)
+		}
+		return fmt.Errorf("update tenant: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound

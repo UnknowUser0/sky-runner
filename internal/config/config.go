@@ -20,10 +20,13 @@ func (Secret) GoString() string { return "[REDACTED]" }
 
 // Controller adalah konfigurasi proses `sky-runner serve`.
 type Controller struct {
-	ListenAddr  string
-	DatabaseURL Secret // berisi password, jadi diperlakukan sebagai secret
-	LabelsFile  string
-	LogLevel    string
+	ListenAddr string
+	// Artefak yang diunduh installer host agent (lihat agentapi.Artifacts).
+	AgentBinary  string
+	ArtifactsDir string
+	DatabaseURL  Secret // berisi password, jadi diperlakukan sebagai secret
+	LabelsFile   string
+	LogLevel     string
 
 	GitHubAppID      int64
 	GitHubAPIURL     string
@@ -41,6 +44,8 @@ func LoadController() (*Controller, error) {
 	c := &Controller{
 		ListenAddr:       env("SKY_LISTEN_ADDR", ":8080"),
 		LabelsFile:       env("SKY_LABELS_FILE", "/etc/sky-runner/labels.yaml"),
+		AgentBinary:      env("SKY_AGENT_BINARY", "/sky-agent"),
+		ArtifactsDir:     env("SKY_ARTIFACTS_DIR", "/artifacts/images"),
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
 		GitHubAPIURL:     strings.TrimRight(env("GITHUB_API_URL", "https://api.github.com"), "/"),
 		GitHubAPIVersion: env("GITHUB_API_VERSION", "2026-03-10"), // perlu dicek ulang tiap rilis
