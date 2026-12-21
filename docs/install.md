@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: **tahap 3**. Bagian control plane (Caddy, controller, Postgres) dan GitHub App sudah bisa diikuti. Bagian host agent dan image builder dilengkapi di tahap 4 dan 5.
+Status: lengkap untuk semua komponen, tetapi alur host agent + guest image **belum diuji di mesin KVM nyata**. Laporkan langkah yang tidak cocok lewat issue.
 
 ## 1. Prasyarat
 

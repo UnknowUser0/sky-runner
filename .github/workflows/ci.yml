@@ -1,0 +1,83 @@
+# CI hemat: hanya jalan bila kode/skrip/konfigurasi berubah, run lama dibatalkan,
+# satu runner GitHub-hosted standar, timeout pendek. Repo publik: menit gratis.
+# Tidak ada build image guest/kernel di CI (lama dan butuh KVM); itu diuji manual
+# lewat test/e2e.
+name: ci
+
+on:
+  pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/db/migrations/**"
+      - "internal/web/*.html"
+      - "scripts/**"
+      - "image/*.sh"
+      - "Dockerfile"
+      - "image/Dockerfile"
+      - "docker-compose.yml"
+      - "config/**"
+      - "deploy/**"
+      - ".github/workflows/ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/db/migrations/**"
+      - "internal/web/*.html"
+      - "scripts/**"
+      - "image/*.sh"
+      - "Dockerfile"
+      - "image/Dockerfile"
+      - "docker-compose.yml"
+      - "config/**"
+      - "deploy/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_USER: skytest
+          POSTGRES_PASSWORD: skytest
+          POSTGRES_DB: skytest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U skytest -d skytest"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SKY_TEST_DATABASE_URL: postgres://skytest:skytest@127.0.0.1:5432/skytest?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - name: test (unit + integration Postgres)
+        run: go test -race -count=1 -p 1 ./...
+      - name: shellcheck
+        run: shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
+      - name: compose config
+        run: |
+          printf 'SKY_DOMAIN=ci.example\nACME_EMAIL=ci@example.com\nGITHUB_APP_ID=1\n' > .env
+          docker compose --profile build --profile monitoring config -q

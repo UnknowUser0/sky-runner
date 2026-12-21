@@ -292,7 +292,9 @@ func (f *Firecracker) startJailer(s agent.Spec, slot Slot) error {
 	}
 	args = append(args, "--", "--api-sock", "/api.sock")
 	cmd := exec.Command(f.cfg.JailerBin, args...)
-	cmd.Stdout, cmd.Stderr = logf, logf
+	// Lewat pipe + batas ukuran: guest (dengan sudo) bisa menulis tanpa henti ke serial.
+	capped := newCappedWriter(logf, MaxConsoleLog)
+	cmd.Stdout, cmd.Stderr = capped, capped
 	// Tanpa Pdeathsig: jailer mengganti uid sebelum exec firecracker, dan kernel
 	// menghapus pdeathsig saat kredensial berubah. Yang menjamin VM ikut mati saat
 	// agent berhenti adalah systemd (KillMode=control-group, cgroup VM ada di bawah

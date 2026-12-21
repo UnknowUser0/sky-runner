@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: dalam pengembangan (tahap 6 dari 7).** Controller, host agent, guest image, CLI, dan dashboard sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: semua tahap kode (1–7) selesai, belum rilis.** Controller, host agent, guest image, CLI, dan dashboard sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -116,7 +116,7 @@ sky doctor                     # cek secret, labels, database, host, GitHub App
 - Secret GitHub App hanya ada di controller, disimpan sebagai file mode 0400.
 - Job dari fork PR di repo publik ditolak secara default.
 
-Laporkan kerentanan lewat `SECURITY.md` (tahap 7), bukan issue publik.
+Laporkan kerentanan lewat [SECURITY.md](SECURITY.md), bukan issue publik.
 
 ## Pengembangan
 
@@ -128,7 +128,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
+CI (`.github/workflows/ci.yml`) sengaja hemat: hanya jalan bila kode berubah, run lama dibatalkan, timeout 15 menit, tanpa build image guest. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
@@ -140,7 +140,7 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 | 4 | Host agent + lifecycle microVM | kode selesai |
 | 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
 | 6 | CLI, dashboard minimal, observability | selesai |
-| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | berikutnya |
+| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
 
 ## FAQ
 
@@ -160,8 +160,9 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 - [Instalasi](docs/install.md)
 - [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
 - [Uji e2e](test/e2e/README.md)
-- `docs/operations.md`: menyusul
+- [Operasional: monitoring, backup, upgrade, rollback, kapasitas, runbook](docs/operations.md)
+- [Kebijakan keamanan](SECURITY.md) dan [panduan kontribusi](CONTRIBUTING.md)
 
 ## Lisensi
 
-Apache-2.0 (rencana, lihat [ADR-0004](docs/adr/0004-license-apache-2.md)); file `LICENSE` ditambahkan di tahap 7.
+Apache-2.0, lihat [LICENSE](LICENSE), [NOTICE](NOTICE), dan [ADR-0004](docs/adr/0004-license-apache-2.md).

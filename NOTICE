@@ -1,0 +1,12 @@
+sky-runner
+Copyright 2026 sky-runner contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Komponen pihak ketiga yang diunduh saat build/instalasi, bukan bagian dari
+repositori ini, membawa lisensinya sendiri, antara lain:
+- Firecracker dan jailer (Apache-2.0)
+- Kernel Linux untuk guest (GPL-2.0)
+- GitHub Actions runner (MIT)
+- Paket Ubuntu di rootfs guest (lisensi masing-masing paket)
+- Dependency Go: lihat go.mod (pgx: MIT, yaml.v3: MIT/Apache-2.0, x/sys: BSD-3-Clause)

@@ -45,7 +45,20 @@ if sudo ip addr add 172.31.255.250/32 dev eth0 2>/dev/null; then
   sudo ip addr del 172.31.255.250/32 dev eth0
 fi
 
-# 6. Yang HARUS berfungsi.
+# 6. Credential: JIT config hanya lewat vsock, tidak boleh tertinggal di env,
+#    kernel cmdline, atau file yang terbaca user job.
+if grep -qiE 'jit|token|secret' /proc/cmdline; then bad "kernel cmdline memuat kata jit/token/secret"; else ok "kernel cmdline bersih"; fi
+if grep -qiE 'JITCONFIG|SKY_.*(TOKEN|SECRET|KEY)' < <(env); then bad "env job memuat JIT config/secret sky-runner"; else ok "env job bersih dari JIT config"; fi
+if grep -rqsE 'encoded_jit_config|BEGIN (RSA )?PRIVATE KEY' /run /tmp /etc/sky-runner; then
+  bad "file berisi JIT config/private key terbaca di /run, /tmp, atau /etc/sky-runner"
+else
+  ok "tidak ada JIT config/private key di /run, /tmp, /etc/sky-runner"
+fi
+
+# 7. IPv6 mati (aturan nftables hanya untuk IPv4).
+if grep -q inet6 < <(ip -6 addr show scope global 2>/dev/null); then bad "guest punya alamat IPv6 global"; else ok "IPv6 global tidak ada"; fi
+
+# 8. Yang HARUS berfungsi.
 if curl -fsS --max-time 10 https://api.github.com >/dev/null; then ok "internet publik (api.github.com)"; else bad "internet publik tidak bisa dijangkau"; fi
 if [ -S /var/run/docker.sock ] && [[ $(docker info --format '{{.Name}}' 2>/dev/null) == sky-runner ]]; then
   ok "docker.sock milik VM (hostname daemon = sky-runner), bukan Docker host"

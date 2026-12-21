@@ -88,6 +88,8 @@ if [[ ! -f "$ETC_DIR/agent.env" ]]; then
   install -m 0640 "$REPO/deploy/agent.env.example" "$ETC_DIR/agent.env"
 fi
 install -m 0644 "$REPO/deploy/sky-agent.service" "$UNIT"
+# Log konsol VM dihapus otomatis setelah 7 hari (systemd-tmpfiles-clean.timer).
+echo "d $STATE_DIR/logs 0750 root root 7d" > /etc/tmpfiles.d/sky-runner.conf
 systemctl daemon-reload
 
 if [[ ! -f "$STATE_DIR/agent/credentials.json" ]]; then
