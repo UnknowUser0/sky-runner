@@ -32,12 +32,12 @@ flowchart LR
 | Komponen | Lokasi | Tanggung jawab |
 |---|---|---|
 | Caddy | Compose | TLS otomatis (ACME), reverse proxy ke controller, rate limit dasar, membatasi body webhook |
-| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, REST API internal, dashboard HTML (fase 3), `/metrics` |
+| controller | Compose, satu binary Go | Webhook handler (HMAC + idempotency), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, dashboard HTML hanya-baca (`/dashboard`, Basic Auth), `/metrics` (internal) |
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
 | image-builder | Compose profile `build` | Membangun kernel + rootfs secara reproducible lewat multi-stage Docker build, tanpa Docker socket |
-| CLI `sky-runner` | Binary yang sama dengan controller (subcommand) | `status`, `jobs`, `hosts`, `tenants`, `doctor`, `logs <job>`, `host join` |
+| CLI `sky-runner` | Binary yang sama dengan controller (subcommand), dijalankan dengan `docker compose exec controller` | `status`, `jobs`, `hosts [revoke]`, `tenants [set]`, `doctor`, `logs <job>`, `host join-token`. Membaca Postgres langsung; tidak ada API admin di jaringan |
 | Prometheus + Grafana | Compose profile `monitoring` | Opsional |
 
 Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada service mesh antar-komponen. Scheduler, reconciler, dan webhook handler berbagi transaksi Postgres yang sama, jadi konsistensinya mudah dijaga.
@@ -348,7 +348,7 @@ sky-runner/
 │   ├── agentapi/          # API controller <-> agent
 │   ├── agent/             # loop claim/heartbeat + lifecycle VM (agent)
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
-│   └── web/               # dashboard HTML (fase 3)
+│   └── web/               # /metrics (format Prometheus) + dashboard HTML
 ├── image/                 # Dockerfile image-builder, kernel config, packages.txt
 ├── config/labels.yaml
 ├── deploy/

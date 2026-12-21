@@ -424,3 +424,70 @@ func TestRealAgentAgainstController(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// TestAdminReads menguji query yang dipakai CLI, /metrics, dan dashboard.
+func TestAdminReads(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.hook("", "queued", 41, 801, true, "")
+	vm := e.claim()
+	e.call("POST", "/agent/v1/vms/"+vm.ID+"/status", e.token, map[string]string{"status": "booting"}, 204, nil)
+
+	o, err := e.st.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.HostsByStatus["active"] != 1 || o.VMsByStatus["booting"] != 1 || o.CapacityVCPU != 32 || o.UsedVCPU != 2 || o.JobsByStatus24h["queued"] != 1 {
+		t.Fatalf("overview = %+v", o)
+	}
+	jobs, err := e.st.RecentJobs(ctx, 10, 77)
+	if err != nil || len(jobs) != 1 || jobs[0].Repo != "acme/app" || jobs[0].VMID != vm.ID || jobs[0].Host != "host-1" {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	if jobs, _ := e.st.RecentJobs(ctx, 10, 999); len(jobs) != 0 {
+		t.Fatalf("filter tenant tidak jalan: %+v", jobs)
+	}
+	j, vms, err := e.st.JobDetail(ctx, 41)
+	if err != nil || j.Label != "sky-runner-small" || len(vms) != 1 || vms[0].ID != vm.ID {
+		t.Fatalf("detail = %+v %+v %v", j, vms, err)
+	}
+	if _, _, err := e.st.JobDetail(ctx, 4242); err == nil {
+		t.Fatal("job tidak ada harus error")
+	}
+
+	four, yes := 4, true
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{MaxParallel: &four, AllowForkJobs: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	neg := -1
+	if err := e.st.UpdateTenant(ctx, 77, store.TenantUpdate{MaxParallel: &neg}); err == nil {
+		t.Fatal("nilai negatif harus ditolak CHECK constraint")
+	}
+	if err := e.st.UpdateTenant(ctx, 12345, store.TenantUpdate{MaxParallel: &four}); err == nil {
+		t.Fatal("tenant tidak ada harus error")
+	}
+	ts, err := e.st.Tenants(ctx)
+	if err != nil || len(ts) != 1 || ts[0].MaxParallel != 4 || !ts[0].AllowForkJobs || ts[0].ActiveVMs != 1 || ts[0].JobsToday != 1 {
+		t.Fatalf("tenants = %+v, %v", ts, err)
+	}
+
+	hosts, err := e.st.Hosts(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0].ActiveVMs != 1 {
+		t.Fatalf("hosts = %+v, %v", hosts, err)
+	}
+	if err := e.st.RevokeHost(ctx, "host-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RevokeHost(ctx, "tidak-ada"); err == nil {
+		t.Fatal("host tidak ada harus error")
+	}
+	e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{}}, 401, nil)
+	if s := e.scalar(`SELECT status FROM vms WHERE id = $1`, vm.ID); s != "failed" {
+		t.Fatalf("vm setelah revoke = %s", s)
+	}
+	// Job belum mulai dan VM-nya hilang: request kembali ke antrean.
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT status FROM vm_requests WHERE job_id = 41`); s != "pending" {
+		t.Fatalf("request setelah revoke = %s", s)
+	}
+}

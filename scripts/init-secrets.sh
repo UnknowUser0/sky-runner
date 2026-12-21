@@ -14,6 +14,7 @@ set -euo pipefail
 
 PG_UID=999         # user "postgres" di image postgres:*-bookworm (perlu dicek ulang bila ganti image)
 CONTROLLER_UID=65532
+GRAFANA_UID=472    # user "grafana" di image grafana/grafana (perlu dicek ulang bila ganti image)
 
 cd "$(dirname "$0")/.."
 SECRETS_DIR="$PWD/secrets"
@@ -39,6 +40,11 @@ if [[ ! -s "$SECRETS_DIR/webhook_secret" ]]; then
   new_webhook=1
 fi
 
+# Password dashboard (user "admin") dan Grafana; dibuat sekali, tampilkan dengan sudo cat.
+for f in dashboard_password grafana_admin_password; do
+  [[ -s "$SECRETS_DIR/$f" ]] || gen > "$SECRETS_DIR/$f"
+done
+
 if [[ $# -ge 1 ]]; then
   if ! grep -q "BEGIN RSA PRIVATE KEY\|BEGIN PRIVATE KEY" "$1"; then
     echo "File $1 bukan private key PEM GitHub App." >&2
@@ -53,9 +59,12 @@ fi
 
 chown "$PG_UID:$PG_UID" "$SECRETS_DIR/postgres_password"
 chown "$CONTROLLER_UID:$CONTROLLER_UID" \
-  "$SECRETS_DIR/controller_db_password" "$SECRETS_DIR/webhook_secret" "$SECRETS_DIR/github_app_private_key"
+  "$SECRETS_DIR/controller_db_password" "$SECRETS_DIR/webhook_secret" "$SECRETS_DIR/github_app_private_key" \
+  "$SECRETS_DIR/dashboard_password"
+chown "$GRAFANA_UID:$GRAFANA_UID" "$SECRETS_DIR/grafana_admin_password"
 chmod 0400 "$SECRETS_DIR"/postgres_password "$SECRETS_DIR"/controller_db_password \
-  "$SECRETS_DIR"/webhook_secret "$SECRETS_DIR"/github_app_private_key
+  "$SECRETS_DIR"/webhook_secret "$SECRETS_DIR"/github_app_private_key \
+  "$SECRETS_DIR"/dashboard_password "$SECRETS_DIR"/grafana_admin_password
 chmod 0755 "$SECRETS_DIR"
 
 echo "Secret siap di $SECRETS_DIR (mode 0400)."
@@ -64,4 +73,5 @@ if [[ $new_webhook -eq 1 ]]; then
   echo "Webhook secret baru dibuat. Tempel nilai ini ke GitHub App > Webhook secret:"
   echo "  sudo cat $SECRETS_DIR/webhook_secret"
 fi
+echo "Password dashboard (user admin): sudo cat $SECRETS_DIR/dashboard_password"
 echo "Setelah ini, hapus salinan .pem yang kamu unduh dari GitHub."

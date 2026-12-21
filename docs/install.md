@@ -111,6 +111,16 @@ docker compose ps                # semua service healthy
 docker compose logs -f controller
 ```
 
+Cek konfigurasi dari sisi controller:
+
+```bash
+docker compose exec controller /sky-runner doctor
+```
+
+`doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
+
+Dashboard: `https://<SKY_DOMAIN>/dashboard` (user `admin`, password: `sudo cat secrets/dashboard_password`). Dashboard hanya-baca. Untuk mematikannya, kosongkan file itu (`sudo truncate -s 0 secrets/dashboard_password`) lalu `docker compose up -d controller`; `/dashboard` akan menjawab 404.
+
 Uji webhook: di halaman App → **Advanced → Recent Deliveries**, kirim ulang event `ping`. Respon harus `200`. Respon `401` berarti webhook secret di GitHub berbeda dengan `secrets/webhook_secret`.
 
 ## 5b. Pasang host agent

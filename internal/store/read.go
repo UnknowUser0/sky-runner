@@ -1,0 +1,269 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Query baca untuk CLI, dashboard, dan /metrics. Semua dibatasi (LIMIT / jendela
+// waktu) supaya aman dipanggil berkala oleh Prometheus.
+
+// Overview adalah ringkasan kondisi sistem.
+type Overview struct {
+	HostsByStatus    map[string]int
+	VMsByStatus      map[string]int // VM yang belum destroyed
+	JobsByStatus24h  map[string]int
+	PendingRequests  int
+	OldestPendingSec float64
+	AvgBootSec1h     float64 // created_at -> booted_at, VM yang boot dalam 1 jam terakhir
+	FailedVMs1h      int     // VM yang berhenti dengan alasan kegagalan/timeout dalam 1 jam
+	CapacityVCPU     int     // total vCPU host aktif
+	UsedVCPU         int     // vCPU VM aktif
+}
+
+func countBy(ctx context.Context, q pgx.Tx, sql string) (map[string]int, error) {
+	rows, err := q.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Overview(ctx context.Context) (*Overview, error) {
+	o := &Overview{}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		if o.HostsByStatus, err = countBy(ctx, tx, `SELECT status, count(*) FROM hosts GROUP BY 1`); err != nil {
+			return err
+		}
+		if o.VMsByStatus, err = countBy(ctx, tx, `SELECT status, count(*) FROM vms WHERE status <> 'destroyed' GROUP BY 1`); err != nil {
+			return err
+		}
+		if o.JobsByStatus24h, err = countBy(ctx, tx, `SELECT status, count(*) FROM jobs WHERE queued_at > now() - interval '24 hours' GROUP BY 1`); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			SELECT
+			  (SELECT count(*) FROM vm_requests WHERE status = 'pending'),
+			  (SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM vm_requests WHERE status = 'pending'),
+			  (SELECT coalesce(avg(extract(epoch FROM booted_at - created_at)), 0) FROM vms WHERE booted_at > now() - interval '1 hour'),
+			  (SELECT count(*) FROM vms WHERE failure_reason IS NOT NULL AND coalesce(stopped_at, updated_at) > now() - interval '1 hour'),
+			  (SELECT coalesce(sum(vcpu_total), 0) FROM hosts WHERE status = 'active'),
+			  (SELECT coalesce(sum(vcpu), 0) FROM vms WHERE status NOT IN ('destroyed', 'failed'))`).
+			Scan(&o.PendingRequests, &o.OldestPendingSec, &o.AvgBootSec1h, &o.FailedVMs1h, &o.CapacityVCPU, &o.UsedVCPU)
+	})
+	return o, err
+}
+
+// JobRow adalah satu baris daftar job.
+type JobRow struct {
+	ID           int64
+	Repo         string
+	Label        string
+	Status       string
+	Conclusion   string
+	RejectReason string
+	VMID         string
+	Host         string
+	QueuedAt     time.Time
+	StartedAt    *time.Time
+	CompletedAt  *time.Time
+}
+
+// RecentJobs: job terbaru, opsional difilter per tenant (installation 0 = semua).
+func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) ([]JobRow, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
+		       coalesce(v.id, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at
+		FROM jobs j
+		-- VM terbaru yang menjalankan job ini, atau yang dibuat untuk request-nya
+		-- (sebelum in_progress, vms.job_id masih kosong).
+		LEFT JOIN LATERAL (
+			SELECT v.id, v.host_id FROM vms v
+			WHERE v.job_id = j.id OR v.request_id IN (SELECT r.id FROM vm_requests r WHERE r.job_id = j.id)
+			ORDER BY (v.job_id = j.id) DESC NULLS LAST, v.created_at DESC LIMIT 1
+		) v ON true
+		LEFT JOIN hosts h ON h.id = v.host_id
+		WHERE $2 = 0 OR j.installation_id = $2
+		ORDER BY j.queued_at DESC LIMIT $1`, limit, installation)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[JobRow])
+}
+
+// HostRow adalah satu host agent beserta pemakaiannya.
+type HostRow struct {
+	ID            string
+	Name          string
+	Status        string
+	VCPU          int
+	MemoryMiB     int
+	DiskGiB       int
+	AgentVersion  string
+	LastHeartbeat *time.Time
+	ActiveVMs     int
+	UsedVCPU      int
+}
+
+func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT h.id, h.name, h.status, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
+		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int
+		FROM hosts h
+		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
+		GROUP BY h.id ORDER BY h.name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
+}
+
+// TenantRow adalah tenant beserta pemakaian kuota hari ini (UTC).
+type TenantRow struct {
+	InstallationID int64
+	Login          string
+	Type           string
+	Suspended      bool
+	AllowForkJobs  bool
+	ActiveVMs      int
+	MaxParallel    int
+	JobsToday      int
+	MaxJobs        int
+	MinutesToday   float64
+	MaxMinutes     int
+}
+
+func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT t.installation_id, t.account_login, t.account_type, t.suspended, t.allow_fork_jobs,
+		  (SELECT count(*) FROM vms v WHERE v.installation_id = t.installation_id AND v.status NOT IN ('destroyed', 'failed'))::int,
+		  t.max_parallel,
+		  (SELECT count(*) FROM jobs j WHERE j.installation_id = t.installation_id AND j.status <> 'rejected'
+		     AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int,
+		  t.max_jobs_per_day,
+		  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
+		     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
+		     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+		  t.max_minutes_per_day
+		FROM tenants t ORDER BY t.account_login`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[TenantRow])
+}
+
+// VMEvent adalah riwayat satu VM yang pernah dibuat untuk (atau mengambil) sebuah job.
+type VMEvent struct {
+	ID            string
+	Host          string
+	Status        string
+	FailureReason string
+	CreatedAt     time.Time
+	BootedAt      *time.Time
+	StartedAt     *time.Time
+	StoppedAt     *time.Time
+	DestroyedAt   *time.Time
+	RunnerID      *int64
+}
+
+// JobDetail mengembalikan job dan semua VM yang terkait (untuk `sky-runner logs`).
+func (s *Store) JobDetail(ctx context.Context, jobID int64) (*JobRow, []VMEvent, error) {
+	jobs, err := s.Pool.Query(ctx, `
+		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
+		       coalesce(j.runner_name, ''), '', j.queued_at, j.started_at, j.completed_at
+		FROM jobs j WHERE j.id = $1`, jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	j, err := pgx.CollectExactlyOneRow(jobs, pgx.RowToStructByPos[JobRow])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	// VM yang dibuat untuk request job ini, ditambah VM yang akhirnya menjalankannya.
+	rows, err := s.Pool.Query(ctx, `
+		SELECT v.id, h.name, v.status, coalesce(v.failure_reason, ''), v.created_at, v.booted_at, v.started_at,
+		       v.stopped_at, v.destroyed_at, v.github_runner_id
+		FROM vms v JOIN hosts h ON h.id = v.host_id
+		WHERE v.job_id = $1 OR v.request_id IN (SELECT id FROM vm_requests WHERE job_id = $1)
+		ORDER BY v.created_at`, jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	vms, err := pgx.CollectRows(rows, pgx.RowToStructByPos[VMEvent])
+	return &j, vms, err
+}
+
+// RevokeHost mencabut token host; VM aktifnya ditandai gagal (agent tidak bisa lagi lapor).
+func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE hosts SET status = 'revoked' WHERE id = $1 OR name = $1`, hostID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE vms SET status = 'failed', failure_reason = 'host dicabut', stopped_at = coalesce(stopped_at, now()), updated_at = now()
+			WHERE status NOT IN ('destroyed', 'failed') AND host_id IN (SELECT id FROM hosts WHERE id = $1 OR name = $1)`, hostID)
+		if err != nil {
+			return err
+		}
+		// Request yang baru di-claim host ini dikembalikan ke antrean; yang sudah
+		// punya VM ditangani RequeueOrphanedRequests oleh reconciler.
+		_, err = tx.Exec(ctx, `
+			UPDATE vm_requests SET claimed_by_host = NULL, lease_expires_at = NULL, status = 'pending', updated_at = now()
+			WHERE status = 'claimed' AND claimed_by_host IN (SELECT id FROM hosts WHERE id = $1 OR name = $1)`, hostID)
+		return err
+	})
+}
+
+// TenantUpdate berisi kolom tenant yang boleh diubah admin (nil = tidak diubah).
+type TenantUpdate struct {
+	MaxParallel   *int
+	MaxJobs       *int
+	MaxMinutes    *int
+	MaxTimeout    *int
+	RunnerGroupID *int64
+	AllowForkJobs *bool
+	Suspended     *bool
+}
+
+func (s *Store) UpdateTenant(ctx context.Context, installation int64, u TenantUpdate) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE tenants SET
+		  max_parallel = coalesce($2, max_parallel),
+		  max_jobs_per_day = coalesce($3, max_jobs_per_day),
+		  max_minutes_per_day = coalesce($4, max_minutes_per_day),
+		  max_job_timeout_minutes = coalesce($5, max_job_timeout_minutes),
+		  runner_group_id = coalesce($6, runner_group_id),
+		  allow_fork_jobs = coalesce($7, allow_fork_jobs),
+		  suspended = coalesce($8, suspended),
+		  updated_at = now()
+		WHERE installation_id = $1`,
+		installation, u.MaxParallel, u.MaxJobs, u.MaxMinutes, u.MaxTimeout, u.RunnerGroupID, u.AllowForkJobs, u.Suspended)
+	if err != nil {
+		return fmt.Errorf("update tenant: %w", err) // CHECK constraint menolak nilai tidak valid
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

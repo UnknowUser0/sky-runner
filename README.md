@@ -10,7 +10,7 @@ jobs:
 
 Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup terus. Job sky-runner tidak memakai menit runner GitHub-hosted.
 
-> **Status: dalam pengembangan (tahap 5 dari 7).** Controller, host agent, dan guest image sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: dalam pengembangan (tahap 6 dari 7).** Controller, host agent, guest image, CLI, dan dashboard sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -89,6 +89,25 @@ jobs:
       - run: docker run --rm app make test
 ```
 
+## Operasional sehari-hari
+
+Perintah admin dijalankan di container controller (pakai koneksi database dan secret yang sama, tanpa API admin terpisah):
+
+```bash
+alias sky='docker compose exec controller /sky-runner'
+sky status                     # antrean, VM, host, kapasitas
+sky jobs --limit 20            # job terbaru beserta VM dan host-nya
+sky logs 123456789             # riwayat VM untuk satu job
+sky hosts                      # host agent; sky hosts revoke <nama> untuk mencabut
+sky tenants                    # kuota dan pemakaian per instalasi GitHub App
+sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200
+sky doctor                     # cek secret, labels, database, host, GitHub App
+```
+
+- **Dashboard:** `https://<SKY_DOMAIN>/dashboard`, user `admin`, password di `secrets/dashboard_password`. Hanya-baca, tanpa JavaScript, refresh tiap 15 detik.
+- **Metrics:** `/metrics` format Prometheus, hanya dari jaringan internal Compose (Caddy memblokirnya dari luar).
+- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password di `secrets/grafana_admin_password`. Dashboard "sky-runner" sudah terpasang.
+
 ## Keamanan singkat
 
 - Satu job = satu microVM baru; batas isolasi adalah hypervisor, bukan container.
@@ -120,8 +139,8 @@ Verifikasi dilakukan lokal; CI repo ini sengaja hemat (dibuat di tahap 7).
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
 | 4 | Host agent + lifecycle microVM | kode selesai |
 | 5 | Guest image + image builder | kode selesai, uji e2e KVM belum |
-| 6 | CLI, dashboard minimal, observability | berikutnya |
-| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | |
+| 6 | CLI, dashboard minimal, observability | selesai |
+| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | berikutnya |
 
 ## FAQ
 

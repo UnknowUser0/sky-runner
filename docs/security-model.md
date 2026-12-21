@@ -58,7 +58,7 @@ flowchart TB
 
 | Boundary | Yang melintas | Kontrol |
 |---|---|---|
-| B1: Internet → Caddy/controller | Webhook, API CLI/dashboard | TLS, batas body, rate limit, HMAC, token admin |
+| B1: Internet → Caddy/controller | Webhook, API agent, dashboard | TLS, batas body, rate limit, HMAC (webhook), token host (agent), Basic Auth + CSP (dashboard, hanya-baca). `/metrics`, `/healthz`, `/readyz` diblokir Caddy. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
 | B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
 | B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
 | B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |

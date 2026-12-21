@@ -24,6 +24,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
 	"github.com/UnknowUser0/sky-runner/internal/store"
+	"github.com/UnknowUser0/sky-runner/internal/web"
 	"github.com/UnknowUser0/sky-runner/internal/webhook"
 )
 
@@ -37,7 +38,18 @@ Pemakaian:
   sky-runner healthcheck   cek /readyz lokal (dipakai healthcheck Docker)
   sky-runner host join-token [--ttl 1h]
                            buat token sekali pakai untuk mendaftarkan host agent
+  sky-runner status        ringkasan antrean, VM, host, kapasitas
+  sky-runner jobs [--limit 30] [--tenant ID]
+  sky-runner hosts [revoke <id|nama>]
+  sky-runner tenants [set <installation-id> --max-parallel N --max-jobs-per-day N
+                      --max-minutes-per-day N --max-job-timeout N --allow-fork-jobs BOOL
+                      --runner-group-id N --suspended BOOL]
+  sky-runner logs <job-id> riwayat VM sebuah job
+  sky-runner doctor        cek konfigurasi, database, host, dan GitHub App
   sky-runner version
+
+Perintah admin dijalankan di container controller:
+  docker compose exec controller /sky-runner status
 `
 
 func main() {
@@ -55,6 +67,18 @@ func main() {
 		err = healthcheck()
 	case "host":
 		err = hostCmd(os.Args[2:])
+	case "status":
+		err = cmdStatus(os.Args[2:])
+	case "jobs":
+		err = cmdJobs(os.Args[2:])
+	case "hosts":
+		err = cmdHosts(os.Args[2:])
+	case "tenants":
+		err = cmdTenants(os.Args[2:])
+	case "logs":
+		err = cmdLogs(os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	case "-h", "--help", "help":
@@ -149,6 +173,12 @@ func serve() error {
 	hook := &webhook.Handler{Secret: []byte(cfg.WebhookSecret.Reveal()), Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
 	(&agentapi.API{Store: st, JIT: gh, Log: log}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	// /metrics hanya untuk Prometheus di jaringan Compose (Caddy memblokirnya dari luar).
+	mux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log})
+	// Dashboard publik lewat Caddy, dengan Basic Auth; mati bila secret password tidak ada.
+	dash := httpx.NewLimiter(120, time.Minute).Wrap(&web.Dashboard{R: st, Password: cfg.DashboardPassword.Reveal(), Log: log})
+	mux.Handle("GET /dashboard", dash)
+	mux.Handle("GET /{$}", http.RedirectHandler("/dashboard", http.StatusFound))
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 2 * time.Minute, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
