@@ -1,214 +1,181 @@
 <script>
   import { live as watch } from '../lib/live.js'
   import { get } from '../lib/api.js'
-  import { ago, duration, gib } from '../lib/format.js'
+  import { ago, duration, jobState, time } from '../lib/format.js'
   import { href } from '../lib/router.svelte.js'
+  import { hostWeather } from '../lib/weather.js'
+  import Hero from '../lib/Hero.svelte'
+  import Icon from '../lib/Icon.svelte'
   import Status from '../lib/Status.svelte'
-  import SlotMap from '../lib/SlotMap.svelte'
+  import Weather from '../lib/Weather.svelte'
   import Chart from '../lib/Chart.svelte'
 
-  let { st } = $props()
-  let o = $state(null)
-  let hosts = $state([])
+  let { st, fleet, weather } = $props()
   let jobs = $state([])
   let tenants = $state([])
   let err = $state('')
-  let at = $state(Date.now())
 
   async function load() {
     try {
-      ;[o, hosts, jobs, tenants] = await Promise.all([get('/overview'), get('/hosts'), get('/jobs'), get('/tenants')])
+      ;[jobs, tenants] = await Promise.all([get('/jobs'), get('/tenants')])
       err = ''
-      at = Date.now()
     } catch (e) {
       err = e.message
     }
   }
   $effect(() => {
     load()
-    return watch(['hosts', 'jobs', 'tenants'], load, 30000)
+    return watch(['jobs', 'tenants'], load, 30000)
   })
 
   let range = $state('24h')
   let stats = $state(null)
-  async function loadStats() {
-    try {
-      stats = await get('/stats?range=' + range)
-    } catch {}
-  }
   $effect(() => {
-    range // muat ulang saat rentang berganti, lalu tiap menit
-    loadStats()
-    const t = setInterval(loadStats, 60000)
+    const r = range // muat ulang saat rentang berganti, lalu tiap menit
+    const run = () => get('/stats?range=' + r).then((s) => r === range && (stats = s), () => {})
+    run()
+    const t = setInterval(run, 60000)
     return () => clearInterval(t)
   })
   const rate = $derived(stats && stats.totals.jobs ? Math.round(((stats.totals.jobs - stats.totals.failed) * 100) / stats.totals.jobs) : null)
-  const ranges = [['24h', '24 jam'], ['7d', '7 hari'], ['30d', '30 hari']]
-  const hrs = (m) => (m >= 120 ? Math.round(m / 60) + ' jam' : Math.round(m) + ' mnt')
   const dec = (n) => n.toFixed(1).replace('.', ',')
+  const kpis = $derived(stats && [
+    ['Job', stats.totals.jobs], ['Berhasil', rate === null ? '-' : rate + '%'], ['Ditolak', stats.totals.rejected],
+    ['Waktu VM', stats.totals.minutes >= 120 ? Math.round(stats.totals.minutes / 60) + ' jam' : Math.round(stats.totals.minutes) + ' mnt'],
+    ['Boot rata-rata', stats.totals.avg_boot_sec ? dec(stats.totals.avg_boot_sec) + ' dtk' : '-'], ['Tunggu VM', stats.totals.avg_wait_sec ? dec(stats.totals.avg_wait_sec) + ' dtk' : '-'],
+  ])
 
-  const sum = (m) => Object.values(m ?? {}).reduce((a, b) => a + b, 0)
-  const active = $derived(hosts.filter((h) => h.status === 'active'))
+  const hosts = $derived((fleet.hosts ?? []).filter((h) => h.status !== 'revoked'))
   const down = $derived(hosts.filter((h) => h.status === 'unhealthy'))
+  const running = $derived(jobs.filter((j) => j.status === 'running'))
+  const queued = $derived(jobs.filter((j) => j.status === 'queued'))
 
-  // Satu kalimat yang menjawab "armada baik-baik saja?" sebelum angka apa pun.
-  const verdict = $derived.by(() => {
-    if (!o) return null
-    if (hosts.length === 0) return { tone: 'idle', text: 'Belum ada host.', sub: 'Tambahkan satu mesin ber-KVM supaya job bisa berjalan.' }
-    if (active.length === 0) return { tone: 'bad', text: 'Tidak ada host yang aktif.', sub: `${o.pending_requests} job menunggu host.` }
-    const base = `${o.used_vcpu} dari ${o.capacity_vcpu} vCPU terpakai, ${sum(o.vms_by_status)} VM berjalan, ${o.pending_requests} job menunggu.`
-    if (down.length) return { tone: 'bad', text: `${down.length} host tidak merespons.`, sub: base }
-    if (o.pending_requests > 0 && o.used_vcpu >= o.capacity_vcpu) return { tone: 'wait', text: 'Kapasitas penuh.', sub: base }
-    return { tone: 'ok', text: 'Semua host sehat.', sub: base }
-  })
+  // Bukit = vCPU terpakai 24 jam terakhir.
+  const load24 = $derived(fleet.o?.load ?? [])
+  const cap = $derived(hosts.filter((h) => h.status === 'active').reduce((n, h) => n + h.vcpu, 0))
+  const peak = $derived(load24.reduce((a, p, i) => (p.vcpu > a.v ? { v: p.vcpu, x: (i / Math.max(1, load24.length - 1)) * 100, t: p.t } : a), { v: 0, x: 0 }))
+  const ticks = $derived(load24.flatMap((p, i) => {
+    const d = new Date(p.t), prev = i && new Date(load24[i - 1].t)
+    return prev && d.getHours() % 6 === 0 && prev.getHours() !== d.getHours() ? [{ x: (i / (load24.length - 1)) * 100, h: String(d.getHours()).padStart(2, '0') + '.00' }] : []
+  }).filter((t) => t.x > 3 && t.x < 96))
 
-  const live = $derived(jobs.filter((j) => ['running', 'queued', 'booting', 'provisioning'].includes(j.status)).slice(0, 8))
-
-  const todo = $derived.by(() => {
-    const l = []
-    if (!st.github_configured) l.push({ to: '/settings/github', text: 'GitHub App belum terhubung.', do: 'Hubungkan sekarang', tone: 'bad' })
-    for (const h of down) l.push({ to: '/hosts/' + h.id, text: `${h.name} tidak mengirim heartbeat sejak ${ago(h.last_heartbeat)}.`, do: 'Lihat host', tone: 'bad' })
-    for (const t of tenants) {
-      const hit = [['job', t.jobs_today, t.max_jobs], ['menit', t.minutes_today, t.max_minutes], ['VM paralel', t.active_vms, t.max_parallel]].find(([, u, m]) => m && u / m >= 0.9)
-      if (hit && !t.suspended) l.push({ to: '/tenants/' + t.installation_id, text: `${t.login} hampir mencapai batas ${hit[0]} harian (${Math.round(hit[1])} dari ${hit[2]}).`, do: 'Atur kuota', tone: 'wait' })
-      if (t.suspended) l.push({ to: '/tenants/' + t.installation_id, text: `${t.login} sedang ditangguhkan.`, do: 'Buka tenant', tone: 'idle' })
-    }
-    if (st.update?.available) l.push({ to: '/settings/updates', text: `Versi ${st.update.latest?.version} tersedia (sekarang ${st.update.current}).`, do: 'Lihat catatan rilis', tone: 'idle' })
-    return l
-  })
-
+  const later = $derived([
+    ...tenants.flatMap((t) => {
+      if (t.suspended) return [{ to: '/tenants/' + t.installation_id, text: `${t.login} sedang ditangguhkan`, act: 'Buka tenant' }]
+      const hit = [['job', t.jobs_today, t.max_jobs], ['menit VM', t.minutes_today, t.max_minutes]].find(([, u, m]) => m && u / m >= 0.9)
+      return hit ? [{ to: '/tenants/' + t.installation_id, text: `${t.login} memakai ${Math.round(hit[1])} dari ${hit[2]} ${hit[0]} hari ini`, act: 'Atur limit' }] : []
+    }),
+    ...(st.update?.available ? [{ to: '/settings/updates', text: `Versi ${st.update.latest?.version} tersedia`, act: 'Baca catatan' }] : []),
+  ])
+  const top = (l, k) => l.slice(0, 5).map((x) => [x[k], x.jobs])
 </script>
 
-<div class="page">
-  <div class="pagehead">
-    <div class="verdict">
-      {#if verdict}
-        <h1><Status status={verdict.tone === 'ok' ? 'active' : verdict.tone === 'bad' ? 'failed' : verdict.tone === 'wait' ? 'queued' : 'idle'} bare />{verdict.text}</h1>
-        <p class="soft">{verdict.sub}</p>
-      {:else}
-        <h1 class="soft">Memuat…</h1>
+{#if weather}
+  <Hero {weather} load={load24} max={cap}>
+    {#if peak.v}
+      <span class="tag peak" style:left="clamp(80px, {peak.x}%, calc(100% - 200px))">Puncak {peak.v} vCPU</span>
+      <span class="tag now">Sekarang {hosts.reduce((n, h) => n + h.used_vcpu, 0)}</span>
+      <span class="sr">vCPU terpakai 24 jam terakhir. Puncak {peak.v} vCPU pukul {time(peak.t)}.</span>
+    {/if}
+    {#each ticks as t}<span class="tick" aria-hidden="true" style:left="{t.x}%">{t.h}</span>{/each}
+  </Hero>
+{/if}
+
+{#snippet jobRow(j)}
+  {@const [kind, label] = jobState(j)}
+  <a class="tr" style="--cols: minmax(0, 1fr) auto" href={'#/jobs/' + j.id}>
+    <span><b>{j.repo}</b><small>{j.label}{j.host ? ' di ' + j.host : ''}</small></span>
+    <Status {kind} label={kind === 'run' ? duration(j.started_at) : label} />
+  </a>
+{/snippet}
+{#snippet rank(title, rows)}
+  <div>
+    <b>{title}</b>
+    {#each rows as [name, n]}
+      <div class="rank"><span>{name}</span><span class="bar"><i style:width="{(n / rows[0][1]) * 100}%"></i></span><b>{n}</b></div>
+    {:else}<p class="soft">Belum ada job pada rentang ini.</p>{/each}
+  </div>
+{/snippet}
+
+<div class="body">
+  {#if fleet.err || err}<div class="note bad" role="alert"><p><b>Data tidak bisa dimuat.</b> {fleet.err || err}. Mencoba lagi otomatis.</p></div>{/if}
+  {#if !st.github_configured}
+    <div class="note bad"><p><b>GitHub App belum terhubung.</b> Tanpa itu, sky-runner tidak menerima job apa pun.</p><a class="btn main" href="#/settings/github">Hubungkan GitHub</a></div>
+  {/if}
+  {#each down as h (h.id)}
+    <div class="note bad"><p><b>{h.name} terputus sejak {time(h.last_heartbeat)}.</b> Periksa daya dan jaringannya, lalu cek layanan sky-agent.</p><a class="btn main" href={'#/hosts/' + h.id}>Periksa host</a></div>
+  {/each}
+
+  <div class="cols" style="--min: 380px">
+    <section>
+      <div class="sec"><h2>Sedang berjalan</h2>{#if running.length > 5}<a href={href('/jobs', { status: 'running' })}>Lihat {running.length} job</a>{:else}<a href="#/jobs">Semua job</a>{/if}</div>
+      {#each running.slice(0, 5) as j (j.id)}{@render jobRow(j)}{:else}<p class="soft">Tidak ada job yang berjalan. Job muncul di sini begitu workflow memakai label sky-runner.</p>{/each}
+    </section>
+    <div class="stack" style="gap: 32px; align-content: start">
+      <section>
+        <div class="sec"><h2>Menunggu VM</h2></div>
+        {#each queued.slice(0, 4) as j (j.id)}{@render jobRow(j)}{:else}<p class="soft">Tidak ada antrean.</p>{/each}
+      </section>
+      {#if later.length}
+        <section>
+          <div class="sec"><h2>Bisa menunggu</h2></div>
+          {#each later as l}<div class="tr" style="--cols: minmax(0, 1fr) auto"><span>{l.text}</span><a href={'#' + l.to}><b>{l.act}</b></a></div>{/each}
+        </section>
       {/if}
     </div>
-    <a class="btn primary" href={href('/hosts', { add: 1 })}>Tambah host</a>
   </div>
-  {#if err}<p class="error" role="alert">Data tidak bisa dimuat: {err}. Mencoba lagi otomatis.</p>{/if}
 
-  <section aria-labelledby="h-hosts">
-    <div class="sec"><h2 id="h-hosts">Kapasitas host</h2><a href="#/hosts">Kelola host</a></div>
-    {#if hosts.length === 0 && o}
-      <p class="empty">Belum ada host. Buka <a href={href('/hosts', { add: 1 })}>Tambah host</a> untuk mendapat satu perintah pemasangan.</p>
-    {:else}
-      <div class="rows">
-        {#each hosts as h (h.id)}
-          <a class="row host" href={'#/hosts/' + h.id}>
-            <span class="name"><b>{h.name}</b><Status status={h.status} /></span>
-            <SlotMap total={h.vcpu} used={h.used_vcpu} state={h.status} />
-            <span class="num">{h.used_vcpu} dari {h.vcpu} vCPU<small class="soft">{h.active_vms} VM, {gib(h.memory_mib)} GiB</small></span>
-          </a>
-        {/each}
-      </div>
-    {/if}
+  <section>
+    <div class="sec"><h2>Keadaan tiap host</h2><a class="btn" href={href('/hosts', { add: 1 })}><Icon name="plus" />Tambah host</a></div>
+    <div class="hosts">
+      {#each hosts as h (h.id)}
+        {@const w = hostWeather(h)}
+        <a href={'#/hosts/' + h.id}>
+          <Weather kind={w.kind} width={84} />
+          <span class="big" class:error={h.status === 'unhealthy'}>{w.text}</span>
+          <b>{h.name}</b>
+          <span class="soft">{h.status === 'unhealthy' ? 'Kabar terakhir ' + ago(h.last_heartbeat) : `${h.used_vcpu} dari ${h.vcpu} vCPU, ${h.active_vms} VM`}</span>
+        </a>
+      {:else}{#if fleet.hosts}<p class="soft">Belum ada host.</p>{/if}{/each}
+    </div>
   </section>
 
-  <section aria-labelledby="h-act">
+  <section>
     <div class="sec">
-      <h2 id="h-act">Aktivitas</h2>
+      <h2>Aktivitas</h2>
       <div class="chips" role="group" aria-label="Rentang waktu">
-        {#each ranges as [k, label]}<button class="chip" aria-pressed={range === k} onclick={() => (range = k)}>{label}</button>{/each}
+        {#each [['24h', '24 jam'], ['7d', '7 hari'], ['30d', '30 hari']] as [k, label]}<button class="chip" aria-pressed={range === k} onclick={() => (range = k)}>{label}</button>{/each}
       </div>
     </div>
     {#if stats}
-      <dl class="kpis">
-        <div><dt>Job</dt><dd>{stats.totals.jobs}</dd></div>
-        <div><dt>Berhasil</dt><dd>{rate === null ? '-' : rate + '%'}</dd></div>
-        <div><dt>Ditolak</dt><dd>{stats.totals.rejected}</dd></div>
-        <div><dt>Waktu VM</dt><dd>{hrs(stats.totals.minutes)}</dd></div>
-        <div><dt>Boot rata-rata</dt><dd>{stats.totals.avg_boot_sec ? dec(stats.totals.avg_boot_sec) + ' dtk' : '-'}</dd></div>
-        <div><dt>Tunggu VM</dt><dd>{stats.totals.avg_wait_sec ? dec(stats.totals.avg_wait_sec) + ' dtk' : '-'}</dd></div>
-      </dl>
-      <div class="charts">
-        <figure><figcaption>Job per periode</figcaption><Chart kind="jobs" data={stats.jobs} step={stats.step_sec} label="Grafik batang job per periode menurut hasil" /></figure>
-        <figure><figcaption>VM dan vCPU yang aktif</figcaption><Chart kind="fleet" data={stats.vms} step={stats.step_sec} label="Grafik area vCPU dan jumlah VM aktif" /></figure>
-        <figure><figcaption>Waktu boot VM</figcaption><Chart kind="boot" data={stats.vms} step={stats.step_sec} label="Grafik garis waktu boot rata-rata" /></figure>
-        <figure>
-          <figcaption>Tenant tersibuk (job)</figcaption>
-          {#if stats.top_tenants.length}<Chart kind="rank" data={stats.top_tenants.map((t) => ({ name: t.login, value: t.jobs, failed: t.failed }))} unit="job" label="Peringkat tenant menurut jumlah job" />
-          {:else}<p class="empty">Belum ada job pada rentang ini.</p>{/if}
-        </figure>
-        <figure class="wide">
-          <figcaption>Repo tersibuk (job)</figcaption>
-          {#if stats.top_repos.length}<Chart kind="rank" height={Math.max(160, stats.top_repos.length * 32)} data={stats.top_repos.map((t) => ({ name: t.repo, value: t.jobs, failed: t.failed }))} unit="job" label="Peringkat repo menurut jumlah job" />
-          {:else}<p class="empty">Belum ada job pada rentang ini.</p>{/if}
-        </figure>
+      <dl class="kpis">{#each kpis as [k, v]}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}</dl>
+      <div class="cols">
+        <figure><figcaption><b>{{ 3600: 'Job per jam', 21600: 'Job per 6 jam', 86400: 'Job per hari' }[stats.step_sec]}</b></figcaption><Chart kind="jobs" data={stats.jobs} step={stats.step_sec} label="Grafik batang jumlah job menurut hasil: {stats.totals.jobs} job, {stats.totals.failed} gagal, {stats.totals.rejected} ditolak" /></figure>
+        <figure><figcaption><b>Waktu boot VM</b></figcaption><Chart kind="boot" data={stats.vms} step={stats.step_sec} label="Grafik garis waktu boot, rata-rata {dec(stats.totals.avg_boot_sec)} detik" /></figure>
+        {@render rank('Tenant tersibuk', top(stats.top_tenants, 'login'))}
+        {@render rank('Repo tersibuk', top(stats.top_repos, 'repo'))}
       </div>
-    {:else}
-      <p class="soft">Memuat statistik…</p>
-    {/if}
+    {:else}<p class="soft">Memuat statistik…</p>{/if}
   </section>
-
-  <div class="two">
-    <section aria-labelledby="h-live">
-      <div class="sec"><h2 id="h-live">Berjalan dan antre</h2><a href={href('/jobs', { status: 'running' })}>Lihat job</a></div>
-      {#if live.length === 0}
-        <p class="empty">Tidak ada job aktif. Job baru muncul di sini begitu workflow memakai <code>runs-on: sky-runner-medium</code>.</p>
-      {:else}
-        <div class="rows">
-          {#each live as j (j.id)}
-            <a class="row job" href={'#/jobs/' + j.id}>
-              <span><span class="mono">#{j.id}</span> {j.repo}<small class="soft">{j.label}{j.host ? ' di ' + j.host : ''}</small></span>
-              <span class="right"><Status status={j.status} /><small class="soft">{j.status === 'queued' ? ago(j.queued_at) : duration(j.started_at)}</small></span>
-            </a>
-          {/each}
-        </div>
-      {/if}
-    </section>
-
-    <section aria-labelledby="h-todo">
-      <div class="sec"><h2 id="h-todo">Perlu ditangani</h2></div>
-      {#if todo.length === 0}
-        <p class="empty">Tidak ada yang perlu ditangani.</p>
-      {:else}
-        <div class="rows">
-          {#each todo as t}
-            <a class="row todo" href={'#' + t.to}><Status status={t.tone === 'bad' ? 'failed' : t.tone === 'wait' ? 'queued' : 'idle'} bare /><span>{t.text}<small class="soft">{t.do}</small></span></a>
-          {/each}
-        </div>
-      {/if}
-    </section>
-  </div>
-  <p class="hint stamp">Diperbarui {ago(new Date(at))}, otomatis tiap 10 detik.</p>
 </div>
 
 <style>
-  .verdict h1 { display: flex; align-items: center; gap: 14px; font-size: 36px; font-stretch: 118%; }
-  .verdict h1 :global(.st i) { width: 16px; height: 16px; border-width: 3px; }
-  .verdict p { margin-top: 6px; font-size: 15px; }
-  section { margin-bottom: 44px; }
-  .sec { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
-  .sec h2 { font-size: 17px; font-stretch: 108%; }
-  .sec a { font-size: 13px; color: var(--soft); }
-  small { display: block; font-size: 13px; }
-  .host { grid-template-columns: 200px 1fr 150px; }
-  .name { display: grid; gap: 2px; }
-  .num { text-align: right; }
-  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; margin: 0 0 20px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); }
-  .kpis div { padding: 12px 12px 12px 0; }
-  .kpis dt { color: var(--soft); font-size: 13px; }
-  .kpis dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; font-stretch: 112%; }
-  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 36px; }
-  figure { margin: 0; min-width: 0; }
-  figcaption { font-weight: 600; margin-bottom: 8px; }
-  .wide { grid-column: 1 / -1; }
-  .two { display: grid; grid-template-columns: 3fr 2fr; gap: 40px; }
-  .job { grid-template-columns: 1fr auto; }
-  .right { text-align: right; display: grid; justify-items: end; }
-  .todo { grid-template-columns: auto 1fr; align-items: start; }
-  .todo :global(.st) { margin-top: 5px; }
-  .stamp { margin-top: -12px; }
-  @media (max-width: 860px) { .two { grid-template-columns: 1fr; gap: 0; } .charts { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(3, 1fr); } }
-  @media (max-width: 720px) {
-    .verdict h1 { font-size: 26px; }
-    .host { grid-template-columns: 1fr auto; gap: 8px 12px; }
-    .host :global(.map) { grid-column: 1 / -1; grid-row: 2; }
-  }
+  .tag { position: absolute; padding: 4px 14px; border-radius: 99px; background: var(--pill); font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .peak { top: 4px; transform: translateX(-50%); }
+  .now { right: 16px; top: 52px; background: var(--btn); color: var(--btn-t); }
+  .tick { position: absolute; bottom: 6px; transform: translateX(-50%); color: #fff; font-size: 16px; font-weight: 600; }
+  .hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 28px; }
+  .hosts a { display: grid; justify-items: start; align-content: start; text-decoration: none; }
+  .hosts a:hover b { text-decoration: underline; }
+  .hosts :global(svg) { margin-left: -6px; }
+  .big { margin-top: 8px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 20px; margin-bottom: 32px; padding: 22px 26px; border-radius: 24px; background: var(--fill); }
+  .kpis dt { color: var(--soft); font-size: 16px; }
+  .kpis dd { font-size: 27px; font-weight: 700; letter-spacing: -0.02em; }
+  figcaption { margin-bottom: 10px; }
+  .rank { display: grid; grid-template-columns: minmax(0, 1fr) 110px 48px; gap: 14px; align-items: center; min-height: 40px; overflow-wrap: anywhere; }
+  .rank > b { text-align: right; }
+  .bar { height: 12px; border-radius: 99px; background: var(--track); }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--run); }
+  @container main (max-width: 760px) { .peak { display: none; } .now { top: auto; bottom: 34px; } }
 </style>

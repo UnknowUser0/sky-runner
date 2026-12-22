@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,32 +83,81 @@ type JobRow struct {
 	QueuedAt     time.Time  `json:"queued_at"`
 	StartedAt    *time.Time `json:"started_at"`
 	CompletedAt  *time.Time `json:"completed_at"`
+
+	InstallationID int64  `json:"installation_id"`
+	Tenant         string `json:"tenant"`
+	RunID          int64  `json:"run_id"`
+	Workflow       string `json:"workflow"`
+	Name           string `json:"name"`
+	// Ukuran VM yang diminta; 0 = tidak pernah ada permintaan VM (mis. job ditolak).
+	VCPU           int    `json:"vcpu"`
+	MemoryMiB      int    `json:"memory_mib"`
+	DiskGiB        int    `json:"disk_gib"`
+	TimeoutMinutes int    `json:"timeout_minutes"`
+	URL            string `json:"url" db:"-"` // log job di GitHub, diisi lapisan web
 }
 
 // RecentJobs: job terbaru, opsional difilter per tenant (installation 0 = semua).
 func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) ([]JobRow, error) {
-	return s.jobs(ctx, `$2 = 0 OR j.installation_id = $2`, limit, installation)
+	return s.jobs(ctx, `$1 = 0 OR j.installation_id = $1`, limit, 0, installation)
 }
 
-func (s *Store) jobs(ctx context.Context, where string, limit int, arg any) ([]JobRow, error) {
+func (s *Store) jobs(ctx context.Context, where string, limit, offset int, args ...any) ([]JobRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
-		       coalesce(v.id, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at
+		       coalesce(v.id, j.runner_name, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at,
+		       j.installation_id, t.account_login, j.run_id, j.workflow_name, j.job_name,
+		       coalesce(r.vcpu, 0), coalesce(r.memory_mib, 0), coalesce(r.disk_gib, 0), coalesce(r.timeout_minutes, 0)
 		FROM jobs j
+		JOIN tenants t ON t.installation_id = j.installation_id
+		LEFT JOIN vm_requests r ON r.job_id = j.id
 		-- VM terbaru yang menjalankan job ini, atau yang dibuat untuk request-nya
 		-- (sebelum in_progress, vms.job_id masih kosong).
 		LEFT JOIN LATERAL (
 			SELECT v.id, v.host_id FROM vms v
-			WHERE v.job_id = j.id OR v.request_id IN (SELECT r.id FROM vm_requests r WHERE r.job_id = j.id)
+			WHERE v.job_id = j.id OR v.request_id = r.id
 			ORDER BY (v.job_id = j.id) DESC NULLS LAST, v.created_at DESC LIMIT 1
 		) v ON true
 		LEFT JOIN hosts h ON h.id = v.host_id
 		WHERE `+where+`
-		ORDER BY j.queued_at DESC LIMIT $1`, limit, arg)
+		ORDER BY j.queued_at DESC, j.id DESC LIMIT `+strconv.Itoa(limit)+` OFFSET `+strconv.Itoa(offset), args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[JobRow])
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[JobRow])
+	if out == nil {
+		out = []JobRow{}
+	}
+	return out, err
+}
+
+// LoadPoint adalah vCPU tertinggi yang terpakai bersamaan dalam satu potongan waktu.
+type LoadPoint struct {
+	T    time.Time `json:"t"`
+	VCPU int       `json:"vcpu"`
+}
+
+// Load menghitung pemakaian vCPU 24 jam terakhir, puncak per 30 menit.
+func (s *Store) Load(ctx context.Context) ([]LoadPoint, error) {
+	rows, err := s.Pool.Query(ctx, `
+		WITH w AS (SELECT now() - interval '24 hours' AS lo),
+		v AS (
+			SELECT vcpu, greatest(created_at, w.lo) AS a,
+			  CASE WHEN status IN ('destroyed', 'failed') THEN coalesce(destroyed_at, stopped_at, updated_at) END AS b
+			FROM vms, w
+		),
+		ev AS (
+			SELECT a AS t, vcpu AS d FROM v, w WHERE coalesce(b, now()) > w.lo
+			UNION ALL SELECT b, -vcpu FROM v, w WHERE b > w.lo
+			-- titik awal tiap potongan membawa beban dari potongan sebelumnya
+			UNION ALL SELECT generate_series(w.lo, now(), interval '30 minutes'), 0 FROM w
+		),
+		run AS (SELECT t, sum(d) OVER (ORDER BY t, d ROWS UNBOUNDED PRECEDING) AS n FROM ev)
+		SELECT date_bin(interval '30 minutes', run.t, w.lo), max(run.n)::int FROM run, w GROUP BY 1 ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[LoadPoint])
 }
 
 // HostRow adalah satu host agent beserta pemakaiannya.
@@ -239,19 +289,12 @@ type VMEvent struct {
 
 // JobDetail mengembalikan job dan semua VM yang terkait (untuk `sky-runner logs`).
 func (s *Store) JobDetail(ctx context.Context, jobID int64) (*JobRow, []VMEvent, error) {
-	jobs, err := s.Pool.Query(ctx, `
-		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
-		       coalesce(j.runner_name, ''), '', j.queued_at, j.started_at, j.completed_at
-		FROM jobs j WHERE j.id = $1`, jobID)
+	jobs, err := s.jobs(ctx, `j.id = $1`, 1, 0, jobID)
 	if err != nil {
 		return nil, nil, err
 	}
-	j, err := pgx.CollectExactlyOneRow(jobs, pgx.RowToStructByPos[JobRow])
-	if errors.Is(err, pgx.ErrNoRows) {
+	if len(jobs) == 0 {
 		return nil, nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, nil, err
 	}
 	// VM yang dibuat untuk request job ini, ditambah VM yang akhirnya menjalankannya.
 	rows, err := s.Pool.Query(ctx, `
@@ -264,7 +307,10 @@ func (s *Store) JobDetail(ctx context.Context, jobID int64) (*JobRow, []VMEvent,
 		return nil, nil, err
 	}
 	vms, err := pgx.CollectRows(rows, pgx.RowToStructByPos[VMEvent])
-	return &j, vms, err
+	if vms == nil {
+		vms = []VMEvent{}
+	}
+	return &jobs[0], vms, err
 }
 
 // SetHostDraining menghentikan (drain=true) atau melanjutkan penerimaan pekerjaan

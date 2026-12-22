@@ -13,17 +13,23 @@ const hosts = [
 const labels = ['sky-runner-small', 'sky-runner-medium', 'sky-runner-large']
 const repos = ['acme/api', 'acme/web', 'acme/mobile', 'budi-dev/portfolio', 'nusa-labs/ingest', 'nusa-labs/dashboard']
 const statuses = ['running', 'running', 'running', 'queued', 'completed', 'completed', 'completed', 'completed', 'failed', 'rejected', 'completed']
+const spec = { 'sky-runner-small': [2, 4096, 20], 'sky-runner-medium': [4, 8192, 40], 'sky-runner-large': [8, 16384, 80] }
 const jobs = Array.from({ length: 42 }, (_, i) => {
   const status = statuses[i % statuses.length]
   const q = 2 + i * 7
   const done = status === 'completed' || status === 'failed'
+  const repo = repos[(i * 5) % repos.length]
+  const label = labels[(i * 7) % 3]
+  const [vcpu, memory_mib, disk_gib] = status === 'rejected' ? [0, 0, 0] : spec[label]
   return {
-    id: 48210 - i,
-    repo: repos[(i * 5) % repos.length],
-    label: labels[(i * 7) % 3],
+    id: 48210 - i, run_id: 9000 + i, workflow: ['CI', 'Deploy', 'Rilis'][i % 3], name: ['test', 'build', 'lint'][i % 3],
+    installation_id: 11820001 + ['acme', 'nusa-labs', 'budi-dev'].indexOf(repo.split('/')[0]), tenant: repo.split('/')[0],
+    vcpu, memory_mib, disk_gib, timeout_minutes: vcpu ? 360 : 0,
+    repo,
+    label,
     status,
     conclusion: status === 'completed' ? 'success' : status === 'failed' ? 'failure' : '',
-    reject_reason: status === 'rejected' ? 'job dari fork tidak diizinkan untuk tenant ini' : '',
+    reject_reason: status === 'rejected' ? 'ukuran VM melebihi batas 4 vCPU' : '',
     vm_id: status === 'queued' || status === 'rejected' ? '' : `vm-${(48210 - i).toString(36)}`,
     host: status === 'queued' || status === 'rejected' ? '' : hosts[i % 3].name,
     queued_at: min(q),
@@ -40,10 +46,11 @@ const tenants = [
 const L = (en, v) => ({ enabled: en, value: v })
 const glob = { max_parallel: L(true, 4), max_jobs_per_day: L(true, 200), max_minutes_per_day: L(true, 600), max_job_timeout_minutes: L(true, 360), max_vcpu: L(false, 8), max_memory_mib: L(false, 16384), max_disk_gib: L(false, 100) }
 const eff = (t) => ({ ...glob, ...t.overrides })
-const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80, enabled: true }]
+const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80, enabled: true }, { name: 'sky-runner-xlarge', vcpu: 16, memory_mib: 32768, disk_gib: 160, enabled: false }]
 const sync = (t) => { t.limits = eff(t); t.max_parallel = t.limits.max_parallel.enabled ? t.limits.max_parallel.value : 0; t.max_jobs = t.limits.max_jobs_per_day.enabled ? t.limits.max_jobs_per_day.value : 0; t.max_minutes = t.limits.max_minutes_per_day.enabled ? t.limits.max_minutes_per_day.value : 0; t.max_timeout = t.limits.max_job_timeout_minutes.enabled ? t.limits.max_job_timeout_minutes.value : 0 }
-tenants[0].overrides = { max_parallel: L(true, 16), max_jobs_per_day: L(true, 500) }
+tenants[0].overrides = { max_parallel: L(true, 16), max_jobs_per_day: L(true, 500), max_minutes_per_day: L(true, 2400) }
 tenants[1].overrides = { max_minutes_per_day: L(false, 0) }
+tenants[2].overrides = { max_vcpu: L(true, 4) }
 for (const t of tenants) { t.overrides ??= {}; t.repo_mode = t.login === 'acme' ? 'selected' : 'all'; t.repo_count = t.login === 'acme' ? 3 : 0; sync(t) }
 const users = [
   { id: 1, email: 'admin@contoh.com', role: 'admin', disabled: false, created_at: min(9000), last_login: min(3), tenants: 0 },
@@ -51,7 +58,7 @@ const users = [
   { id: 3, email: 'octo@contoh.com', role: 'user', github_login: 'octocat', avatar: '', disabled: false, created_at: min(3000), last_login: min(90), tenants: 2 },
   { id: 4, email: 'nusa@contoh.com', role: 'user', github_login: 'nusa-dev', avatar: '', disabled: true, created_at: min(2000), last_login: min(4000), tenants: 1 },
 ]
-const myRepos = ['octocat/hello-world', 'octocat/site', 'octocat/dotfiles', 'octocat/secret-lab'].map((n, i) => ({ full_name: n, private: i === 3, selected: i < 2 }))
+const myRepos = ['octocat/hello-world', 'octocat/site', 'octocat/dotfiles', 'octocat/secret-lab'].map((n, i) => ({ full_name: n.replace('octocat', 'budi-dev'), private: i === 3, selected: i < 2 }))
 let myMode = 'selected'
 let notesUnread = 2
 const invites = [{ id: 7, email: 'rina@contoh.com', role: 'user', expires_at: min(-9000), created_at: min(1200) }]
@@ -84,12 +91,13 @@ const overview = () => ({
   vms_by_status: { running: 11, booting: 1, provisioning: 1 },
   jobs_by_status24h: { completed: 318, failed: 21, rejected: 6, running: 11, queued: 3 },
   pending_requests: 3, oldest_pending_sec: 18, avg_boot_sec1h: 2.7, failed_vms1h: 1, capacity_vcpu: 80, used_vcpu: 36,
+  load: Array.from({ length: 49 }, (_, i) => ({ t: min((48 - i) * 30), vcpu: i === 48 ? 36 : Math.round(24 + 18 * Math.sin(i / 5) + ((i * 7) % 6)) })),
 })
 const vmsFor = (j) => j.vm_id ? [{ id: j.vm_id, host: j.host, status: j.status === 'running' ? 'running' : 'destroyed', failure_reason: j.status === 'failed' ? 'job timeout' : '', created_at: j.queued_at, booted_at: j.started_at, started_at: j.started_at, stopped_at: j.completed_at }] : []
 
 export function mockApi(opts = {}) {
   let authed = opts.initial !== 'login'
-  let role = opts.initial === 'user' ? 'user' : 'admin'
+  let role = ['user', 'baru'].includes(opts.initial) ? 'user' : 'admin'
   let needsSetup = opts.initial === 'setup'
   let configured = opts.github !== 'off'
   const send = (res, code, body) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)) }
@@ -104,20 +112,28 @@ export function mockApi(opts = {}) {
         for await (const c of req) body += c
         const m = req.method
         await new Promise((r) => setTimeout(r, 120))
-        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
         if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
         if (p === '/login') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/logout') { authed = false; return send(res, 200, { ok: true }) }
         if (!authed) return send(res, 401, { error: 'belum masuk' })
-        if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role }, installations: tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode })), app_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
-        if (p === '/me/jobs') return send(res, 200, jobs.slice(0, 12))
+        if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat' }, installations: opts.initial === 'baru' ? [] : tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode, repo_count: t.login === 'budi-dev' ? myRepos.filter((r) => r.selected).length : t.repo_count })), app_ready: true, hosts_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
+        if (p === '/me/labels') return send(res, 200, labelRows.filter((l) => l.enabled))
+        const mine = opts.initial === 'baru' ? [] : jobs.filter((j) => ['acme', 'budi-dev'].includes(j.tenant))
+        if (p === '/me/jobs') {
+          const [st, repo, page] = ['status', 'repo', 'page'].map((k) => url.searchParams.get(k) || '')
+          const is = { running: (j) => ['running', 'queued'].includes(j.status), success: (j) => j.conclusion === 'success', failed: (j) => j.conclusion === 'failure', rejected: (j) => j.status === 'rejected' }
+          const hit = mine.filter((j) => (!st || is[st]?.(j)) && (!repo || j.repo === repo))
+          const from = (Math.max(1, +page) - 1) * 10
+          return send(res, 200, { jobs: hit.slice(from, from + 10), total: hit.length, all: mine.length, running: mine.filter(is.running).length, per_page: 10, repos: [...new Set(mine.map((j) => j.repo))].sort() })
+        }
+        if (p.startsWith('/me/jobs/')) { const j = mine.find((x) => String(x.id) === p.slice(9)); return j ? send(res, 200, { job: { ...j, url: 'https://github.com/' + j.repo + '/actions/runs/' + j.run_id }, vms: vmsFor(j) }) : send(res, 404, { error: 'tidak ditemukan' }) }
         if (/^\/me\/installations\/\d+\/repos$/.test(p)) {
           if (m === 'PUT') { const b = JSON.parse(body || '{}'); myMode = b.mode; if (b.mode === 'selected') myRepos.forEach((r) => (r.selected = b.repos.includes(r.full_name))); return send(res, 200, { ok: true, mode: b.mode, count: b.repos.length }) }
           return send(res, 200, { mode: myMode, repos: myRepos })
         }
-        if (role === 'user') return send(res, 403, { error: 'hanya untuk admin' })
         if (p === '/stats') return send(res, 200, stats(url.searchParams.get('range') || '24h'))
         if (p === '/limits' && m === 'GET') return send(res, 200, { limits: glob, keys: Object.keys(glob) })
         if (p === '/limits' && m === 'PUT') { Object.assign(glob, JSON.parse(body || '{}').limits); for (const t of tenants) sync(t); return send(res, 200, { limits: glob, keys: Object.keys(glob) }) }
@@ -126,6 +142,7 @@ export function mockApi(opts = {}) {
         if (p.startsWith('/labels/')) { const i = labelRows.findIndex((r) => r.name === decodeURIComponent(p.slice(8))); if (m === 'DELETE') { if (labelRows.length < 2) return send(res, 409, { error: 'harus tersisa minimal satu label' }); labelRows.splice(i, 1) } else labelRows[i] = JSON.parse(body || '{}'); return send(res, 200, { ok: true }) }
         if (p === '/notifications') return send(res, 200, { unread: notesUnread, items: (role === 'user' ? userNotes : adminNotes).map((n, i) => ({ id: i + 1, ...n, unread: i < notesUnread })) })
         if (p === '/notifications/read') { notesUnread = 0; return send(res, 200, { ok: true }) }
+        if (role === 'user') return send(res, 403, { error: 'hanya untuk admin' })
         if (p === '/invites') return send(res, 200, invites)
         if (p === '/users/invite') { const b = JSON.parse(body || '{}'); invites.unshift({ id: Date.now() % 1e6, email: b.email, role: b.role || 'user', expires_at: min(-10080), created_at: min(0) }); return send(res, 201, { email: b.email, sent: false, link: 'http://localhost:5173/#/invite/mock-token', error: 'SMTP belum diatur.' }) }
         if (p.startsWith('/invites/') && m === 'DELETE') { invites.splice(0, 1); return send(res, 200, { ok: true }) }
@@ -144,7 +161,7 @@ export function mockApi(opts = {}) {
           return send(res, 200, { ok: true })
         }
         if (p === '/jobs') return send(res, 200, jobs)
-        if (p.startsWith('/jobs/')) { const j = jobs.find((x) => String(x.id) === p.slice(6)); return j ? send(res, 200, { job: j, vms: vmsFor(j) }) : send(res, 404, { error: 'tidak ditemukan' }) }
+        if (p.startsWith('/jobs/')) { const j = jobs.find((x) => String(x.id) === p.slice(6)); return j ? send(res, 200, { job: { ...j, url: 'https://github.com/' + j.repo + '/actions/runs/' + j.run_id }, vms: vmsFor(j) }) : send(res, 404, { error: 'tidak ditemukan' }) }
         if (p === '/tenants') return send(res, 200, tenants)
         if (p.startsWith('/tenants/') && m === 'PATCH') {
           const t = tenants.find((x) => String(x.installation_id) === p.slice(9)); const b = JSON.parse(body || '{}')

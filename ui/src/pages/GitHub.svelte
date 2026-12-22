@@ -2,7 +2,6 @@
   import PasswordInput from '../lib/PasswordInput.svelte'
   import { get, api } from '../lib/api.js'
   import CopyField from '../lib/CopyField.svelte'
-  import Status from '../lib/Status.svelte'
 
   let { reloadState } = $props()
   let d = $state(null)
@@ -50,7 +49,7 @@
     try {
       const r = await api('PUT', '/github', { app_id: Number(appId), private_key: key })
       key = ''
-      ok = `Terhubung ke GitHub App “${r.slug}”.`
+      ok = `Terhubung ke ${r.slug}.`
       await load()
       await reloadState()
     } catch (x) {
@@ -61,80 +60,62 @@
   }
 </script>
 
-<h2>GitHub App</h2>
 {#if d}
   {#if d.status.configured}
-    <p class="done"><Status status="active" label="Terhubung" /> App ID {d.status.app_id}{d.status.slug ? `, ${d.status.slug}` : ''}</p>
-    {#if d.install_url}<p class="soft">Minta pengguna memasang App ini di akun atau organisasinya: <a href={d.install_url} target="_blank" rel="noreferrer noopener">{d.install_url}</a></p>{/if}
+    <div class="note"><p><b>Terhubung ke GitHub.</b> App ID {d.status.app_id}{d.status.slug ? `, ${d.status.slug}` : ''}.{#if d.install_url}&nbsp;Bagikan <a href={d.install_url} target="_blank" rel="noreferrer noopener">tautan pemasangan</a> ke pengguna yang ingin memakai runner.{/if}</p></div>
   {:else}
-    <p class="soft intro">Belum terhubung. Tanpa GitHub App, controller tidak menerima job. Ikuti langkah-langkah ini sekali saja.</p>
+    <div class="note bad"><p><b>Belum terhubung.</b> Tanpa GitHub App, sky-runner tidak menerima job. Ikuti empat langkah ini sekali saja.</p></div>
   {/if}
-
   {#if !d.public_reachable}
-    <p class="warn" role="status">Alamat <code>{d.homepage_url}</code> bukan https publik, jadi GitHub tidak bisa mengirim webhook ke sana. Isi <code>SKY_PUBLIC_URL</code> dengan domain https atau tunnel agar job bisa masuk.</p>
+    <div class="note warn"><p><b>GitHub tidak bisa menjangkau server ini.</b> <code>{d.homepage_url}</code> bukan alamat https publik. Isi <code>SKY_PUBLIC_URL</code> dengan domain https atau tunnel supaya job bisa masuk.</p></div>
   {/if}
 
   <ol class="steps">
-    <li>
-      <h3>Buat GitHub App</h3>
-      <p class="soft">Buka <a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer noopener">pembuatan GitHub App</a> (untuk organisasi: Settings organisasi, lalu Developer settings). Isi kolom berikut dengan nilai di bawah.</p>
-      <div class="fields">
-        <CopyField label="Homepage URL" value={d.homepage_url} />
-        <CopyField label="Callback URL" value={d.callback_url} hint="Centang “Request user authorization (OAuth) during installation”. Ini yang membuat pengguna bisa masuk dengan GitHub. Biarkan “Expire user tokens” dan “Enable Device Flow” tidak dicentang." />
-        <CopyField label="Webhook URL" value={d.webhook_url} hint="Centang Active, dan biarkan SSL verification aktif." />
-        <CopyField label="Webhook secret" value={d.webhook_secret} hint="Dibuat otomatis dan disimpan terenkripsi di database." />
+    <li><span class="n" aria-hidden="true">1</span><div>
+      <h2>Buat GitHub App</h2>
+      <p class="soft">Buka <a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer noopener">pembuatan GitHub App</a>, lalu isi kolomnya dengan nilai ini. Untuk organisasi, buka lewat Settings organisasi, Developer settings.</p>
+      <CopyField label="Homepage URL" value={d.homepage_url} />
+      <CopyField label="Callback URL" value={d.callback_url} hint="Centang Request user authorization (OAuth) during installation. Biarkan Expire user tokens dan Enable Device Flow kosong." />
+      <CopyField label="Webhook URL" value={d.webhook_url} hint="Centang Active dan biarkan SSL verification aktif." />
+      <CopyField label="Webhook secret" value={d.webhook_secret} secret hint="Dibuat otomatis dan disimpan terenkripsi." />
+    </div></li>
+    <li><span class="n" aria-hidden="true">2</span><div>
+      <h2>Atur izin</h2>
+      <div>
+        {#each [['Repository, Actions', 'Read-only'], ['Repository, Metadata', 'Read-only'], ['Repository, Administration', 'Read and write'], ['Organization, Self-hosted runners', 'Read and write'], ['Subscribe to events', 'Workflow job'], ['Bisa dipasang di', 'Any account']] as [a, b]}
+          <div class="tr" style="--cols: minmax(0, 1fr) 150px; min-height: 52px"><span>{a}</span><b>{b}</b></div>
+        {/each}
       </div>
-    </li>
-    <li>
-      <h3>Atur izin dan event</h3>
-      <ul class="perm">
-        <li>Repository, Actions: <b>Read-only</b></li>
-        <li>Repository, Metadata: <b>Read-only</b></li>
-        <li>Repository, Administration: <b>Read and write</b> (runner level repo, perlu bila dipasang di akun pribadi)</li>
-        <li>Organization, Self-hosted runners: <b>Read and write</b></li>
-        <li>Subscribe to events: centang <b>Workflow job</b></li>
-        <li>Where can this GitHub App be installed: <b>Any account</b> bila dipakai akun lain, atau <b>Only on this account</b></li>
-      </ul>
-    </li>
-    <li>
-      <h3>Hubungkan ke controller</h3>
-      <p class="soft">Setelah menekan Create GitHub App, salin <b>App ID</b> dari bagian atas halaman. Lalu pilih Generate a private key dan tempel isi file <code>.pem</code>-nya.</p>
-      <form onsubmit={save}>
-        <label class="field">App ID<input class="input" inputmode="numeric" bind:value={appId} required placeholder="123456" /></label>
-        <label class="field">Private key (.pem)<textarea class="textarea" bind:value={key} required placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea></label>
+      <p class="hint">Pilih Only on this account bila runner hanya untuk akun Anda sendiri.</p>
+    </div></li>
+    <li><span class="n" aria-hidden="true">3</span><div>
+      <h2>Hubungkan ke sky-runner</h2>
+      <p class="soft">Salin App ID, lalu buat private key dan tempel isi berkas .pem di sini.</p>
+      <form class="stack" onsubmit={save}>
+        <label class="field" style="max-width: 260px">App ID<input class="input" inputmode="numeric" bind:value={appId} required placeholder={d.status.app_id ? String(d.status.app_id) : '123456'} /></label>
+        <label class="field">Private key (.pem)<textarea class="input mono" rows="4" bind:value={key} required placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea></label>
         {#if err}<p class="error" role="alert">{err}</p>{/if}
-        {#if ok}<p role="status">{ok}</p>{/if}
-        <button class="btn primary" disabled={busy} style="justify-self:start">{busy ? 'Memeriksa ke GitHub…' : d.status.configured ? 'Ganti kredensial' : 'Simpan dan hubungkan'}</button>
-        <p class="hint">Controller memeriksa pasangan App ID dan private key ke GitHub sebelum menyimpan. Hasilnya tersimpan terenkripsi di database.</p>
+        <div class="acts"><button class="btn main" disabled={busy}>{busy ? 'Memeriksa ke GitHub…' : d.status.configured ? 'Ganti kredensial' : 'Simpan dan hubungkan'}</button><span role="status">{ok}</span></div>
       </form>
-    </li>
-    <li>
-      <h3>Aktifkan pengaitan akun GitHub</h3>
-      <p class="soft">Di halaman App yang sama, bagian Client secrets, pilih Generate a new client secret. Salin <b>Client ID</b> dan secret-nya ke sini. Pengguna masuk dengan email, lalu memakai ini untuk mengaitkan akun GitHub mereka dan memilih repo sendiri.</p>
-      <form onsubmit={saveOAuth}>
-        <label class="field">Client ID<input class="input" bind:value={cid} required placeholder={d.status.client_id || 'Iv1.0123456789abcdef'} autocomplete="off" /></label>
-        <label class="field">Client secret<PasswordInput bind:value={csec} autocomplete="off" /></label>
+    </div></li>
+    <li><span class="n" aria-hidden="true">4</span><div>
+      <h2>Aktifkan pengaitan akun</h2>
+      <p class="soft">Buat client secret di halaman App yang sama. Pengguna memakainya untuk mengaitkan akun GitHub dan memilih repo.</p>
+      <form class="stack" onsubmit={saveOAuth}>
+        <label class="field">Client ID<input class="input mono" bind:value={cid} required placeholder={d.status.client_id || 'Iv1.0123456789abcdef'} autocomplete="off" /></label>
+        <PasswordInput label="Client secret" bind:value={csec} autocomplete="off" placeholder={d.status.oauth_configured ? 'Tersimpan. Isi untuk mengganti.' : ''} />
         {#if oerr}<p class="error" role="alert">{oerr}</p>{/if}
-        {#if ook}<p role="status">{ook}</p>{/if}
-        <button class="btn primary" disabled={obusy || !d.status.configured} style="justify-self:start">{obusy ? 'Menyimpan…' : d.status.oauth_configured ? 'Ganti kredensial' : 'Simpan'}</button>
-        {#if !d.status.configured}<p class="hint">Hubungkan App ID dan private key dulu (langkah 3).</p>{/if}
-        {#if d.status.oauth_configured}<p class="hint">Pengaitan GitHub aktif. Client ID tersimpan: <code>{d.status.client_id}</code>.</p>{/if}
+        <div class="acts"><button class="btn main" disabled={obusy || !d.status.configured}>{obusy ? 'Menyimpan…' : d.status.oauth_configured ? 'Ganti kredensial' : 'Simpan'}</button><span role="status">{ook}</span></div>
+        {#if !d.status.configured}<p class="hint">Selesaikan langkah 3 dulu.</p>{/if}
       </form>
-    </li>
+    </div></li>
   </ol>
-{:else if err}
-  <p class="error">{err}</p>
-{/if}
+{:else if err}<p class="error" role="alert">{err}</p>{:else}<p class="soft">Memuat…</p>{/if}
 
 <style>
-  h2 { font-size: 22px; font-stretch: 108%; margin-bottom: 12px; }
-  h3 { font-size: 16px; margin-bottom: 8px; }
-  .done { display: flex; gap: 10px; margin-bottom: 8px; }
-  .intro { margin-bottom: 8px; }
-  .warn { margin: 16px 0; padding: 10px 12px; border-left: 3px solid var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); }
-  .steps { list-style: none; margin: 28px 0 0; padding: 0; display: grid; gap: 40px; counter-reset: s; }
-  .steps > li { counter-increment: s; display: grid; gap: 12px; padding-left: 44px; position: relative; }
-  .steps > li::before { content: counter(s); position: absolute; left: 0; top: -2px; width: 30px; height: 30px; border: 1.5px solid var(--ink); display: grid; place-items: center; font-weight: 600; font-stretch: 112%; }
-  .fields, form { display: grid; gap: 16px; }
-  .perm { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  .steps { display: grid; gap: 48px; }
+  .steps > li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 20px; }
+  .steps > li > div { display: grid; gap: 18px; padding-top: 6px; max-width: 680px; }
+  .n { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--sky); font-size: 20px; font-weight: 700; }
+  @container main (max-width: 760px) { .steps > li { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 </style>

@@ -7,6 +7,7 @@
   import UserApp from './UserApp.svelte'
   import { ws } from './lib/workspace.svelte.js'
   import ConfirmHost from './lib/ConfirmHost.svelte'
+  import Empty from './lib/Empty.svelte'
 
   let st = $state(null)
   let failed = $state('')
@@ -23,7 +24,9 @@
 </script>
 
 {#if failed}
-  <div class="boot"><p class="error">Tidak bisa menghubungi controller: {failed}</p><button class="btn" onclick={load}>Coba lagi</button></div>
+  <div class="boot">
+    <Empty kind="storm" title="Tidak bisa menghubungi server" text="{failed}. Periksa apakah control plane menyala, lalu coba lagi."><button class="btn main" onclick={load}>Coba lagi</button></Empty>
+  </div>
 {:else if !st}
   <div class="boot soft">Memuat…</div>
 {:else if route.seg[0] === 'invite' && route.seg[1] && !st.authenticated}
@@ -32,12 +35,14 @@
   <Auth mode="setup" version={st.version} ondone={load} />
 {:else if !st.authenticated}
   <Auth mode="login" version={st.version} ondone={load} />
+{:else if st.user?.role === 'admin' && ws.mode === 'admin'}
+  <Shell {st} reload={load} />
 {:else}
-  {#if st.user?.role === 'admin' && ws.mode === 'admin'}<Shell {st} reload={load} />{:else}<UserApp {st} reload={load} />{/if}
+  <UserApp {st} reload={load} />
 {/if}
 
 <ConfirmHost />
 
 <style>
-  .boot { min-height: 100vh; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; }
+  .boot { min-height: 100vh; display: grid; place-content: center; padding: 24px; }
 </style>

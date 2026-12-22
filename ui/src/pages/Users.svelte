@@ -4,7 +4,8 @@
   import { ago } from '../lib/format.js'
   import { passwordOk } from '../lib/password.js'
   import Modal from '../lib/Modal.svelte'
-  import Select from '../lib/Select.svelte'
+  import Head from '../lib/Head.svelte'
+  import Status from '../lib/Status.svelte'
   import { confirmDialog } from '../lib/confirm.svelte.js'
   import CopyField from '../lib/CopyField.svelte'
   import PasswordInput from '../lib/PasswordInput.svelte'
@@ -73,100 +74,73 @@
   }
   const toggle = (u) => act(() => api('PATCH', '/users/' + u.id, { disabled: !u.disabled }))
   const remove = async (u) =>
-    (await confirmDialog({ title: 'Hapus akun?', message: `${u.email} tidak bisa masuk lagi. Tenant dan job-nya tidak ikut terhapus.`, action: 'Hapus', danger: true })) && act(() => api('DELETE', '/users/' + u.id))
+    (await confirmDialog({ title: 'Hapus akun?', message: `${u.email} tidak bisa masuk lagi. Tenant dan job-nya tidak ikut terhapus.`, action: 'Hapus akun', danger: true })) && act(() => api('DELETE', '/users/' + u.id))
   const revoke = (i) => act(() => api('DELETE', '/invites/' + i.id))
   const self = (u) => u.id === st.user?.id
 </script>
 
 {#snippet urow(u)}
-  <div class="row urow">
-    <span class="who">{#if u.avatar}<img src={u.avatar} alt="" width="28" height="28" />{/if}<span><b>{u.email}</b>{#if self(u)}<span class="soft"> (Anda)</span>{/if}
-      <small class="soft">{u.github_login ? '@' + u.github_login + ' · ' + u.tenants + ' akun/organisasi' : 'GitHub belum dikaitkan'} · masuk {u.last_login ? ago(u.last_login) : 'belum tercatat'}</small></span></span>
-    <span class="soft">{u.disabled ? 'nonaktif' : 'aktif'}</span>
-    <span class="act">
-      {#if !self(u)}
-        <button class="btn quiet" onclick={() => toggle(u)}>{u.disabled ? 'Aktifkan' : 'Nonaktifkan'}</button>
-        <button class="btn quiet danger" onclick={() => remove(u)}>Hapus</button>
-      {/if}
-    </span>
+  <div class="tr fold" style="--cols: minmax(240px, 1fr) 130px 230px">
+    <span class="lead"><b>{u.email}{self(u) ? ' (Anda)' : ''}</b><small>{u.github_login ? `@${u.github_login}, ${u.tenants} akun atau organisasi` : 'GitHub belum dikaitkan'}, {u.last_login ? 'masuk ' + ago(u.last_login) : 'belum pernah masuk'}</small></span>
+    {#if u.disabled}<Status kind="off" label="Nonaktif" />{:else}<Status kind="ok" label="Aktif" />{/if}
+    {#if !self(u)}
+      <span class="end full">
+        <button class="btn text sm" onclick={() => toggle(u)} aria-label="{u.disabled ? 'Aktifkan' : 'Nonaktifkan'} {u.email}">{u.disabled ? 'Aktifkan' : 'Nonaktifkan'}</button>
+        <button class="btn text sm danger" onclick={() => remove(u)} aria-label="Hapus {u.email}">Hapus</button>
+      </span>
+    {/if}
   </div>
 {/snippet}
 
-<div class="page">
-  <div class="pagehead">
-    <div><h1>Pengguna</h1><p class="soft">Admin mengelola control plane ini. Pengguna masuk dengan email, lalu mengaitkan akun GitHub untuk memilih repo yang boleh memakai runner.</p></div>
-    <span class="head-act"><button class="btn" onclick={() => open('create')}>Buat akun</button><button class="btn primary" onclick={() => open('invite')}>Undang lewat email</button></span>
-  </div>
+<div class="body">
+  <Head title="Pengguna" sub="Admin mengelola semuanya. Pengguna hanya memilih repo miliknya sendiri.">
+    <button class="btn" onclick={() => open('create')}>Buat akun</button><button class="btn main" onclick={() => open('invite')}>Undang lewat email</button>
+  </Head>
   {#if err}<p class="error" role="alert">{err}</p>{/if}
-
   {#if invites.length}
     <section>
-      <h2>Undangan menunggu</h2>
-      <div class="rows">
-        {#each invites as i (i.id)}
-          <div class="row urow">
-            <span><b>{i.email}</b><small class="soft">sebagai {i.role === 'admin' ? 'admin' : 'pengguna'} · berlaku sampai {new Date(i.expires_at).toLocaleDateString('id-ID')}</small></span>
-            <span class="soft">menunggu</span>
-            <span class="act"><button class="btn quiet danger" onclick={() => revoke(i)}>Batalkan</button></span>
-          </div>
-        {/each}
-      </div>
+      <div class="sec"><h2>Undangan menunggu</h2></div>
+      {#each invites as i (i.id)}
+        <div class="tr fold" style="--cols: minmax(240px, 1fr) 130px 230px">
+          <span class="lead"><b>{i.email}</b><small>Sebagai {i.role === 'admin' ? 'admin' : 'pengguna'}, berlaku sampai {new Date(i.expires_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long' })}</small></span>
+          <Status kind="prep" label="Menunggu" />
+          <span class="end full"><button class="btn text sm danger" onclick={() => revoke(i)} aria-label="Batalkan undangan {i.email}">Batalkan</button></span>
+        </div>
+      {/each}
     </section>
   {/if}
-
-  <section>
-    <h2>Admin</h2>
-    <div class="rows">{#each admins as u (u.id)}{@render urow(u)}{/each}</div>
-  </section>
-
-  <section>
-    <h2>Pengguna</h2>
-    {#if loaded && people.length === 0}
-      <p class="empty">Belum ada pengguna. Undang lewat email: mereka membuat password sendiri dari tautan di email, lalu mengaitkan GitHub.</p>
-    {:else}
-      <div class="rows">{#each people as u (u.id)}{@render urow(u)}{/each}</div>
-    {/if}
-  </section>
+  {#if loaded}
+    <section><div class="sec"><h2>Admin</h2></div>{#each admins as u (u.id)}{@render urow(u)}{/each}</section>
+    <section>
+      <div class="sec"><h2>Pengguna</h2></div>
+      {#each people as u (u.id)}{@render urow(u)}{:else}<p class="soft">Belum ada pengguna. Undang lewat email, lalu mereka membuat password sendiri dan mengaitkan GitHub.</p>{/each}
+    </section>
+  {:else}<p class="soft">Memuat…</p>{/if}
 </div>
 
 {#if mode}
   <Modal title={mode === 'invite' ? 'Undang lewat email' : 'Buat akun'} onclose={() => (mode = '')}>
     {#if result}
-      <div class="form">
-        {#if result.sent}
-          <p role="status">Undangan terkirim ke <b>{result.email}</b>. Tautan di email berlaku 7 hari.</p>
-        {:else}
-          <p>{result.error ?? 'SMTP belum diatur, jadi email tidak dikirim.'} Kirim tautan ini sendiri ke <b>{result.email}</b>; berlaku 7 hari dan hanya bisa dipakai sekali.</p>
-          <CopyField label="Tautan undangan" value={result.link} />
-        {/if}
-        <button class="btn" onclick={() => (mode = '')} style="justify-self:start">Selesai</button>
-      </div>
+      {#if result.sent}
+        <p role="status">Undangan terkirim ke <b>{result.email}</b>. Tautannya berlaku 7 hari.</p>
+      {:else}
+        <p role="status">{result.error ?? 'SMTP belum diatur, jadi email tidak dikirim.'} Kirim tautan ini sendiri ke <b>{result.email}</b>. Berlaku 7 hari dan hanya bisa dipakai sekali.</p>
+        <CopyField label="Tautan undangan" value={result.link} />
+      {/if}
+      <div class="acts end"><button class="btn main" onclick={() => (mode = '')}>Selesai</button></div>
     {:else}
-      <form onsubmit={submit} class="form">
-        <p class="soft">{mode === 'invite' ? 'Penerima mendapat email berisi tombol untuk membuat akun. Mereka hanya perlu memilih password.' : 'Akun langsung aktif. Bagikan password awalnya lewat jalur yang aman.'}</p>
+      <form class="stack" onsubmit={submit}>
+        <p>{mode === 'invite' ? 'Penerima mendapat tautan untuk membuat password sendiri. Tautan berlaku 7 hari.' : 'Akun langsung aktif. Bagikan password awalnya lewat jalur yang aman.'}</p>
         <label class="field">Email<input class="input" type="email" bind:value={f.email} required maxlength="254" autocomplete="off" /></label>
-        <label class="field">Peran
-          <Select bind:value={f.role} label="Peran" options={[{ value: 'user', label: 'Pengguna (memilih repo sendiri)' }, { value: 'admin', label: 'Admin (semua pengaturan)' }]} />
-        </label>
-        {#if mode === 'create'}
-          <label class="field">Password awal<PasswordInput bind:value={f.password} autocomplete="new-password" rules /></label>
-        {/if}
+        <fieldset>
+          <legend>Peran</legend>
+          <label class="check"><input type="radio" bind:group={f.role} value="user" /><span>Pengguna<small>Memilih repo miliknya sendiri.</small></span></label>
+          <label class="check"><input type="radio" bind:group={f.role} value="admin" /><span>Admin<small>Mengatur host, tenant, dan semua pengaturan.</small></span></label>
+        </fieldset>
+        {#if mode === 'create'}<PasswordInput label="Password awal" bind:value={f.password} autocomplete="new-password" rules />{/if}
         {#if ferr}<p class="error" role="alert">{ferr}</p>{/if}
-        <button class="btn primary" disabled={busy} style="justify-self:start">{busy ? 'Memproses…' : mode === 'invite' ? 'Kirim undangan' : 'Buat akun'}</button>
+        <div class="acts end"><button type="button" class="btn" onclick={() => (mode = '')}>Batal</button><button class="btn main" disabled={busy}>{busy ? 'Memproses…' : mode === 'invite' ? 'Kirim undangan' : 'Buat akun'}</button></div>
       </form>
     {/if}
   </Modal>
 {/if}
-
-<style>
-  section { margin-bottom: 40px; }
-  h2 { font-size: 17px; font-stretch: 108%; margin-bottom: 10px; }
-  .urow { grid-template-columns: 1fr 90px auto; }
-  small { display: block; font-size: 13px; }
-  .act { display: flex; gap: 2px; justify-content: flex-end; min-width: 170px; }
-  .who { display: flex; align-items: center; gap: 12px; }
-  .who img { border-radius: 50%; border: 1px solid var(--rule-strong); }
-  .head-act { display: flex; gap: 8px; flex-wrap: wrap; }
-  .form { display: grid; gap: 16px; }
-  @media (max-width: 720px) { .urow { grid-template-columns: 1fr auto; } .act { grid-column: 1 / -1; justify-content: flex-start; } }
-</style>

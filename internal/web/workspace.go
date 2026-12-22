@@ -43,6 +43,8 @@ func (c *Console) registerWorkspaces(mux *http.ServeMux) {
 
 	mux.Handle("GET /api/v1/me", c.authedAny(c.me))
 	mux.Handle("GET /api/v1/me/jobs", c.authedAny(c.meJobs))
+	mux.Handle("GET /api/v1/me/jobs/{id}", c.authedAny(c.meJob))
+	mux.Handle("GET /api/v1/me/labels", c.authedAny(c.meLabels))
 	mux.Handle("GET /api/v1/me/installations/{id}/repos", c.authedAny(c.meRepos))
 	mux.Handle("PUT /api/v1/me/installations/{id}/repos", c.authedAny(c.meReposPut))
 }
@@ -597,14 +599,16 @@ func (c *Console) me(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
+	o, err := c.A.Overview(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
 	st := c.GH.Status()
-	out := map[string]any{"user": u, "installations": t, "app_ready": st.Configured}
+	// hosts_ready: ada host yang menerima job baru. Jumlah dan nama host tetap urusan admin.
+	out := map[string]any{"user": u, "installations": t, "app_ready": st.Configured, "hosts_ready": o.HostsByStatus["active"] > 0}
 	if st.Slug != "" {
-		web := c.GitHubWebURL
-		if web == "" {
-			web = "https://github.com"
-		}
-		out["install_url"] = web + "/apps/" + st.Slug + "/installations/new"
+		out["install_url"] = c.githubWeb() + "/apps/" + st.Slug + "/installations/new"
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -612,12 +616,58 @@ func (c *Console) me(w http.ResponseWriter, r *http.Request) {
 func (c *Console) meJobs(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := timeout(r)
 	defer cancel()
-	j, err := c.A.UserJobs(ctx, c.user(r).ID, 100)
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	p, err := c.A.UserJobs(ctx, c.user(r).ID, store.JobFilter{Status: q.Get("status"), Repo: q.Get("repo"), Page: page})
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, j)
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (c *Console) meJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	j, vms, err := c.A.JobDetail(ctx, id)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	ok, err := c.A.UserOwns(ctx, c.user(r).ID, j.InstallationID)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	if !ok {
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan") // jangan bocorkan job milik orang lain
+		return
+	}
+	j.URL = c.jobURL(j)
+	writeJSON(w, http.StatusOK, map[string]any{"job": j, "vms": vms})
+}
+
+// meLabels: label yang sedang dilayani, supaya user tahu apa yang bisa ditulis di runs-on.
+func (c *Console) meLabels(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	all, err := c.A.Labels(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	out := []store.LabelRow{}
+	for _, l := range all {
+		if l.Enabled {
+			out = append(out, l)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // owned memastikan instalasi di URL milik user yang login.

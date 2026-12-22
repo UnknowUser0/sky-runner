@@ -461,6 +461,9 @@ func TestAdminReads(t *testing.T) {
 	if err != nil || j.Label != "sky-runner-small" || len(vms) != 1 || vms[0].ID != vm.ID {
 		t.Fatalf("detail = %+v %+v %v", j, vms, err)
 	}
+	if load, err := e.st.Load(ctx); err != nil || len(load) < 48 || load[0].VCPU != 0 || load[len(load)-1].VCPU != 2 {
+		t.Fatalf("load = %+v, %v", load, err)
+	}
 	if _, _, err := e.st.JobDetail(ctx, 4242); err == nil {
 		t.Fatal("job tidak ada harus error")
 	}
