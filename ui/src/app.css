@@ -1,136 +1,148 @@
-/* Sky Runner console. Struktur dibentuk garis tipis dan jarak, bukan kartu.
-   Warna membawa makna: biru kobalt = sedang dipakai, kuning tua = menunggu,
-   merah = gagal. Setiap status juga punya bentuk dan teks, bukan warna saja. */
+/* Konsol sky-runner, bahasa desain "Cuaca": keadaan armada dibaca seperti cuaca.
+   Langit dan ikon selalu ditemani kalimat, jadi makna tidak pernah hanya lewat warna.
+   Tiap token ditulis sekali: light-dark(siang, malam). */
 :root {
-  --paper: #e8eae4;
-  --sheet: #f5f6f1;
-  --ink: #15201a;
-  --soft: #55635a;
-  --rule: #c9cec4;
-  --rule-strong: #9ea79d;
-  --cobalt: #2a45d8;
-  --cobalt-ink: #ffffff;
-  --amber: #a86a00;
-  --red: #b93a2b;
-  --hatch: repeating-linear-gradient(135deg, var(--amber) 0 2px, transparent 2px 5px);
-  --shadow: 0 12px 40px rgba(21, 32, 26, 0.18);
-  color-scheme: light;
+  color-scheme: light dark;
+  --ink: light-dark(#10304f, #eaf4fb);
+  --soft: light-dark(#4a6279, #a9c0d1);
+  --bg: light-dark(#ffffff, #0f2338);
+  --side: light-dark(#e4f2fb, #0a1a2b);
+  --sky: light-dark(#a9d8f5, #17395c);
+  --h1: light-dark(#6fb4e3, #1f4f7e);
+  --h2: light-dark(#2f78b7, #2a659c);
+  --line: light-dark(#d5e4ee, #25425d);
+  --fill: light-dark(#eef6fb, #17324c);
+  --pill: light-dark(#ffffff, #21456a);
+  --btn: light-dark(#10304f, #bfe2f8);
+  --btn-t: light-dark(#ffffff, #10304f);
+  --bad: light-dark(#b8321f, #ff9d89);
+  --bad-bg: light-dark(#ffe7e0, #4b2629);
+  --warn: light-dark(#805300, #ffdc85);
+  --warn-bg: light-dark(#fff1c9, #40381f);
+  --sun: light-dark(#ffd257, #ffe7a0);
+  --cloud: light-dark(#ffffff, #5b7f9f);
+  --cloud2: light-dark(#d3e7f5, #47698a);
+  --storm: light-dark(#54627a, #8195ad);
+  --track: light-dark(#dcecf7, #25425d);
+  --edge: #7590a6;
+  --run: light-dark(#2f78b7, #6fb4e3);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --paper: #0d130f; --sheet: #151d17; --ink: #e3e8df; --soft: #93a096;
-    --rule: #28332b; --rule-strong: #46544a; --cobalt: #8399ff; --cobalt-ink: #0d130f;
-    --amber: #e3a936; --red: #f0766a; --shadow: 0 12px 40px rgba(0, 0, 0, 0.55); color-scheme: dark;
-  }
-}
-:root[data-theme='dark'] {
-  --paper: #0d130f; --sheet: #151d17; --ink: #e3e8df; --soft: #93a096;
-  --rule: #28332b; --rule-strong: #46544a; --cobalt: #8399ff; --cobalt-ink: #0d130f;
-  --amber: #e3a936; --red: #f0766a; --shadow: 0 12px 40px rgba(0, 0, 0, 0.55); color-scheme: dark;
-}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+/* Warna langit menurut cuaca. Dipakai di hero, keping sidebar, dan halaman masuk. */
+.sky { background: var(--sky); color: var(--ink); }
+.sky.sunny { --sky: light-dark(#86cbf8, #17395c); --h1: light-dark(#4a9fdc, #1f4f7e); --h2: light-dark(#1c6db3, #2a659c); }
+.sky.cloudy { --sky: light-dark(#b4bfcc, #2b3746); --h1: light-dark(#8593a6, #3d4b5e); --h2: light-dark(#5c6b82, #51627a); --soft: var(--ink); }
+.sky.storm { --sky: #33415a; --h1: #28344a; --h2: #1b2536; --ink: #ffffff; --soft: #d5deea; --pill: #4a5b78; --btn: #ffffff; --btn-t: #10304f; --cloud: #ffffff; --storm: #8d9bb3; }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body { height: 100%; }
-#app { min-height: 100%; }
+html, body, #app { min-height: 100%; }
 body {
-  margin: 0; background: var(--paper); color: var(--ink);
-  font: 400 14px/1.5 'Archivo Variable', system-ui, sans-serif; font-stretch: 100%;
-  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 17px/1.45 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  font-optical-sizing: auto; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
-h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
-h1, h2, h3 { font-weight: 600; line-height: 1.2; }
-a { color: inherit; text-decoration-color: var(--rule-strong); text-underline-offset: 3px; }
-a:hover { text-decoration-color: currentColor; }
-button { font: inherit; color: inherit; }
-code, .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12.5px; }
-:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; border-radius: 2px; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1, .h1 { font-size: 46px; line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; overflow-wrap: anywhere; }
+h2, .h2 { font-size: 27px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
+b { font-weight: 600; }
+a { color: inherit; text-underline-offset: 3px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+code, .mono { font: 500 0.9em 'IBM Plex Mono', ui-monospace, monospace; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+::placeholder { color: var(--soft); opacity: 1; }
+small { display: block; font-size: 16px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .soft { color: var(--soft); }
-.hint { color: var(--soft); font-size: 13px; }
-.error { color: var(--red); font-size: 14px; }
+.hint { color: var(--soft); font-size: 16px; font-weight: 400; }
+.error { color: var(--bad); font-weight: 600; }
 
-/* Judul halaman: kalimat besar yang melaporkan keadaan, bukan label. */
-.page { max-width: 1120px; margin: 0 auto; padding: 36px 24px 96px; }
-.pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
-.pagehead h1 { font-size: 30px; font-stretch: 112%; letter-spacing: -0.01em; }
-.tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* Halaman */
+.body { max-width: 1240px; padding: 40px 48px 56px; display: flex; flex-direction: column; gap: 36px; }
+.narrow { max-width: 720px; }
+.stack { display: grid; gap: 20px; }
+.sec { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.sec > a { font-weight: 600; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.acts.end { justify-content: flex-end; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min, 340px)), 1fr)); gap: 40px 48px; }
+.cols > * { min-width: 0; }
 
 /* Tombol dan isian */
 .btn {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: 34px;
-  background: transparent; border: 1px solid var(--rule-strong); border-radius: 6px; cursor: pointer;
-  text-decoration: none; font-weight: 500; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px;
+  border: 2px solid var(--edge); border-radius: 99px; background: none; color: var(--ink);
+  font-size: 17px; font-weight: 600; text-decoration: none; white-space: nowrap;
 }
-.btn:hover:not(:disabled) { border-color: var(--ink); }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn.primary { background: var(--cobalt); border-color: var(--cobalt); color: var(--cobalt-ink); }
-.btn.primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--cobalt); }
-.btn.danger { border-color: var(--red); color: var(--red); }
-.btn.quiet { border-color: transparent; }
-.btn.quiet:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); border-color: transparent; }
-.input, .select, .textarea {
-  width: 100%; min-height: 34px; padding: 7px 10px; background: var(--sheet); color: var(--ink);
-  border: 1px solid var(--rule-strong); border-radius: 6px; font: inherit;
+.btn:hover { background: var(--fill); border-color: var(--ink); }
+.btn.main { background: var(--btn); border-color: var(--btn); color: var(--btn-t); }
+.btn.main:hover { background: color-mix(in srgb, var(--btn) 86%, var(--sun)); }
+.btn.danger { color: var(--bad); border-color: var(--bad); }
+.btn.danger.main { background: var(--bad); color: var(--bg); }
+.btn.text { border-color: transparent; padding: 0 10px; }
+.btn.sm { min-height: 44px; padding: 0 16px; font-size: 16px; }
+.btn.text.sm { padding: 0 10px; }
+.btn:disabled { opacity: 0.55; }
+.field { display: grid; gap: 6px; font-weight: 600; align-content: start; }
+.input {
+  width: 100%; min-height: 48px; padding: 0 16px; border: 2px solid var(--edge); border-radius: 14px;
+  background: var(--bg); color: var(--ink); font: 500 17px 'Bricolage Grotesque Variable', system-ui, sans-serif;
 }
-.textarea { min-height: 150px; resize: vertical; font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; }
-.input::placeholder { color: var(--soft); }
-.field { display: grid; gap: 6px; font-weight: 500; }
-.field .hint { font-weight: 400; }
-.check { display: flex; gap: 10px; align-items: flex-start; }
-/* Kontrol bawaan browser diganti supaya mengikuti tema. */
-input[type='checkbox'], input[type='radio'] {
-  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; display: inline-grid; place-content: center;
-  background: var(--sheet); border: 1.5px solid var(--rule-strong); cursor: pointer; transition: background-color 120ms, border-color 120ms;
-}
-input[type='checkbox'] { border-radius: 4px; }
-input[type='radio'] { border-radius: 50%; }
-input[type='checkbox']:hover, input[type='radio']:hover { border-color: var(--ink); }
-input[type='checkbox']:checked, input[type='radio']:checked { background: var(--cobalt); border-color: var(--cobalt); }
-input[type='checkbox']:checked::after { content: ''; width: 9px; height: 5px; border: solid var(--cobalt-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
-input[type='radio']:checked::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--cobalt-ink); }
-input:disabled, button:disabled, .select:disabled { cursor: not-allowed; opacity: 0.55; }
-input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
-input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-input[type='search']::-webkit-search-cancel-button, input[type='search']::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
-input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-text-fill-color: var(--ink); box-shadow: 0 0 0 100px var(--sheet) inset; caret-color: var(--ink); }
-input, textarea, button, select { accent-color: var(--cobalt); }
-::selection { background: color-mix(in srgb, var(--cobalt) 35%, transparent); }
-* { scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent; }
-*::-webkit-scrollbar { width: 10px; height: 10px; }
-*::-webkit-scrollbar-thumb { background: var(--rule-strong); border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
-*::-webkit-scrollbar-thumb:hover { background: var(--soft); background-clip: content-box; }
-*::-webkit-scrollbar-track { background: transparent; }
+.input.mono { font: 500 16px 'IBM Plex Mono', monospace; }
+textarea.input { padding: 14px 16px; resize: vertical; }
+.input[type='search'] { border-radius: 99px; padding: 0 20px; font-weight: 400; }
+.input:disabled, .input[readonly] { background: var(--fill); border-color: var(--line); color: var(--soft); }
+.check { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 0; font-weight: 600; cursor: pointer; }
+.check input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--run); }
+.check small { font-weight: 400; color: var(--soft); }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; font-weight: 600; }
 
-/* Daftar berbaris: satu baris = satu hal. Garis tipis memisahkan, tidak ada kotak. */
-.rows { border-top: 1px solid var(--ink); }
-.row {
-  display: grid; align-items: center; gap: 16px; padding: 12px 4px; border-bottom: 1px solid var(--rule);
-  color: inherit; text-decoration: none;
-}
-a.row:hover, button.row:hover { background: color-mix(in srgb, var(--cobalt) 6%, transparent); }
-.row.head { color: var(--soft); font-size: 13px; padding-block: 8px; border-bottom-color: var(--rule-strong); }
-button.row { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
-.empty { padding: 36px 4px; color: var(--soft); max-width: 60ch; }
-
-/* Chip filter */
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Keping pilihan */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
-  padding: 4px 11px; border: 1px solid var(--rule-strong); border-radius: 99px; background: transparent;
-  cursor: pointer; font-size: 13px; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px; border: 2px solid var(--edge); border-radius: 99px;
+  background: none; color: var(--ink); font-size: 16px; font-weight: 600; text-decoration: none;
 }
-.chip[aria-pressed='true'], .chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.chip:hover { border-color: var(--ink); }
+.chip[aria-pressed='true'], .chip[aria-current] { background: var(--btn); border-color: var(--btn); color: var(--btn-t); }
 
-/* Daftar definisi: label di kiri, nilai di kanan */
-.defs { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; }
+/* Tabel: baris grid dengan --cols. Saat ruang sempit tinggal isi pokok; .opt disembunyikan, .full turun satu baris. */
+.tr { display: grid; grid-template-columns: var(--cols); gap: 20px; align-items: center; min-height: 64px; padding: 10px 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.tr > * { min-width: 0; overflow-wrap: anywhere; }
+.tr.th { min-height: 0; padding: 0 0 10px; border: 0; color: var(--soft); font-size: 16px; }
+a.tr:hover { background: linear-gradient(90deg, transparent, var(--fill) 24px calc(100% - 24px), transparent); }
+.tr small { color: var(--soft); }
+.tr .end { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+@container main (max-width: 760px) {
+  .tr.th { display: none; }
+  .tr.fold { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .tr.fold > :first-child, .tr.fold > .lead { flex: 1 1 150px; }
+  .tr.fold > .opt { display: none; }
+  .tr.fold > .full { flex: 1 0 100%; }
+}
+
+/* Rincian, catatan */
+.defs { display: grid; grid-template-columns: minmax(90px, 150px) minmax(0, 1fr); gap: 12px 20px; }
 .defs dt { color: var(--soft); }
+.defs dd { font-weight: 500; overflow-wrap: anywhere; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 22px; border-radius: 20px; background: var(--fill); }
+.note > p { flex: 1 1 300px; }
+.note.bad { background: var(--bad-bg); } .note.bad b { color: var(--bad); }
+.note.warn { background: var(--warn-bg); } .note.warn b { color: var(--warn); }
+.panel { background: var(--fill); border-radius: 28px; padding: 26px 28px; }
+.code { background: #10304f; color: #ffffff; border-radius: 20px; padding: 18px 20px; }
+.code pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 500 16px/1.7 'IBM Plex Mono', monospace; }
+.code .btn { margin-top: 14px; background: #ffffff; border-color: #ffffff; color: #10304f; }
+.code :focus-visible { outline-color: #ffd257; }
 
-@media (max-width: 720px) {
-  .page { padding: 20px 16px 110px; }
-  .pagehead h1 { font-size: 24px; }
+@container main (max-width: 760px) {
+  .body { padding: 24px 20px 40px; gap: 30px; }
+  h1, .h1 { font-size: 40px; }
+  h2, .h2 { font-size: 24px; }
+  .panel { padding: 20px; border-radius: 24px; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-
-/* Animasi ganti tema: kelas dipasang sebentar oleh setTheme. */
-html.theming, html.theming *, html.theming *::before, html.theming *::after {
-  transition: background-color 300ms ease, color 300ms ease, border-color 300ms ease, fill 300ms ease, stroke 300ms ease !important;
-}
+.theming, .theming * { transition: background-color 250ms, color 250ms, border-color 250ms, fill 250ms !important; }

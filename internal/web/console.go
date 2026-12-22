@@ -29,6 +29,7 @@ import (
 type Admin interface {
 	Reader
 	JobDetail(ctx context.Context, jobID int64) (*store.JobRow, []store.VMEvent, error)
+	Load(ctx context.Context) ([]store.LoadPoint, error)
 	CreateJoinToken(ctx context.Context, ttl time.Duration, name string) (string, error)
 	DeleteHost(ctx context.Context, id string) error
 	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
@@ -67,7 +68,7 @@ type Admin interface {
 	SyncUserInstallations(ctx context.Context, userID int64, in []store.Install) error
 	UserTenants(ctx context.Context, userID int64) ([]store.TenantRow, error)
 	UserOwns(ctx context.Context, userID, installation int64) (bool, error)
-	UserJobs(ctx context.Context, userID int64, limit int) ([]store.JobRow, error)
+	UserJobs(ctx context.Context, userID int64, f store.JobFilter) (*store.JobPage, error)
 	TenantRepos(ctx context.Context, installation int64) (string, []string, error)
 	SetTenantRepos(ctx context.Context, installation int64, mode string, repos []string) error
 }
@@ -519,7 +520,15 @@ func (c *Console) overview(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, o)
+	load, err := c.A.Load(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*store.Overview
+		Load []store.LoadPoint `json:"load"`
+	}{o, load})
 }
 
 func (c *Console) hosts(w http.ResponseWriter, r *http.Request) {
@@ -636,7 +645,20 @@ func (c *Console) job(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
+	j.URL = c.jobURL(j)
 	writeJSON(w, http.StatusOK, map[string]any{"job": j, "vms": vms})
+}
+
+func (c *Console) githubWeb() string {
+	if c.GitHubWebURL == "" {
+		return "https://github.com"
+	}
+	return c.GitHubWebURL
+}
+
+// jobURL menunjuk ke log job di GitHub.
+func (c *Console) jobURL(j *store.JobRow) string {
+	return c.githubWeb() + "/" + j.Repo + "/actions/runs/" + strconv.FormatInt(j.RunID, 10) + "/job/" + strconv.FormatInt(j.ID, 10)
 }
 
 func (c *Console) tenants(w http.ResponseWriter, r *http.Request) {
@@ -716,11 +738,7 @@ func (c *Console) githubGet(w http.ResponseWriter, r *http.Request) {
 		"public_reachable": strings.HasPrefix(base, "https://") && !isLocalURL(base),
 	}
 	if st.Slug != "" {
-		web := c.GitHubWebURL
-		if web == "" {
-			web = "https://github.com"
-		}
-		out["install_url"] = web + "/apps/" + st.Slug + "/installations/new"
+		out["install_url"] = c.githubWeb() + "/apps/" + st.Slug + "/installations/new"
 	}
 	writeJSON(w, http.StatusOK, out)
 }

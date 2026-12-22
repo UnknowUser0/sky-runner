@@ -1,6 +1,6 @@
 <script>
   import { post } from '../lib/api.js'
-  import Logo from '../lib/Logo.svelte'
+  import AuthFrame from '../lib/AuthFrame.svelte'
   import PasswordInput from '../lib/PasswordInput.svelte'
   import { passwordOk } from '../lib/password.js'
   let { token, version, ondone } = $props()
@@ -21,7 +21,7 @@
     busy = true
     try {
       await post('/invite/accept', { token, password })
-      history.replaceState(null, '', location.pathname) // buang token dari alamat
+      location.replace('#/') // buang token dari alamat dan riwayat
       await ondone()
     } catch (x) {
       err = x.message
@@ -31,33 +31,18 @@
   }
 </script>
 
-<main>
-  <section>
-    <Logo size={64} />
-    {#if bad}
-      <h1>Undangan tidak berlaku</h1>
-      <p class="error" role="alert">{bad}</p>
-    {:else}
-      <h1>Buat akun Anda</h1>
-      <p class="soft">{email ? `Anda diundang sebagai ${email}. Pilih password untuk menyelesaikan akun.` : 'Memeriksa undangan…'}</p>
-      {#if email}
-        <form onsubmit={submit}>
-          <label class="field">Email<input class="input" value={email} readonly autocomplete="username" /></label>
-          <label class="field">Password<PasswordInput bind:value={password} autocomplete="new-password" rules /></label>
-          <label class="field">Ketik ulang password<PasswordInput bind:value={confirm} autocomplete="new-password" /></label>
-          {#if err}<p class="error" role="alert">{err}</p>{/if}
-          <button class="btn primary" disabled={busy}>{busy ? 'Memproses…' : 'Buat akun dan masuk'}</button>
-        </form>
-      {/if}
+{#if bad}
+  <AuthFrame {version} weather="storm" title="Undangan tidak berlaku" text={bad}><a class="btn main" href="#/">Ke halaman masuk</a></AuthFrame>
+{:else}
+  <AuthFrame {version} weather="sunny" title="Buat akun Anda" text={email ? `Anda diundang sebagai ${email}. Pilih password untuk menyelesaikannya.` : 'Memeriksa undangan…'}>
+    {#if email}
+      <form class="stack" onsubmit={submit}>
+        <input class="sr" type="email" value={email} readonly autocomplete="username" tabindex="-1" aria-hidden="true" />
+        <PasswordInput label="Password" bind:value={password} autocomplete="new-password" rules />
+        <PasswordInput label="Ketik ulang password" bind:value={confirm} autocomplete="new-password" />
+        {#if err}<p class="error" role="alert">{err}</p>{/if}
+        <button class="btn main" disabled={busy}>{busy ? 'Memproses…' : 'Buat akun dan masuk'}</button>
+      </form>
     {/if}
-    <p class="hint">sky-runner {version}</p>
-  </section>
-</main>
-
-<style>
-  main { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-  section { width: min(400px, 100%); display: grid; gap: 18px; }
-  h1 { font-size: 30px; font-stretch: 112%; letter-spacing: -0.01em; }
-  form { display: grid; gap: 16px; margin-top: 4px; }
-  .btn { justify-content: center; min-height: 40px; }
-</style>
+  </AuthFrame>
+{/if}

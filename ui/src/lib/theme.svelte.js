@@ -1,6 +1,9 @@
-// Tema: 'auto' mengikuti sistem, 'light' / 'dark' dipilih admin. Disimpan di browser ini saja.
+// Tema: 'auto' mengikuti perangkat, 'light' / 'dark' dipilih sendiri. Disimpan di browser ini saja.
 const KEY = 'sky-theme'
-export const theme = $state({ mode: localStorage.getItem(KEY) || 'auto' })
+const mq = matchMedia('(prefers-color-scheme: dark)')
+export const theme = $state({ mode: localStorage.getItem(KEY) || 'auto', system: mq.matches })
+mq.addEventListener('change', (e) => (theme.system = e.matches))
+export const isDark = () => theme.mode === 'dark' || (theme.mode === 'auto' && theme.system)
 
 export function setTheme(mode) {
   // Transisi warna singkat hanya saat tema diganti (bukan saat memuat halaman).

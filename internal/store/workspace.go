@@ -152,8 +152,47 @@ func (s *Store) UserOwns(ctx context.Context, userID, installation int64) (bool,
 	return ok, err
 }
 
-func (s *Store) UserJobs(ctx context.Context, userID int64, limit int) ([]JobRow, error) {
-	return s.jobs(ctx, `j.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $2)`, limit, userID)
+// JobFilter menyaring riwayat job milik user. Status: "" (semua), running (termasuk
+// antre), success, failed, atau rejected. Page mulai dari 1.
+type JobFilter struct {
+	Status string
+	Repo   string
+	Page   int
+}
+
+// JobPage adalah satu halaman riwayat. All dan Running mengabaikan filter.
+type JobPage struct {
+	Jobs    []JobRow `json:"jobs"`
+	Total   int      `json:"total"`
+	All     int      `json:"all"`
+	Running int      `json:"running"`
+	PerPage int      `json:"per_page"`
+	Repos   []string `json:"repos"`
+}
+
+const jobsPerPage = 10
+
+func (s *Store) UserJobs(ctx context.Context, userID int64, f JobFilter) (*JobPage, error) {
+	const mine = `j.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`
+	const match = `($2 = '' OR j.repo_full_name = $2) AND CASE $3
+		WHEN '' THEN true
+		WHEN 'running' THEN j.status IN ('queued', 'running')
+		WHEN 'success' THEN j.status = 'completed' AND j.conclusion IN ('success', 'skipped', 'neutral')
+		WHEN 'failed' THEN j.status = 'completed' AND j.conclusion IN ('failure', 'timed_out', 'startup_failure')
+		WHEN 'rejected' THEN j.status = 'rejected'
+		ELSE false END`
+	f.Page = min(max(f.Page, 1), 1_000_000)
+	p := &JobPage{PerPage: jobsPerPage}
+	err := s.Pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE `+match+`), count(*), count(*) FILTER (WHERE j.status IN ('queued', 'running')),
+		  coalesce(array_agg(DISTINCT j.repo_full_name ORDER BY j.repo_full_name), '{}')
+		FROM jobs j WHERE `+mine, userID, f.Repo, f.Status).
+		Scan(&p.Total, &p.All, &p.Running, &p.Repos)
+	if err != nil {
+		return nil, err
+	}
+	p.Jobs, err = s.jobs(ctx, mine+` AND `+match, jobsPerPage, (f.Page-1)*jobsPerPage, userID, f.Repo, f.Status)
+	return p, err
 }
 
 // TenantRepos mengembalikan mode repo dan daftar repo yang dipilih.

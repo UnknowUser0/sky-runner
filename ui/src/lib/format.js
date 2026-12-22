@@ -1,6 +1,7 @@
 export function ago(t) {
   if (!t) return '-'
   const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000)
+  if (s < 10) return 'baru saja'
   if (s < 60) return `${Math.floor(s)} dtk lalu`
   if (s < 3600) return `${Math.floor(s / 60)} mnt lalu`
   if (s < 172800) return `${Math.floor(s / 3600)} jam lalu`
@@ -11,6 +12,7 @@ export function duration(a, b) {
   if (!a) return '-'
   const s = Math.max(0, ((b ? new Date(b) : new Date()) - new Date(a)) / 1000)
   if (s < 60) return `${Math.floor(s)} dtk`
+  if (s < 600 && b && s % 60 >= 1) return `${Math.floor(s / 60)} mnt ${Math.floor(s % 60)} dtk`
   if (s < 3600) return `${Math.floor(s / 60)} mnt`
   return `${Math.floor(s / 3600)} jam ${Math.floor((s % 3600) / 60)} mnt`
 }
@@ -18,21 +20,23 @@ export function duration(a, b) {
 export const clock = (t) => (t ? new Date(t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'medium' }) : '-')
 export const gib = (mib) => Math.round(mib / 1024)
 
-// Label status untuk manusia. Nilai asli tetap dipakai untuk logika dan filter.
-export const statusLabel = {
-  running: 'berjalan', queued: 'antre', completed: 'selesai', failed: 'gagal', rejected: 'ditolak',
-  active: 'aktif', draining: 'mengosongkan', unhealthy: 'tidak sehat', revoked: 'dicabut',
-  booting: 'booting', provisioning: 'menyiapkan', ready: 'siap', stopping: 'berhenti',
-  success: 'berhasil', failure: 'gagal', cancelled: 'dibatalkan', destroyed: 'dihapus', orphaned: 'yatim',
-}
+export const time = (t) => (t ? new Date(t).toLocaleTimeString('id-ID') : '-')
+export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '')
+export const size = (x) => `${x.vcpu} vCPU, ${gibs(x.memory_mib)} RAM, ${x.disk_gib} GiB disk`
+export const gibs = (m) => (m % 1024 ? m + ' MiB' : m / 1024 + ' GiB')
 
-// tone memetakan status ke warna titik/lencana.
-export function tone(status) {
-  if (['active', 'running', 'ready', 'completed', 'success', 'online'].includes(status)) return 'ok'
-  if (['queued', 'booting', 'provisioning', 'stopping', 'draining', 'pending', 'waiting'].includes(status)) return 'wait'
-  if (['failed', 'rejected', 'unhealthy', 'revoked', 'orphaned', 'failure', 'cancelled', 'expired'].includes(status)) return 'bad'
-  return 'idle'
+// Keadaan job untuk manusia: [kind, teks] bagi komponen Status.
+export function jobState(j) {
+  if (j.status === 'rejected') return ['rej', 'Ditolak']
+  if (j.status === 'running') return ['run', 'Berjalan']
+  if (j.status === 'queued') return ['prep', j.host ? 'Menyiapkan VM' : 'Antre']
+  if (j.status === 'orphaned') return ['off', 'Tanpa kabar']
+  if (['failure', 'timed_out', 'startup_failure'].includes(j.conclusion)) return ['bad', j.conclusion === 'timed_out' ? 'Lewat waktu' : 'Gagal']
+  if (j.conclusion === 'cancelled') return ['off', 'Dibatalkan']
+  if (j.conclusion === 'skipped') return ['off', 'Dilewati']
+  return ['ok', 'Berhasil']
 }
+export const jobName = (j) => [j.workflow, j.name].filter(Boolean).join(', ') || '#' + j.id
 
 export async function copy(text) {
   try {

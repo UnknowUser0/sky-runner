@@ -1,5 +1,5 @@
-// Router hash berbasis path: #/hosts/h-123?add=1. Detail (host, job, tenant) dibuka
-// sebagai panel di atas daftar, jadi daftar tetap terlihat dan bisa dibagikan lewat tautan.
+// Router hash berbasis path: #/hosts/h-123?add=1. Rincian (host, job, tenant) adalah
+// halaman sendiri, jadi bisa dibagikan lewat tautan dan tombol Kembali bekerja.
 function parse() {
   const raw = location.hash.replace(/^#/, '') || '/'
   const [path, qs = ''] = raw.split('?')
@@ -10,6 +10,7 @@ function parse() {
 export const route = $state(parse())
 window.addEventListener('hashchange', () => {
   const r = parse()
+  if (r.seg.join('/') !== route.seg.join('/')) scrollTo(0, 0)
   route.seg = r.seg
   route.q = r.q
 })

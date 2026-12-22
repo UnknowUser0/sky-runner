@@ -1,0 +1,93 @@
+<script>
+  // Tambah host: beri nama, lalu tampilkan perintah sekali pakai dan tunggu mesinnya terhubung.
+  import { get, post } from './api.js'
+  import Modal from './Modal.svelte'
+  import CopyBtn from './CopyBtn.svelte'
+  import Icon from './Icon.svelte'
+  let { onclose, onadded } = $props()
+
+  let name = $state('')
+  let err = $state('')
+  let busy = $state(false)
+  let add = $state(null) // { id, command, register, state, until }
+  let mode = $state('install') // 'install' mesin baru, 'register' mesin yang sudah punya sky-agent
+  let now = $state(Date.now())
+  const over = (s) => ['online', 'expired', 'revoked'].includes(s)
+
+  async function create(e) {
+    e.preventDefault()
+    err = ''
+    busy = true
+    try {
+      const r = await post('/hosts', { name: name.trim() })
+      add = { id: r.id, command: r.command, register: r.register_command, state: 'waiting', until: Date.now() + (r.expires_in ?? 3600) * 1000 }
+    } catch (x) {
+      err = x.message
+    } finally {
+      busy = false
+    }
+  }
+  const id = $derived(add?.id)
+  $effect(() => {
+    if (!id) return
+    const clock = setInterval(() => (now = Date.now()), 1000)
+    const poll = setInterval(async () => {
+      if (over(add.state)) return
+      try {
+        const s = await get('/hosts/join/' + id)
+        add.state = s.state
+        if (s.state === 'online') onadded()
+      } catch {}
+    }, 3000)
+    return () => (clearInterval(clock), clearInterval(poll))
+  })
+  const cmd = $derived(mode === 'register' ? add?.register : add?.command)
+  const left = $derived(Math.max(0, Math.ceil(((add?.until ?? 0) - now) / 60000)))
+  // Langkah yang sudah lewat: perintah dijalankan (registered), lalu host online.
+  const step = $derived(add?.state === 'online' ? 4 : add?.state === 'registered' ? 3 : 2)
+  const text = $derived({
+    waiting: ['warn', 'Menunggu mesin terhubung.', `Perintah berlaku ${left} menit lagi. Biarkan jendela ini terbuka.`],
+    registered: ['warn', 'Mesin terdaftar.', 'Agent sedang mengunduh base image. Ini bisa beberapa menit.'],
+    online: ['', 'Host online.', 'Mesin ini siap menerima job.'],
+    expired: ['bad', 'Perintah kedaluwarsa.', 'Tutup jendela ini, lalu tambahkan host lagi.'],
+    revoked: ['bad', 'Host dicabut.', 'Tambahkan host lagi untuk mendapat perintah baru.'],
+  }[add?.state] ?? ['', add?.state, ''])
+</script>
+
+{#if !add}
+  <Modal title="Tambah host" {onclose}>
+    <form class="stack" onsubmit={create}>
+      <label class="field">Nama host
+        <input class="input mono" bind:value={name} required maxlength="63" pattern="[a-z0-9][a-z0-9._\-]*" placeholder="kvm-sg-01" autocomplete="off" />
+        <span class="hint">Nama ini yang tampil di konsol. Pakai huruf kecil, angka, titik, minus, atau garis bawah.</span>
+      </label>
+      {#if err}<p class="error" role="alert">{err}</p>{/if}
+      <div class="acts end"><button type="button" class="btn" onclick={onclose}>Batal</button><button class="btn main" disabled={busy}>{busy ? 'Membuat…' : 'Buat perintah'}</button></div>
+    </form>
+  </Modal>
+{:else}
+  <Modal title="Pasang {name.trim()}" {onclose} width={680}>
+    <div class="chips" role="group" aria-label="Cara pemasangan">
+      <button class="chip" aria-pressed={mode === 'install'} onclick={() => (mode = 'install')}>Mesin baru</button>
+      <button class="chip" aria-pressed={mode === 'register'} onclick={() => (mode = 'register')}>Sudah ada sky-agent</button>
+    </div>
+    <p>{mode === 'install' ? 'Jalankan perintah ini di mesin Linux x86_64 yang mendukung KVM. Perintah hanya bisa dipakai sekali.' : 'Hanya mendaftarkan mesin ini lalu me-restart layanan sky-agent. Tidak ada yang dipasang ulang.'}</p>
+    <div class="code"><pre>{cmd}</pre><CopyBtn value={cmd} text="Salin perintah" cls="sm" /></div>
+    <ol aria-label="Langkah pemasangan">
+      {#each ['Salin perintah', 'Jalankan di mesin', 'Host online'] as t, i}
+        <li class:done={step > i + 1} class:on={step === i + 1}><span>{#if step > i + 1}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>{t}</li>
+      {/each}
+    </ol>
+    <div class="note {text[0]}" aria-live="polite"><p><b>{text[1]}</b> {text[2]}</p></div>
+    <div class="acts end"><button class="btn" class:main={add.state === 'online'} onclick={onclose}>{add.state === 'online' ? 'Selesai' : 'Tutup'}</button></div>
+  </Modal>
+{/if}
+
+<style>
+  ol { display: flex; flex-wrap: wrap; gap: 14px 28px; }
+  li { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--soft); }
+  li span { width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--edge); border-radius: 50%; }
+  .on, .done { color: var(--ink); }
+  .on span { border-color: var(--btn); }
+  .done span { background: var(--btn); border-color: var(--btn); color: var(--btn-t); }
+</style>

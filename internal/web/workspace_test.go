@@ -13,6 +13,7 @@ import (
 
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
+	"github.com/UnknowUser0/sky-runner/internal/store"
 )
 
 // noFollow: lihat redirect apa adanya (cookie dan Location).
@@ -108,7 +109,7 @@ func TestWorkspaces(t *testing.T) {
 	}
 	code, out, _ := user.do("GET", "/api/v1/me", nil)
 	insts, _ := out["installations"].([]any)
-	if code != 200 || len(insts) != 1 {
+	if code != 200 || len(insts) != 1 || out["hosts_ready"] != false { // belum ada host
 		t.Fatalf("me = %d %v", code, out)
 	}
 
@@ -129,6 +130,8 @@ func TestWorkspaces(t *testing.T) {
 	if code, _, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "all"}, "Origin", "https://evil.example"); code != 403 {
 		t.Fatalf("lintas origin = %d, mau 403", code)
 	}
+
+	userJobs(t, st, user)
 
 	// --- limit global dan override tenant, masing-masing bisa dimatikan ---
 	if code, _, _ := admin.do("PUT", "/api/v1/limits", map[string]any{"limits": map[string]any{"max_parallel": map[string]any{"enabled": true, "value": 0}}}); code != 400 {
@@ -202,6 +205,62 @@ func TestWorkspaces(t *testing.T) {
 	}
 	if code, _, _ := admin.do("GET", "/api/v1/stats?range=1y", nil); code != 400 {
 		t.Fatalf("rentang salah = %d, mau 400", code)
+	}
+}
+
+// userJobs: riwayat berhalaman, filter, rincian, dan label; hanya milik instalasi sendiri.
+func userJobs(t *testing.T, st *store.Store, user *client) {
+	t.Helper()
+	if _, err := st.Pool.Exec(t.Context(), `
+		INSERT INTO tenants (installation_id, account_login, account_type) VALUES (901, 'zulu', 'User');
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, workflow_name, job_name, label, status, conclusion, reject_reason, queued_at)
+		SELECT i, 900, CASE WHEN i % 2 = 0 THEN 'octo/a' ELSE 'octo/b' END, 7, 'CI', 'test', 'sky-runner-small',
+		  CASE WHEN i = 12 THEN 'running' WHEN i = 11 THEN 'rejected' ELSE 'completed' END,
+		  CASE WHEN i < 11 THEN CASE WHEN i <= 3 THEN 'failure' ELSE 'success' END END,
+		  CASE WHEN i = 11 THEN 'kuota' END, now() - make_interval(mins => 100 - i)
+		FROM generate_series(1, 12) i;
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, label, status) VALUES (99, 901, 'lain/x', 8, 'sky-runner-small', 'running');
+		INSERT INTO labels (name, vcpu, memory_mib, disk_gib, enabled) VALUES ('sky-runner-on', 2, 4096, 20, true), ('sky-runner-off', 4, 8192, 40, false)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		q           string
+		total, rows int
+		first       float64
+	}{
+		{"", 12, 10, 12}, {"?page=2", 12, 2, 2}, {"?page=9", 12, 0, 0}, {"?page=-1", 12, 10, 12}, {"?status=running", 1, 1, 12}, {"?status=success", 7, 7, 10},
+		{"?status=failed", 3, 3, 3}, {"?status=rejected", 1, 1, 11}, {"?repo=octo/a&status=failed", 1, 1, 2}, {"?repo=lain/x", 0, 0, 0}, {"?status=ngawur", 0, 0, 0},
+	} {
+		code, out, _ := user.do("GET", "/api/v1/me/jobs"+c.q, nil)
+		rows, _ := out["jobs"].([]any)
+		if code != 200 || out["total"] != float64(c.total) || len(rows) != c.rows || out["running"] != float64(1) || out["all"] != float64(12) || len(out["repos"].([]any)) != 2 {
+			t.Fatalf("me/jobs%s = %d %v", c.q, code, out)
+		}
+		if c.rows > 0 && rows[0].(map[string]any)["id"] != c.first {
+			t.Fatalf("me/jobs%s baris pertama = %v", c.q, rows[0])
+		}
+	}
+	code, out, _ := user.do("GET", "/api/v1/me/jobs/12", nil)
+	if j, _ := out["job"].(map[string]any); code != 200 || j["workflow"] != "CI" || j["url"] != "https://github.com/octo/a/actions/runs/7/job/12" {
+		t.Fatalf("rincian = %d %v", code, out)
+	}
+	for _, id := range []string{"99", "12345", "x"} {
+		if code, _, _ := user.do("GET", "/api/v1/me/jobs/"+id, nil); code != 404 {
+			t.Fatalf("job %s = %d, mau 404", id, code)
+		}
+	}
+	req, _ := http.NewRequest("GET", user.srv.URL+"/api/v1/me/labels", nil)
+	for _, ck := range user.jar {
+		req.AddCookie(ck)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var ls []store.LabelRow
+	if err := json.NewDecoder(resp.Body).Decode(&ls); err != nil || len(ls) != 1 || ls[0].Name != "sky-runner-on" {
+		t.Fatalf("me/labels = %v %v", ls, err)
 	}
 }
 
