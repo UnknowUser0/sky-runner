@@ -200,7 +200,9 @@ func (c *Console) sandboxPort(op string) http.HandlerFunc {
 		if b == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second) // di bawah WriteTimeout server
+		// Alamat baru bisa makan hampir semenit; tetap di bawah proxy_read_timeout 60 detik.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second))
+		ctx, cancel := context.WithTimeout(r.Context(), 56*time.Second)
 		defer cancel()
 		rep, err := c.guest(ctx, b, map[string]any{"op": op, "port": port})
 		if err == nil && (len(rep.Ports) > store.MaxSandboxPorts || slices.ContainsFunc(rep.Ports, func(p store.SandboxPort) bool {

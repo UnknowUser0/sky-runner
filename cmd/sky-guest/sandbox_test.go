@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,7 +189,30 @@ exec sleep 60
 		k.tunnels.close(p)
 	}
 	live = false // terdaftar, tetapi namanya tidak pernah terbit di DNS
-	if got := ask(k, `{"op":"open","port":3000}`); !strings.Contains(got, "tidak menjawab") || len(k.tunnels.list()) != 0 {
+	if got := ask(k, `{"op":"open","port":3000}`); !strings.Contains(got, "belum menyiapkan") || len(k.tunnels.list()) != 0 {
 		t.Fatalf("alamat mati dibagikan: %s", got)
+	}
+}
+
+func TestAnswersWaitsForEdge(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n++; n == 1 {
+			w.WriteHeader(530)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if !answers(ctx, srv.Client(), srv.URL) || n != 2 {
+		t.Fatalf("berhenti setelah %d jawaban, mau 2", n)
+	}
+	srv.Close()
+	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if answers(ctx, srv.Client(), srv.URL) {
+		t.Fatal("alamat mati dianggap hidup")
 	}
 }

@@ -18,7 +18,7 @@ The shell keeps running when you close the tab or lose your connection. Several 
 
 ## Sharing an HTTP port
 
-Start a server in the sandbox, then enter its port number under HTTP ports. You get an `https://….trycloudflare.com` address that anyone who knows it can open.
+Start a server in the sandbox, then enter its port number under HTTP ports. You get an `https://….trycloudflare.com` address that anyone who knows it can open. Setting it up can take up to a minute. If it is refused because of too many new addresses, wait a few minutes.
 
 - HTTP and WebSocket only. For other protocols, use `sky-sandbox-cli forward`.
 - The address is random and changes every time you share the port again.

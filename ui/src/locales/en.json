@@ -865,7 +865,7 @@
     "Tutup port {port}": "Close port {port}",
     "Bagikan port": "Share port",
     "Bagikan": "Share",
-    "Menghubungi Cloudflare…": "Contacting Cloudflare…",
+    "Menunggu Cloudflare, bisa sampai semenit…": "Waiting for Cloudflare, up to a minute…",
     "Siapa pun yang punya alamatnya bisa membukanya. Alamat berubah setiap kali port dibagikan lagi.": "Anyone with the address can open it. The address changes every time you share the port again.",
     "Hapus sandbox {name}?": "Delete sandbox {name}?",
     "Semua berkas dan proses di dalamnya hilang permanen.": "All files and processes in it are gone for good.",

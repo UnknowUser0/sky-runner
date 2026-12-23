@@ -39,7 +39,7 @@
     <form onsubmit={open}>
       <label for="port-{box.id}">{tr('Bagikan port')}</label>
       <input id="port-{box.id}" class="input" type="number" min="1" max="65535" placeholder="3000" bind:value={port} required disabled={!!busy} />
-      <button class="btn sm" disabled={!!busy}><Icon name="globe" />{busy ? tr('Menghubungi Cloudflare…') : tr('Bagikan')}</button>
+      <button class="btn sm" disabled={!!busy}><Icon name="globe" />{busy ? tr('Menunggu Cloudflare, bisa sampai semenit…') : tr('Bagikan')}</button>
     </form>
   {/if}
   {#if err}<p class="error" role="alert">{err}</p>{/if}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
@@ -23,7 +24,7 @@ import (
 
 const (
 	maxTunnels    = 3
-	tunnelTimeout = 25 * time.Second
+	tunnelTimeout = 52 * time.Second // Cloudflare butuh 12 sampai 42 detik; konsol menunggu 56
 	nobody        = 65534
 )
 
@@ -33,7 +34,7 @@ var tunnelURL = regexp.MustCompile(`https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudfl
 type tunnels struct {
 	start     func(*exec.Cmd) (<-chan unix.WaitStatus, error)
 	bin, home string
-	live      func(ctx context.Context, host string) bool // published, diganti oleh tes
+	live      func(ctx context.Context, url string) bool // published, diganti oleh tes
 
 	mu    sync.Mutex
 	ports map[int]*tunnel
@@ -91,12 +92,13 @@ func (t *tunnels) open(port int) error {
 	select {
 	case url = <-ready:
 	case <-done:
-		return errors.New("Cloudflare menolak membuka alamat. Coba lagi sebentar lagi.")
+		// Hampir selalu 429: Cloudflare membatasi pembuatan alamat per IP, yaitu per host.
+		return errors.New("Cloudflare menolak, biasanya karena terlalu banyak alamat baru dari host ini. Coba lagi beberapa menit lagi.")
 	case <-ctx.Done():
 	}
-	if url == "" || !t.live(ctx, strings.TrimPrefix(url, "https://")) {
+	if url == "" || !t.live(ctx, url) {
 		_ = cmd.Process.Kill()
-		return errors.New("Cloudflare tidak menjawab. Coba lagi sebentar lagi.")
+		return errors.New("Cloudflare belum menyiapkan alamatnya. Coba lagi sebentar lagi.")
 	}
 	x := &tunnel{url: url, proc: cmd.Process}
 	if t.ports == nil {
@@ -155,21 +157,37 @@ func readTunnelURL(r io.Reader) string {
 	return ""
 }
 
-// published menunggu nama terowongan ada di DNS. Yang ditanya server DNS trycloudflare.com sendiri:
-// bertanya lewat resolver umum terlalu cepat membuat jawaban "tidak ada" tersimpan di sana.
-func published(ctx context.Context, host string) bool {
-	ns, err := net.DefaultResolver.LookupNS(ctx, "trycloudflare.com")
-	if err != nil || len(ns) == 0 {
-		return ctx.Err() == nil // tidak bisa diperiksa dari jaringan ini
+// published menunggu alamat benar-benar bisa dibuka: namanya terbit di DNS, lalu tepi Cloudflare
+// berhenti menjawab 530 (terowongan belum dikenal). Keduanya bisa makan puluhan detik.
+func published(ctx context.Context, url string) bool {
+	host := strings.TrimPrefix(url, "https://")
+	hc := &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			ip, err := lookup(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			return new(net.Dialer).DialContext(ctx, network, net.JoinHostPort(ip, "443"))
+		}},
 	}
-	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, network, net.JoinHostPort(ns[0].Host, "53"))
-	}}
+	return answers(ctx, hc, url)
+}
+
+// answers mengulang sampai url dijawab selain 530. Jawaban 502 berarti terowongannya hidup,
+// hanya server pengguna belum jalan.
+func answers(ctx context.Context, hc *http.Client, url string) bool {
 	for {
-		_, err := r.LookupHost(ctx, host+".")
-		var de *net.DNSError
-		if !errors.As(err, &de) || !de.IsNotFound {
-			return ctx.Err() == nil
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+		if err != nil {
+			return false
+		}
+		if resp, err := hc.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != 530 {
+				return true
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -177,4 +195,20 @@ func published(ctx context.Context, host string) bool {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// lookup bertanya ke server DNS trycloudflare.com sendiri: bertanya lewat resolver umum terlalu
+// cepat membuat jawaban "tidak ada" tersimpan di sana dan ikut dilihat pengunjung.
+func lookup(ctx context.Context, host string) (string, error) {
+	r := net.DefaultResolver
+	if ns, err := r.LookupNS(ctx, "trycloudflare.com"); err == nil && len(ns) > 0 {
+		r = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, network, net.JoinHostPort(ns[0].Host, "53"))
+		}}
+	}
+	ips, err := r.LookupIP(ctx, "ip4", host+".")
+	if err != nil {
+		return "", err
+	}
+	return ips[0].String(), nil
 }

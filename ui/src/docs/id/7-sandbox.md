@@ -18,7 +18,7 @@ Shell tetap berjalan saat tab ditutup atau koneksi putus. Beberapa tab menampilk
 
 ## Membagikan port HTTP
 
-Jalankan server di sandbox, lalu masukkan nomor port-nya di bagian Port HTTP. Anda mendapat alamat `https://….trycloudflare.com` yang bisa dibuka siapa pun yang mengetahuinya.
+Jalankan server di sandbox, lalu masukkan nomor port-nya di bagian Port HTTP. Anda mendapat alamat `https://….trycloudflare.com` yang bisa dibuka siapa pun yang mengetahuinya. Menyiapkannya bisa makan waktu sampai semenit. Kalau ditolak karena terlalu banyak alamat baru, tunggu beberapa menit.
 
 - Hanya HTTP dan WebSocket. Untuk protokol lain pakai `sky-sandbox-cli forward`.
 - Alamatnya acak dan berubah setiap kali port dibagikan lagi.
