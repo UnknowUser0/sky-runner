@@ -8,9 +8,11 @@ Sandbox adalah VM Linux sekali pakai dengan terminal di browser. Semua akun bisa
 | Sedang | 2 | 4 GiB | 20 GiB |
 | Besar | 4 | 8 GiB | 40 GiB |
 
+Itu ukuran bawaan. Admin bisa menambah, mengubah, atau menghapusnya, jadi patokannya formulir **Buat sandbox**.
+
 Isinya sama dengan VM untuk job: Ubuntu, Docker, Git, dan `sudo` tanpa password. `systemctl` tidak berfungsi.
 
-**Semua isi sandbox dihapus permanen saat waktunya habis.** Waktunya bisa diperpanjang, paling lama 24 jam sejak dibuat. Simpan pekerjaan Anda di luar sandbox, misalnya dengan `git push`.
+**Semua isi sandbox dihapus permanen saat waktunya habis.** Waktunya bisa diperpanjang, sampai batas yang diatur admin (bawaannya 24 jam sejak dibuat). Simpan pekerjaan Anda di luar sandbox, misalnya dengan `git push`.
 
 ## Terminal
 

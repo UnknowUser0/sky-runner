@@ -17,6 +17,9 @@ const old = 'Agent di host ini belum mendukung pilihan image. Upgrade agent dulu
 hosts[0].images = [image('linux-x64', { selected: true, version: 'image-v0.5.0' }), image('linux-arm64', { selected: true, version: 'image-v0.5.0', emulated: true })]
 hosts[1].images = [image('linux-x64', { blocked: 'Host ini tidak bisa menjalankan image x64.' }), image('linux-arm64', { selected: true, version: 'image-v0.5.0' })]
 for (const h of hosts.slice(2)) h.images = [image('linux-x64', { selected: true, version: 'image-v0.5.0' }), image('linux-arm64', { emulated: true, blocked: old })]
+const disk = (path, device, size_gib, free_gib, o = {}) => ({ path, mount: path || '/', device, size_gib, free_gib, vm_gib: Math.max(0, free_gib - 10), ready: true, selected: false, missing: false, used_gib: 0, ...o })
+hosts[0].disks = [disk('', '/dev/nvme0n1p2', 960, 610, { selected: true, used_gib: 340 }), disk('/mnt/sky-1a2b3c4d', '/dev/nvme1n1', 1900, 1870, { selected: true, used_gib: 220 }), disk('/mnt/arsip', '/dev/sdb1', 3700, 1200, { ready: false }), disk('/media/usb', '/dev/sdc1', 230, 228, { ready: false, problem: 'Di-mount dengan opsi nodev.' })]
+hosts[1].disks = [disk('', '/dev/sda2', 1900, 1810, { selected: true, used_gib: 60 }), disk('/mnt/data', '', 0, 0, { selected: true, missing: true })]
 const labels = ['sky-runner-small', 'sky-runner-medium', 'sky-runner-large']
 const repos = ['acme/api', 'acme/web', 'acme/mobile', 'budi-dev/portfolio', 'nusa-labs/ingest', 'nusa-labs/dashboard']
 const statuses = ['running', 'running', 'running', 'queued', 'completed', 'completed', 'completed', 'completed', 'failed', 'rejected', 'completed']
@@ -153,8 +156,8 @@ const boxes = [
   { id: 'sb-lain', name: 'belajar-k8s', owner: 'sari@contoh.com', host_id: 'h-b3n8t1v6', host: 'kvm-sg-02', image: 'linux-arm64', vcpu: 4, memory_mib: 8192, disk_gib: 40, status: 'running', ports: [], created_at: min(600), expires_at: min(-9) },
   { id: 'sb-baru', name: 'uji-nginx', owner: 'orang-dengan-email-panjang@contoh.com', host_id: 'h-q7k2m9x4', host: 'kvm-sg-01', image: 'linux-x64', vcpu: 1, memory_mib: 2048, disk_gib: 10, status: 'booting', ports: [], created_at: min(0), expires_at: min(-60) },
 ]
-const boxSet = { vcpu: 16, memory_mib: 32768, disk_gib: 200, per_user: 2, max_hours: 24 }
-const boxSizes = { small: { vcpu: 1, memory_mib: 2048, disk_gib: 10 }, medium: { vcpu: 2, memory_mib: 4096, disk_gib: 20 }, large: { vcpu: 4, memory_mib: 8192, disk_gib: 40 } }
+const boxSet = { vcpu: 16, memory_mib: 32768, disk_gib: 200, per_user: 2, max_hours: 24, hours: [1, 4, 12, 24],
+  sizes: [{ name: 'small', vcpu: 1, memory_mib: 2048, disk_gib: 10, off: false }, { name: 'medium', vcpu: 2, memory_mib: 4096, disk_gib: 20, off: false }, { name: 'large', vcpu: 4, memory_mib: 8192, disk_gib: 40, off: true }] }
 const devices = [{ id: 1, device: 'laptop-kantor', created_at: min(9000), last_used_at: min(33), expires_at: min(-30000) }]
 // Terminal palsu: menampilkan prompt dan mengulang ketikan. Bingkai pendek saja, cukup untuk melihat tampilannya.
 function fakeShell(req, socket) {
@@ -190,7 +193,10 @@ export function mockApi(opts = {}) {
         for await (const c of req) body += c
         const m = req.method
         const many = (req.headers.referer ?? '').match(/\?banyak(?:=(\d+))?/)
+        // /?sepi#/ dan /dashboard?sepi#/: tidak ada runner yang hidup.
+        const quiet = (req.headers.referer ?? '').includes('?sepi')
         await new Promise((r) => setTimeout(r, 120))
+        if (quiet && /^\/(runners|(me\/)?running)$/.test(p)) return send(res, 200, livePage([], url.searchParams))
         if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, open_signup: openSignup, github_signin: openSignup, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
         if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
@@ -228,8 +234,8 @@ export function mockApi(opts = {}) {
         if (p === '/limits' && m === 'PUT') { Object.assign(glob, JSON.parse(body || '{}').limits); for (const t of tenants) sync(t); return send(res, 200, { limits: glob, keys: Object.keys(glob) }) }
         if (p === '/sandboxes' && m === 'GET') { const u = (k) => boxes.reduce((n, b) => n + b[k], 0); return send(res, 200, { ...pageOf((many ? Array.from({ length: +(many[1] ?? 40) }, (_, i) => ({ ...boxes[i % 3], id: 'sb-' + i, name: 'coba-' + i })) : boxes).filter((b) => has(q, b.name, b.owner, b.host)).map((b) => ({ ...b, ports: b.ports.length })), at, boxes.length), settings: boxSet, used: { vcpu: u('vcpu'), memory_mib: u('memory_mib'), disk_gib: u('disk_gib') }, capacity: { vcpu: 88, memory_mib: 360448, disk_gib: 5000 }, ready_hosts: 2, hosts: 4 }) }
         if (p === '/sandboxes/settings') return send(res, 200, Object.assign(boxSet, JSON.parse(body || '{}')))
-        if (p === '/me/sandboxes' && m === 'GET') return send(res, 200, { items: boxes.filter((b) => b.owner === 'octo@contoh.com'), enabled: !!boxSet.vcpu, per_user: boxSet.per_user, max_hours: boxSet.max_hours, max_ports: 3, sizes: boxSizes })
-        if (p === '/me/sandboxes') { const b = JSON.parse(body || '{}'); if (boxes.some((x) => x.name === b.name)) return send(res, 409, { error: 'Nama ini sudah dipakai sandbox Anda yang lain.' }); const x = { ...boxes[0], ...boxSizes[b.size], id: 'sb-' + Date.now().toString(36), name: b.name, status: 'booting', ports: [], created_at: min(0), expires_at: min(-60 * b.hours) }; boxes.unshift(x); setTimeout(() => (x.status = 'running'), 3000); return send(res, 201, x) }
+        if (p === '/me/sandboxes' && m === 'GET') return send(res, 200, { items: boxes.filter((b) => b.owner === 'octo@contoh.com'), enabled: !!boxSet.vcpu, per_user: boxSet.per_user, max_hours: boxSet.max_hours, max_ports: 3, hours: boxSet.hours, forever: role === 'admin', sizes: boxSet.sizes.filter((s) => !s.off || role === 'admin') })
+        if (p === '/me/sandboxes') { const b = JSON.parse(body || '{}'); if (boxes.some((x) => x.name === b.name)) return send(res, 409, { error: 'Nama ini sudah dipakai sandbox Anda yang lain.' }); const x = { ...boxes[0], ...boxSet.sizes.find((s) => s.name === b.size), id: 'sb-' + Date.now().toString(36), name: b.name, status: 'booting', ports: [], created_at: min(0), expires_at: b.hours < 0 ? null : min(-60 * b.hours) }; boxes.unshift(x); setTimeout(() => (x.status = 'running'), 3000); return send(res, 201, x) }
         if (/^\/(me\/)?sandboxes\/./.test(p)) { const [, id, act, port] = p.match(/sandboxes\/([^/]+)\/?(\w*)\/?(\d*)/), b = boxes.find((x) => x.id === id); if (!b) return send(res, 404, { error: 'tidak ditemukan' })
           if (act === 'extend') b.expires_at = new Date(Math.min(+new Date(b.expires_at) + JSON.parse(body).hours * 3600e3, +new Date(b.created_at) + boxSet.max_hours * 3600e3)).toISOString()
           else if (act === 'ports') { await new Promise((r) => setTimeout(r, 1200)); if (m === 'POST' && port === '7777') return send(res, 409, { error: 'Cloudflare tidak menjawab. Coba lagi sebentar lagi.' }); b.ports = m === 'DELETE' ? b.ports.filter((x) => x.port !== +port) : [...b.ports, { port: +port, url: `https://alamat-acak-port-${port}.trycloudflare.com` }] }
@@ -263,6 +269,13 @@ export function mockApi(opts = {}) {
           const h = hosts.find((x) => x.id === p.split('/')[2]); h.upgrading = m === 'POST'
           // Pura-pura: VM selesai setelah 6 detik, agent terpasang 4 detik kemudian.
           if (h.upgrading) setTimeout(() => { if (h.upgrading) { Object.assign(h, { active_vms: 0, used_vcpu: 0, used_memory_mib: 0, used_disk_gib: 0 }); setTimeout(() => Object.assign(h, { upgrading: false, agent_version: 'v0.5.1' }), 4000) } }, 6000)
+          return send(res, 200, { ok: true })
+        }
+        if (/^\/hosts\/[^/]+\/disks$/.test(p)) {
+          const h = hosts.find((x) => x.id === p.split('/')[2]), want = JSON.parse(body || '{}').disks
+          for (const x of h.disks) if (x.selected !== want.includes(x.path)) { x.selected = !x.selected; if (x.selected && !x.ready) setTimeout(() => (x.ready = true), 6000) }
+          h.disks = h.disks.filter((x) => !x.missing || x.selected)
+          h.disk_gib = h.disks.filter((x) => x.selected).reduce((n, x) => n + x.vm_gib, 0)
           return send(res, 200, { ok: true })
         }
         if (/^\/hosts\/[^/]+\/images$/.test(p)) {

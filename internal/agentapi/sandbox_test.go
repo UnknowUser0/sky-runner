@@ -55,7 +55,7 @@ func TestSandboxQuota(t *testing.T) {
 	for _, bad := range []struct {
 		name, size string
 		h          int
-	}{{"A", "medium", 1}, {"a b", "medium", 1}, {"", "medium", 1}, {"a", "raksasa", 1}, {"a", "medium", 0}, {"a", "medium", 25}} {
+	}{{"A", "medium", 1}, {"a b", "medium", 1}, {"", "medium", 1}, {"a", "medium", 0}, {"a", "medium", 25}, {"a", "medium", store.SandboxForever}} {
 		if _, err := e.st.CreateSandbox(ctx, u, bad.name, bad.size, bad.h); !errors.Is(err, store.ErrInvalidValue) {
 			t.Fatalf("%+v = %v", bad, err)
 		}

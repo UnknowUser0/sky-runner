@@ -512,6 +512,8 @@ type ClaimedVM struct {
 	AllowForkJobs bool `json:"allow_fork_jobs"`
 	// Image yang dijalankan VM ini (internal/images); agent lama mengabaikannya.
 	Image string `json:"image"`
+	// Disk tempat VM ini dibuat (hoststats.Disk.Path). Hanya terisi untuk agent yang melaporkan disknya.
+	Disk string `json:"disk,omitempty"`
 }
 
 // LeaseDuration: agent wajib melaporkan "booting" sebelum lease habis.
@@ -530,12 +532,14 @@ const (
 
 // hostFreeSQL menghitung sisa kapasitas host menurut controller: total terdaftar
 // dikurangi semua VM yang belum destroyed (termasuk failed/stopping, karena agent
-// baru melepas sumber dayanya saat melaporkan destroyed).
+// baru melepas sumber dayanya saat melaporkan destroyed). disk_free adalah sisa di disk yang
+// paling lega, bukan jumlahnya: satu VM harus muat utuh di satu disk.
 const hostFreeSQL = `
 	SELECT CASE WHEN h.upgrade_requested_at IS NULL THEN h.status ELSE 'draining' END, h.vcpu_total,
 	       h.vcpu_total - coalesce(u.vcpu, 0) AS vcpu_free,
 	       h.memory_mib_total - coalesce(u.mem, 0) AS mem_free,
-	       h.disk_gib_total - coalesce(u.disk, 0) AS disk_free
+	       CASE WHEN h.disk_state IS NULL THEN h.disk_gib_total - coalesce(u.disk, 0)
+	         ELSE coalesce((SELECT max(x.free) FROM (` + hostDisksSQL + `) x), 0) END AS disk_free
 	FROM hosts h
 	LEFT JOIN LATERAL (
 	  SELECT sum(v.vcpu) AS vcpu, sum(v.memory_mib) AS mem, sum(v.disk_gib) AS disk
@@ -636,6 +640,9 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 				continue
 			}
 			c.vm.ID = newID("sr-")
+			if c.vm.Disk, err = pickDisk(ctx, tx, hostID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE vm_requests SET status = 'claimed', claimed_by_host = $2, attempts = attempts + 1,
 				  lease_expires_at = now() + $3::interval, updated_at = now() WHERE id = $1`,
@@ -643,9 +650,9 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 				return err
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO vms (id, request_id, host_id, installation_id, label, vcpu, memory_mib, disk_gib)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				c.vm.ID, c.id, hostID, c.inst, c.vm.Label, c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB); err != nil {
+				INSERT INTO vms (id, request_id, host_id, installation_id, label, vcpu, memory_mib, disk_gib, disk)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				c.vm.ID, c.id, hostID, c.inst, c.vm.Label, c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB, c.vm.Disk); err != nil {
 				return err
 			}
 			vm := c.vm
@@ -803,9 +810,15 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		// Spesifikasi dari agent selalu mengikuti kenyataan di mesin (CPU/RAM bisa berubah);
 		// laporan tanpa angka valid hanya memperbarui heartbeat.
 		var vcpu, mem, disk int
-		var info json.RawMessage
+		var info, disks json.RawMessage
 		if rep != nil && rep.VCPUTotal > 0 && rep.MemoryMiBTotal > 0 && rep.DiskGiBTotal > 0 {
 			vcpu, mem, disk, info = rep.VCPUTotal, rep.MemoryMiBTotal, rep.DiskGiBTotal, cleanInfo(rep.Info)
+			if l := reportedDisks(info); l != nil {
+				var err error
+				if disks, err = json.Marshal(l); err != nil {
+					return err
+				}
+			}
 		}
 		if err := tx.QueryRow(ctx, `
 			UPDATE hosts SET last_heartbeat_at = now(), agent_version = $2,
@@ -817,9 +830,15 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 			  memory_mib_total = coalesce(nullif($4, 0), memory_mib_total),
 			  disk_gib_total = coalesce(nullif($5, 0), disk_gib_total),
 			  info = coalesce($6::jsonb, info),
+			  disk_state = CASE WHEN $6::jsonb IS NULL THEN disk_state ELSE $7::jsonb END,
 			  status = CASE WHEN status = 'unhealthy' THEN 'active' ELSE status END
-			WHERE id = $1 RETURNING upgrade_requested_at IS NOT NULL`, hostID, agentVersion, vcpu, mem, disk, nullableJSON(info)).Scan(&upgrade); err != nil {
+			WHERE id = $1 RETURNING upgrade_requested_at IS NOT NULL`, hostID, agentVersion, vcpu, mem, disk, nullableJSON(info), nullableJSON(disks)).Scan(&upgrade); err != nil {
 			return err
+		}
+		if disks != nil {
+			if _, err := tx.Exec(ctx, `UPDATE hosts SET disk_gib_total = `+diskTotalSQL+` WHERE id = $1`, hostID); err != nil {
+				return err
+			}
 		}
 		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.
 		rows, err := tx.Query(ctx, `

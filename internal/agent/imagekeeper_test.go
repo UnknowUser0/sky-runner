@@ -32,7 +32,7 @@ func TestImageKeeper(t *testing.T) {
 	ctx := context.Background()
 	done := make(chan result, 1)
 	apply := func(version string, wanted ...string) bool {
-		return k.apply(ctx, WantedImages{BaseImage{version, srv.URL}, wanted}, done)
+		return k.apply(ctx, WantedImages{BaseImage: BaseImage{version, srv.URL}, Wanted: wanted}, done)
 	}
 	state := func() images.Status {
 		t.Helper()

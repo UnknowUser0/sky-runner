@@ -3,7 +3,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,7 +24,8 @@ type Spec struct {
 	DiskGiB   int
 	AllowFork bool // diteruskan ke guest lewat boot args
 	Image     string
-	Sandbox   bool // terminal untuk pengguna konsol, bukan runner GitHub
+	Disk      string // titik mount disk VM, "" = disk utama
+	Sandbox   bool   // terminal untuk pengguna konsol, bukan runner GitHub
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -53,7 +53,7 @@ type Manager struct {
 	Version string
 	// Probe membaca kapasitas dan detail mesin saat ini (nil = tidak dilaporkan).
 	// Dipanggil tiap heartbeat, jadi perubahan CPU/RAM host ikut terdeteksi tanpa restart.
-	Probe func() (Capacity, json.RawMessage, error)
+	Probe func() (*Report, error)
 	// Upgrade memasang versi agent dari controller; dipanggil saat diminta dan host kosong.
 	// Biasanya tidak pernah kembali, karena service ini di-restart (nil = tidak didukung).
 	Upgrade func(context.Context) error
@@ -67,9 +67,10 @@ type Manager struct {
 	// Grace di atas timeout job: idle timeout VM ready ditangani controller (10 menit).
 	LifetimeGrace time.Duration // default 15 menit
 
-	mu  sync.Mutex
-	vms map[string]*vmState
-	wg  sync.WaitGroup
+	mu    sync.Mutex
+	disks map[string]int
+	vms   map[string]*vmState
+	wg    sync.WaitGroup
 
 	upgrade atomic.Bool // diminta controller lewat heartbeat
 }
@@ -120,15 +121,21 @@ func (m *Manager) Run(ctx context.Context) error {
 	return nil
 }
 
-// Free adalah kapasitas tersisa setelah VM yang berjalan.
+// Free adalah kapasitas tersisa setelah VM yang berjalan. Disk: sisa di disk yang paling lega, karena
+// satu VM berada utuh di satu disk; controller yang menentukan disknya.
 func (m *Manager) Free() Capacity {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f := m.Total
+	used := map[string]int{}
 	for _, v := range m.vms {
 		f.VCPU -= v.spec.VCPU
 		f.MemoryMiB -= v.spec.MemoryMiB
-		f.DiskGiB -= v.spec.DiskGiB
+		used[v.spec.Disk] += v.spec.DiskGiB
+	}
+	f.DiskGiB -= used[""]
+	for d, gib := range m.disks {
+		f.DiskGiB = max(f.DiskGiB, gib-used[d])
 	}
 	return f
 }
@@ -206,7 +213,7 @@ func (m *Manager) runUpgrade(ctx context.Context) {
 func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Sandbox: j.Kind == "sandbox"}
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Disk: j.Disk, Sandbox: j.Kind == "sandbox"}
 	m.mu.Lock()
 	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
 	m.mu.Unlock()
@@ -259,7 +266,7 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		destroy()
 	}
 
-	log.Info("membuat VM", "image", s.Image, "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB)
+	log.Info("membuat VM", "image", s.Image, "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB, "disk", cmp.Or(s.Disk, "utama"))
 	if err := m.RT.Start(ctx, s); err != nil {
 		fail("start", err)
 		return
@@ -337,15 +344,15 @@ func (m *Manager) report() *Report {
 	if m.Probe == nil {
 		return nil
 	}
-	total, info, err := m.Probe()
+	rep, err := m.Probe()
 	if err != nil {
 		m.Log.Warn("baca kapasitas host gagal", "err", err)
 		return nil
 	}
 	m.mu.Lock()
-	m.Total = total
+	m.Total, m.disks = rep.Total, rep.Disks
 	m.mu.Unlock()
-	return &Report{Total: total, Info: info}
+	return rep
 }
 
 func (m *Manager) heartbeatLoop(ctx context.Context) {

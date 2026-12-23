@@ -9,11 +9,12 @@ import (
 	"syscall"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
+	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 )
 
 // sysInfo mengumpulkan detail mesin untuk ditampilkan di konsol. Tidak ada data
 // sensitif: hanya identitas perangkat keras dan OS. Field yang gagal dibaca dikosongkan.
-func sysInfo() json.RawMessage {
+func sysInfo(disks []hoststats.Disk) json.RawMessage {
 	hostname, _ := os.Hostname()
 	info := map[string]any{
 		"hostname":    hostname,
@@ -23,6 +24,7 @@ func sysInfo() json.RawMessage {
 		"cpu_model":   cpuModel(),
 		"cpu_threads": runtime.NumCPU(),
 		"kvm":         exists("/dev/kvm"),
+		"disks":       disks,
 	}
 	if m, err := memTotalMiB(); err == nil {
 		info["memory_total_mib"] = m
@@ -83,7 +85,14 @@ func osRelease(key string) string {
 }
 
 // probe adalah kapasitas VM + detail mesin saat ini (dipanggil tiap heartbeat).
-func probe() (agent.Capacity, json.RawMessage, error) {
-	c, err := capacity()
-	return c, sysInfo(), err
+func probe() (*agent.Report, error) {
+	disks := hostDisks()
+	c, err := capacity(disks)
+	rep := &agent.Report{Total: c, Disks: map[string]int{}, Info: sysInfo(disks)}
+	for _, d := range disks {
+		if d.Ready {
+			rep.Disks[d.Path] = d.VMGiB
+		}
+	}
+	return rep, err
 }

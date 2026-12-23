@@ -263,7 +263,7 @@ Skrip pemasang (`/install/agent.sh` disajikan controller, isinya sama dengan `sc
 - Image yang dilepas dihapus dari disk **satu jam** kemudian. Jam hapusnya tampil di halaman host; centang lagi sebelum itu untuk membatalkannya.
 - Image sebuah label dipilih di halaman **Label**. Job menunggu di antrean sampai ada host yang dipilih untuk image itu.
 
-Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 20) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
+Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 10) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
 
 Upgrade agent: tekan **Upgrade agent** di halaman host pada konsol, atau jalankan `sudo sky-agent upgrade` di mesinnya ([operations.md §3.2](operations.md#32-host-agent)). Untuk agent sebelum v0.5.0 (tanpa `--join`; alamat control plane dan token host dibaca dari pendaftaran sebelumnya):
 

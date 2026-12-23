@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,9 @@ const JITPort = 7000
 
 // Config adalah konfigurasi Runtime Firecracker.
 type Config struct {
-	StateDir       string // /var/lib/sky-runner: images/<image>/, jailer/, logs/
-	FirecrackerBin string // nama file-nya menentukan path chroot jailer
+	StateDir       string         // /var/lib/sky-runner: images/<image>/, jailer/, logs/
+	Mounts         func() []Mount // disk yang terpasang saat ini; nil = hanya disk utama
+	FirecrackerBin string         // nama file-nya menentukan path chroot jailer
 	JailerBin      string
 	UIDBase        int
 	MaxVMs         int
@@ -52,6 +54,7 @@ type proc struct {
 	cmd    *exec.Cmd
 	exited chan struct{}
 	slot   Slot
+	dir    string // direktori kerja di disk VM ini (StateDirOn)
 }
 
 var _ agent.Runtime = (*Firecracker)(nil)
@@ -64,14 +67,34 @@ func New(cfg Config) (*Firecracker, error) {
 	return &Firecracker{cfg: cfg, slots: s, procs: map[string]*proc{}}, nil
 }
 
-func (f *Firecracker) imagesDir() string  { return filepath.Join(f.cfg.StateDir, "images") }
-func (f *Firecracker) chrootBase() string { return filepath.Join(f.cfg.StateDir, "jailer") }
+// stateDirs: direktori kerja di semua disk yang bisa memuat VM.
+func (f *Firecracker) stateDirs() []string {
+	out := []string{f.cfg.StateDir}
+	if f.cfg.Mounts != nil {
+		for _, m := range f.cfg.Mounts() {
+			if m.Path != "" && m.Problem == "" {
+				out = append(out, StateDirOn(f.cfg.StateDir, m.Path))
+			}
+		}
+	}
+	return out
+}
+
+// dirOf adalah direktori kerja disk tempat VM id berada.
+func (f *Firecracker) dirOf(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p := f.procs[id]; p != nil {
+		return p.dir
+	}
+	return f.cfg.StateDir
+}
 
 // vmDir adalah <chroot_base>/<nama exec>/<id>, chroot = vmDir/root (layout jailer).
-func (f *Firecracker) vmDir(id string) string {
-	return filepath.Join(f.chrootBase(), filepath.Base(f.cfg.FirecrackerBin), id)
+func (f *Firecracker) vmDir(dir, id string) string {
+	return filepath.Join(dir, "jailer", filepath.Base(f.cfg.FirecrackerBin), id)
 }
-func (f *Firecracker) root(id string) string { return filepath.Join(f.vmDir(id), "root") }
+func (f *Firecracker) root(id string) string { return filepath.Join(f.vmDir(f.dirOf(id), id), "root") }
 
 // run menjalankan perintah host dan menyertakan output saat gagal.
 func run(stdin string, name string, args ...string) error {
@@ -90,8 +113,8 @@ func run(stdin string, name string, args ...string) error {
 // Prepare: firewall baru, cgroup, dan pembersihan semua sisa VM dari proses agent
 // sebelumnya (VM tidak bisa diambil alih lintas restart, lihat docs/limitations.md).
 func (f *Firecracker) Prepare(ctx context.Context) error {
-	for _, p := range []string{f.imagesDir(), f.chrootBase(), filepath.Join(f.cfg.StateDir, "logs")} {
-		if err := os.MkdirAll(p, 0o750); err != nil {
+	for _, p := range []string{"images", "jailer", "logs"} {
+		if err := os.MkdirAll(filepath.Join(f.cfg.StateDir, p), 0o750); err != nil {
 			return err
 		}
 	}
@@ -131,9 +154,11 @@ func allowDockerForward() {
 
 func (f *Firecracker) cleanupOrphans() {
 	ids := map[string]bool{}
-	if es, err := os.ReadDir(filepath.Dir(f.vmDir("x"))); err == nil {
-		for _, e := range es {
-			ids[e.Name()] = true
+	for _, dir := range f.stateDirs() {
+		if es, err := os.ReadDir(filepath.Dir(f.vmDir(dir, "x"))); err == nil {
+			for _, e := range es {
+				ids[e.Name()] = true
+			}
 		}
 	}
 	if es, err := os.ReadDir("/var/run/netns"); err == nil {
@@ -162,12 +187,17 @@ func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
 	if !ValidID(s.ID) {
 		return fmt.Errorf("id VM tidak valid: %q", s.ID)
 	}
+	dir := StateDirOn(f.cfg.StateDir, s.Disk)
+	// Disk yang terlepas menyisakan direktori kosong di disk sistem; VM tidak boleh ditulis ke sana.
+	if !slices.Contains(f.stateDirs(), dir) {
+		return fmt.Errorf("disk %s tidak terpasang", s.Disk)
+	}
 	slot, err := f.slots.Acquire(s.ID)
 	if err != nil {
 		return err
 	}
 	f.mu.Lock()
-	f.procs[s.ID] = &proc{exited: make(chan struct{}), slot: slot}
+	f.procs[s.ID] = &proc{exited: make(chan struct{}), slot: slot, dir: dir}
 	f.mu.Unlock()
 	// Bila gagal di tengah, lifecycle memanggil Destroy yang membersihkan sebagian apa pun.
 
@@ -238,17 +268,17 @@ func (f *Firecracker) setupNetwork(id string, s Slot, sandbox bool) error {
 }
 
 func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
-	root := f.root(s.ID)
+	root, imagesDir := f.root(s.ID), filepath.Join(f.dirOf(s.ID), "images")
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return err
 	}
 	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM.
-	// Butuh images/ dan jailer/ di filesystem yang sama (keduanya di StateDir).
+	// Butuh images/ dan jailer/ di filesystem yang sama, jadi tiap disk punya salinan image.
 	if images.Arch(s.Image) == "" { // dari controller; dipakai sebagai path
 		return fmt.Errorf("image tidak dikenal: %q", s.Image)
 	}
 	for _, name := range []string{"vmlinux", "rootfs.ext4", guestDisk} {
-		err := os.Link(filepath.Join(f.imagesDir(), s.Image, name), filepath.Join(root, name))
+		err := os.Link(filepath.Join(imagesDir, s.Image, name), filepath.Join(root, name))
 		if err != nil && !(name == guestDisk && errors.Is(err, os.ErrNotExist)) {
 			return fmt.Errorf("hard link %s: %w", name, err)
 		}
@@ -283,7 +313,7 @@ func (f *Firecracker) startJailer(s agent.Spec, slot Slot) error {
 		"--id", s.ID,
 		"--exec-file", f.cfg.FirecrackerBin,
 		"--uid", fmt.Sprint(slot.UID), "--gid", fmt.Sprint(slot.GID),
-		"--chroot-base-dir", f.chrootBase(),
+		"--chroot-base-dir", filepath.Join(f.dirOf(s.ID), "jailer"),
 		"--netns", "/var/run/netns/" + s.ID,
 		"--cgroup-version", "2",
 		"--cgroup", fmt.Sprintf("cpu.max=%d 100000", s.VCPU*100000),
@@ -451,8 +481,10 @@ func (f *Firecracker) Destroy(id string) error {
 		}
 	}
 	// id sudah divalidasi regex, jadi path ini pasti di bawah chroot base.
-	if err := os.RemoveAll(f.vmDir(id)); err != nil {
-		errs = append(errs, err)
+	for _, dir := range f.stateDirs() {
+		if err := os.RemoveAll(f.vmDir(dir, id)); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	f.slots.Release(id)
 	return errors.Join(errs...)

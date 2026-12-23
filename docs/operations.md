@@ -169,7 +169,7 @@ Kapasitas satu host dihitung agent saat start dan tiap heartbeat (10 detik):
 
 - vCPU untuk VM = jumlah CPU host − `SKY_RESERVED_VCPU` (default 2);
 - RAM untuk VM = RAM host, dibulatkan ke GiB terdekat, − `SKY_RESERVED_MEMORY_MIB` (default 2048 MiB);
-- disk untuk VM = ruang kosong di `SKY_STATE_DIR` + yang sudah ditulis VM berjalan − `SKY_RESERVED_DISK_GIB` (default 10 GiB; host yang dipasang sebelum agent v0.5.1 tetap 20 sampai `/etc/sky-runner/agent.env` diubah);
+- disk untuk VM = ruang kosong di `SKY_STATE_DIR` + yang sudah ditulis VM berjalan − `SKY_RESERVED_DISK_GIB` (default 10 GiB; host yang dipasang sebelum agent v0.5.1 tetap 20 sampai `/etc/sky-runner/agent.env` diubah). Dengan beberapa disk, hitungan dan cadangan ini berlaku per disk, dan satu VM harus muat di satu disk;
 - maksimal `SKY_MAX_VMS` VM (default 64).
 
 Tidak ada overcommit: scheduler hanya memberi VM bila vCPU **dan** RAM **dan** disk masih cukup, dan angka yang dipakai adalah hitungan **controller** (total host terdaftar dikurangi VM yang belum `destroyed`), bukan sekadar klaim agent. Banyak VM boleh berjalan bersamaan di satu host selama sumber dayanya cukup. Contoh, host 32 vCPU / 128 GiB / 1 TB NVMe dengan default label:
@@ -235,7 +235,7 @@ Layanan bersama: tiap instalasi GitHub App menjadi satu tenant dengan kuota defa
 
 ### Sandbox
 
-Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk mematikannya; sandbox yang sudah menyala tetap jalan sampai waktunya habis atau dihapus dari daftar di halaman yang sama. Sebelum upgrade agent, lihat daftar itu: semua sandbox di host tersebut ikut berhenti.
+Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk mematikannya; sandbox yang sudah menyala tetap jalan sampai waktunya habis atau dihapus dari daftar di halaman yang sama. Sebelum upgrade agent, lihat daftar itu: semua sandbox di host tersebut ikut berhenti. **Upgrade agent** dari konsol menunggu semua VM selesai, jadi sandbox tanpa batas harus dihapus dulu.
 
 Bila terminal terus "Menyambungkan…", periksa WebSocket di reverse proxy (docs/install.md §3) dan log agent dengan `journalctl -u sky-agent`.
 
@@ -282,6 +282,17 @@ systemctl status sky-agent; journalctl -u sky-agent -n 100
 
 Penyebab umum: agent crash, jaringan ke controller putus, TLS controller bermasalah, atau token host dicabut (`401` di log agent). Setelah agent kembali mengirim heartbeat, host otomatis aktif lagi.
 
+### Menambah disk ke host
+
+```bash
+sudo sky-agent disk list            # disk yang dikenali agent
+sudo sky-agent disk add /dev/sdb    # hanya disk kosong: format ext4, mount di /mnt/sky-…, catat di /etc/fstab
+```
+
+Lalu centang disk itu di konsol, halaman host. Disk yang sudah di-mount sendiri tidak perlu `disk add`. Agent menghapus isi `<titik mount>/sky-runner-vms`, jadi jangan simpan apa pun di direktori itu.
+
+Bila disk terpilih tercabut, konsol menandainya **Tidak terpasang**, VM baru dialihkan ke disk lain, dan disk dipakai lagi begitu ter-mount.
+
 ### Disk host agent penuh
 
 ```bash
@@ -296,7 +307,7 @@ du -sh /var/lib/sky-runner/{images,jailer,logs}
 
 ### Job menunggu padahal host terlihat kosong
 
-Buka host itu di konsol dan bandingkan ukuran label dengan sisa **vCPU**, **RAM untuk VM**, dan **Disk untuk VM**. Ketiganya harus cukup. **Disk fisik** masih termasuk cadangan host, jadi bukan angka yang dipakai. Bila hanya kurang disk, kecilkan disk label atau `SKY_RESERVED_DISK_GIB` di `/etc/sky-runner/agent.env`, lalu `sudo sky-agent restart` (VM yang berjalan dihentikan).
+Buka host itu di konsol dan bandingkan ukuran label dengan sisa **vCPU**, **RAM untuk VM**, dan **Disk untuk VM**. Ketiganya harus cukup. **Disk fisik** masih termasuk cadangan host, jadi bukan angka yang dipakai. Pada host dengan beberapa disk, bandingkan dengan sisa tiap disk di bagian **Disk**, bukan jumlahnya. Bila hanya kurang disk, tambah disk, atau kecilkan disk label atau `SKY_RESERVED_DISK_GIB` di `/etc/sky-runner/agent.env`, lalu `sudo sky-agent restart` (VM yang berjalan dihentikan).
 
 ### Rate limit API GitHub
 

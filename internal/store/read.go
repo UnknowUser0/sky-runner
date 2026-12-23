@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 	"github.com/UnknowUser0/sky-runner/internal/images"
 	"github.com/jackc/pgx/v5"
 )
@@ -165,25 +166,29 @@ func (s *Store) Load(ctx context.Context) ([]LoadPoint, error) {
 
 // HostRow adalah satu host agent beserta pemakaiannya.
 type HostRow struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Status        string          `json:"status"`
-	VCPU          int             `json:"vcpu"`
-	MemoryMiB     int             `json:"memory_mib"`
-	DiskGiB       int             `json:"disk_gib"`
-	AgentVersion  string          `json:"agent_version"`
-	LastHeartbeat *time.Time      `json:"last_heartbeat"`
-	ActiveVMs     int             `json:"active_vms"`
-	UsedVCPU      int             `json:"used_vcpu"`
-	UsedMemoryMiB int             `json:"used_memory_mib"`
-	UsedDiskGiB   int             `json:"used_disk_gib"`
-	Info          json.RawMessage `json:"info"`
-	Upgrading     bool            `json:"upgrading"`     // upgrade agent diminta, belum selesai
-	UpgradeError  string          `json:"upgrade_error"` // kegagalan upgrade terakhir
-	CanUpgrade    bool            `json:"can_upgrade"`   // agent bisa meng-upgrade dirinya
-	WantedImages  []string        `json:"-"`
-	ImageState    []images.Status `json:"-"`
-	Images        []HostImage     `json:"images" db:"-"` // seluruh katalog, menurut host ini
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Status        string           `json:"status"`
+	VCPU          int              `json:"vcpu"`
+	MemoryMiB     int              `json:"memory_mib"`
+	DiskGiB       int              `json:"disk_gib"`
+	AgentVersion  string           `json:"agent_version"`
+	LastHeartbeat *time.Time       `json:"last_heartbeat"`
+	ActiveVMs     int              `json:"active_vms"`
+	UsedVCPU      int              `json:"used_vcpu"`
+	UsedMemoryMiB int              `json:"used_memory_mib"`
+	UsedDiskGiB   int              `json:"used_disk_gib"`
+	Info          json.RawMessage  `json:"info"`
+	Upgrading     bool             `json:"upgrading"`     // upgrade agent diminta, belum selesai
+	UpgradeError  string           `json:"upgrade_error"` // kegagalan upgrade terakhir
+	CanUpgrade    bool             `json:"can_upgrade"`   // agent bisa meng-upgrade dirinya
+	WantedImages  []string         `json:"-"`
+	ImageState    []images.Status  `json:"-"`
+	WantedDisks   []string         `json:"-"`
+	DiskState     []hoststats.Disk `json:"-"`
+	DiskUsed      map[string]int   `json:"-"`
+	Images        []HostImage      `json:"images" db:"-"` // seluruh katalog, menurut host ini
+	Disks         []HostDisk       `json:"disks" db:"-"`  // kosong: agent belum mendukung banyak disk
 }
 
 // canUpgradeSQL: agent sebelum v0.5.0 mengabaikan permintaan upgrade.
@@ -207,7 +212,9 @@ func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
 		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, coalesce(sum(v.disk_gib), 0)::int, h.info,
-		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state
+		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state,
+		       h.disks, h.disk_state, (SELECT coalesce(jsonb_object_agg(x.disk, x.gib), '{}') FROM (
+		         SELECT m.disk, sum(m.disk_gib) AS gib FROM machines m WHERE m.host_id = h.id AND m.status NOT IN ('destroyed', 'failed') GROUP BY m.disk) x)
 		FROM hosts h
 		LEFT JOIN machines v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
 		WHERE `+where+` GROUP BY h.id ORDER BY `+order, args...)
@@ -217,6 +224,7 @@ func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
 	for i := range out {
 		out[i].Images = hostImages(out[i].Info, out[i].WantedImages, out[i].ImageState)
+		out[i].Disks = hostDisks(out[i].WantedDisks, out[i].DiskState, out[i].DiskUsed)
 	}
 	return out, err
 }

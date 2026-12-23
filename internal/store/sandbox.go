@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/UnknowUser0/sky-runner/internal/images"
 	"github.com/jackc/pgx/v5"
@@ -22,12 +25,18 @@ var (
 	ErrSandboxHost  = errors.New("Belum ada host yang mendukung sandbox.")
 	ErrSandboxName  = errors.New("Nama ini sudah dipakai sandbox Anda yang lain.")
 	ErrSandboxTime  = errors.New("Lama sandbox sudah mencapai batas maksimal.")
+	ErrSandboxSize  = errors.New("Ukuran ini baru saja dinonaktifkan atau dihapus admin. Pilih ukuran lain.")
 )
 
 const (
 	settingSandbox = "sandbox"
 	// maxSandboxHours: batas atas lama sandbox, berapa pun setelan admin.
 	maxSandboxHours = 24
+	// SandboxForever sebagai jumlah jam: tanpa batas waktu, hanya untuk admin.
+	SandboxForever = -1
+	// foreverMinutes: 100 tahun. Agent (juga versi lama) selalu memasang batas waktu di sisinya.
+	foreverMinutes  = 100 * 365 * 24 * 60
+	maxSandboxSizes = 20
 	// MaxSandboxPorts: port HTTP yang bisa dipublikasikan per sandbox.
 	MaxSandboxPorts = 3
 	// sandboxClaimWait: agent mengambil sandbox dalam hitungan detik; lewat ini tempatnya dilepas.
@@ -37,11 +46,20 @@ const (
 
 var sandboxName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
-// SandboxSizes: ukuran yang bisa dipilih pengguna.
-var SandboxSizes = map[string]Capacity{
-	"small":  {VCPU: 1, MemoryMiB: 2048, DiskGiB: 10},
-	"medium": {VCPU: 2, MemoryMiB: 4096, DiskGiB: 20},
-	"large":  {VCPU: 4, MemoryMiB: 8192, DiskGiB: 40},
+// SandboxSize adalah satu ukuran yang bisa dipilih. Off: hanya admin yang bisa memakainya.
+type SandboxSize struct {
+	Name string `json:"name"`
+	Capacity
+	Off bool `json:"off"`
+}
+
+// defaultSandboxSizes berlaku sampai admin mengubahnya. Konsol menerjemahkan ketiga nama ini.
+func defaultSandboxSizes() []SandboxSize {
+	return []SandboxSize{
+		{Name: "small", Capacity: Capacity{VCPU: 1, MemoryMiB: 2048, DiskGiB: 10}},
+		{Name: "medium", Capacity: Capacity{VCPU: 2, MemoryMiB: 4096, DiskGiB: 20}},
+		{Name: "large", Capacity: Capacity{VCPU: 4, MemoryMiB: 8192, DiskGiB: 40}},
+	}
 }
 
 // SandboxSettings: jatah semua sandbox (batas atas, bukan ruang yang dikunci). Jatah 0 = fitur mati.
@@ -51,6 +69,9 @@ type SandboxSettings struct {
 	DiskGiB   int `json:"disk_gib"`
 	PerUser   int `json:"per_user"`
 	MaxHours  int `json:"max_hours"`
+	// Sizes: urutannya dipakai di formulir. Hours: pilihan lama, urut naik.
+	Sizes []SandboxSize `json:"sizes"`
+	Hours []int         `json:"hours"`
 }
 
 func (c SandboxSettings) Enabled() bool { return c.VCPU > 0 && c.MemoryMiB > 0 && c.DiskGiB > 0 }
@@ -58,7 +79,47 @@ func (c SandboxSettings) Enabled() bool { return c.VCPU > 0 && c.MemoryMiB > 0 &
 func parseSandboxSettings(b []byte) SandboxSettings {
 	c := SandboxSettings{PerUser: 1, MaxHours: maxSandboxHours}
 	_ = json.Unmarshal(b, &c)
+	return c.withDefaults()
+}
+
+// withDefaults melengkapi setelan dari sebelum ukuran dan pilihan lama bisa diatur.
+func (c SandboxSettings) withDefaults() SandboxSettings {
+	if c.Sizes == nil {
+		c.Sizes = defaultSandboxSizes()
+	}
+	if len(c.Hours) == 0 {
+		for _, h := range []int{1, 4, 12, maxSandboxHours} {
+			if h < c.MaxHours {
+				c.Hours = append(c.Hours, h)
+			}
+		}
+		c.Hours = append(c.Hours, c.MaxHours)
+	}
 	return c
+}
+
+// SizesFor: ukuran yang boleh dipakai. Admin boleh memakai yang nonaktif.
+func (c SandboxSettings) SizesFor(admin bool) []SandboxSize {
+	return slices.DeleteFunc(slices.Clone(c.Sizes), func(s SandboxSize) bool { return s.Off && !admin })
+}
+
+func (c SandboxSettings) valid() bool {
+	if min(c.VCPU, c.MemoryMiB, c.DiskGiB) < 0 || max(c.VCPU, c.MemoryMiB, c.DiskGiB) > 1<<30 ||
+		c.PerUser < 1 || c.PerUser > 100 || c.MaxHours < 1 || c.MaxHours > maxSandboxHours {
+		return false
+	}
+	names := map[string]bool{}
+	for _, s := range c.Sizes {
+		key := strings.ToLower(s.Name)
+		if s.Name == "" || utf8.RuneCountInString(s.Name) > 24 || names[key] {
+			return false
+		}
+		names[key] = true
+		if s.VCPU < 1 || s.VCPU > 32 || s.MemoryMiB < 512 || s.MemoryMiB > 1<<20 || s.DiskGiB < 5 || s.DiskGiB > 1<<16 {
+			return false
+		}
+	}
+	return len(c.Sizes) > 0 && len(c.Sizes) <= maxSandboxSizes && len(c.Hours) <= 8 && c.Hours[0] >= 1 && c.Hours[len(c.Hours)-1] <= c.MaxHours
 }
 
 func (s *Store) SandboxSettings(ctx context.Context) (SandboxSettings, error) {
@@ -67,8 +128,13 @@ func (s *Store) SandboxSettings(ctx context.Context) (SandboxSettings, error) {
 }
 
 func (s *Store) SetSandboxSettings(ctx context.Context, c SandboxSettings) error {
-	if min(c.VCPU, c.MemoryMiB, c.DiskGiB) < 0 || max(c.VCPU, c.MemoryMiB, c.DiskGiB) > 1<<30 ||
-		c.PerUser < 1 || c.PerUser > 100 || c.MaxHours < 1 || c.MaxHours > maxSandboxHours {
+	c = c.withDefaults()
+	for i := range c.Sizes {
+		c.Sizes[i].Name = strings.TrimSpace(c.Sizes[i].Name)
+	}
+	slices.Sort(c.Hours)
+	c.Hours = slices.Compact(c.Hours)
+	if !c.valid() {
 		return ErrInvalidValue
 	}
 	b, err := json.Marshal(c)
@@ -94,7 +160,7 @@ type Sandbox struct {
 	Status    string        `json:"status"`
 	Ports     []SandboxPort `json:"ports"`
 	CreatedAt time.Time     `json:"created_at"`
-	ExpiresAt time.Time     `json:"expires_at"`
+	ExpiresAt *time.Time    `json:"expires_at"` // null = tanpa batas
 	HostID    string        `json:"-"`
 }
 
@@ -131,10 +197,9 @@ func (c Capacity) fits(free Capacity) bool {
 }
 
 // CreateSandbox memesan tempat di host yang paling lengang. Tidak ada antrean: bila tidak muat,
-// permintaan ditolak dengan alasannya.
+// permintaan ditolak dengan alasannya. hours SandboxForever: tanpa batas waktu.
 func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*Sandbox, error) {
-	need, ok := SandboxSizes[size]
-	if !ok || !sandboxName.MatchString(name) || hours < 1 {
+	if !sandboxName.MatchString(name) || (hours < 1 && hours != SandboxForever) {
 		return nil, ErrInvalidValue
 	}
 	var out *Sandbox
@@ -151,9 +216,19 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 		if !cfg.Enabled() {
 			return ErrSandboxOff
 		}
-		if hours > cfg.MaxHours {
+		var admin bool
+		if err := tx.QueryRow(ctx, `SELECT role = 'admin' FROM users WHERE id = $1`, userID).Scan(&admin); err != nil {
+			return err
+		}
+		if hours > cfg.MaxHours || (hours == SandboxForever && !admin) {
 			return ErrInvalidValue
 		}
+		sizes := cfg.SizesFor(admin)
+		pick := slices.IndexFunc(sizes, func(s SandboxSize) bool { return s.Name == size })
+		if pick < 0 {
+			return ErrSandboxSize
+		}
+		need := sizes[pick].Capacity
 		var mine int
 		var used Capacity
 		if err := tx.QueryRow(ctx, `
@@ -196,10 +271,14 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 			} else if waiting {
 				continue
 			}
+			disk, err := pickDisk(ctx, tx, h.ID)
+			if err != nil {
+				return err
+			}
 			row, err := tx.Query(ctx, `
-				INSERT INTO sandboxes AS s (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, expires_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9)) RETURNING `+sandboxCols,
-				newID("sb-"), userID, h.ID, name, h.Image, need.VCPU, need.MemoryMiB, need.DiskGiB, hours)
+				INSERT INTO sandboxes AS s (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, expires_at, disk)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 > 0 THEN now() + make_interval(hours => $9) END, $10) RETURNING `+sandboxCols,
+				newID("sb-"), userID, h.ID, name, h.Image, need.VCPU, need.MemoryMiB, need.DiskGiB, hours, disk)
 			if err != nil {
 				return err
 			}
@@ -256,12 +335,14 @@ func jobWaiting(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (b
 
 // claimSandbox menyerahkan sandbox yang tempatnya sudah dipesan di host ini.
 func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string) (*ClaimedVM, error) {
-	vm := ClaimedVM{Kind: "sandbox", Label: "sandbox", TimeoutMinutes: maxSandboxHours * 60}
+	vm := ClaimedVM{Kind: "sandbox", Label: "sandbox"}
 	err := tx.QueryRow(ctx, `
 		UPDATE sandboxes SET claimed_at = now(), updated_at = now() WHERE id = (
 		  SELECT id FROM sandboxes WHERE host_id = $1 AND status = 'provisioning' AND claimed_at IS NULL
 		  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, image, vcpu, memory_mib, disk_gib`, hostID).Scan(&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB)
+		RETURNING id, image, vcpu, memory_mib, disk_gib, disk,
+		  CASE WHEN expires_at IS NULL THEN $2::int ELSE $3::int END`, hostID, foreverMinutes, maxSandboxHours*60).
+		Scan(&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB, &vm.Disk, &vm.TimeoutMinutes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -402,7 +483,8 @@ type AdminSandbox struct {
 	Status    string    `json:"status"`
 	Ports     int       `json:"ports"`
 	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+
+	ExpiresAt *time.Time `json:"expires_at"` // null = tanpa batas
 }
 
 type SandboxPage struct {

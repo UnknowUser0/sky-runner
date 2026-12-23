@@ -25,6 +25,7 @@ const removeFile = ".remove-at" // isi: waktu hapus (RFC 3339); bertahan lewat r
 type WantedImages struct {
 	BaseImage
 	Wanted []string `json:"wanted"`
+	Disks  []string `json:"disks"` // disk yang dipilih admin; nil = controller belum mengenalnya
 }
 
 // Images melaporkan image di host ini dan mengambil daftar yang dipilih admin.
@@ -50,6 +51,8 @@ type ImageKeeper struct {
 	Dir  string
 	Arch string // GOARCH host
 	Log  *slog.Logger
+	// OnDisks dipanggil dengan disk yang dipilih admin, tiap kali controller menjawab.
+	OnDisks func(ctx context.Context, selected []string)
 
 	// Hanya disentuh goroutine Run.
 	busy   string // image yang sedang diunduh
@@ -125,8 +128,13 @@ func (k *ImageKeeper) Run(ctx context.Context, every time.Duration) {
 		// Tanpa jawaban controller tidak ada yang diunduh atau dihapus.
 		if want, err := k.Ctrl.Images(ctx, k.status()); err != nil {
 			k.Log.Warn("laporan image gagal", "err", err)
-		} else if k.apply(ctx, want, done) {
-			continue // keadaan berubah: laporkan sekarang
+		} else {
+			if want.Disks != nil && k.OnDisks != nil {
+				k.OnDisks(ctx, want.Disks)
+			}
+			if k.apply(ctx, want, done) {
+				continue // keadaan berubah: laporkan sekarang
+			}
 		}
 		select {
 		case <-ctx.Done():

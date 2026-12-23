@@ -47,6 +47,7 @@ type Admin interface {
 	SetHostDraining(ctx context.Context, host string, drain bool) error
 	SetHostUpgrade(ctx context.Context, id string, on bool) error
 	SetHostImages(ctx context.Context, id string, images []string) error
+	SetHostDisks(ctx context.Context, id string, disks []string) error
 	UpdateTenant(ctx context.Context, installation int64, u store.TenantUpdate) error
 
 	UserCount(ctx context.Context) (int, error)
@@ -206,6 +207,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/hosts/{id}/upgrade", c.authed(c.hostUpgrade(true)))
 	mux.Handle("DELETE /api/v1/hosts/{id}/upgrade", c.authed(c.hostUpgrade(false)))
 	mux.Handle("PUT /api/v1/hosts/{id}/images", c.authed(c.hostImages))
+	mux.Handle("PUT /api/v1/hosts/{id}/disks", c.authed(c.hostDisks))
 	mux.Handle("GET /api/v1/jobs", c.authed(c.jobs))
 	mux.Handle("GET /api/v1/jobs/{id}", c.authed(c.job))
 	mux.Handle("GET /api/v1/running", c.authed(c.running(func(*http.Request) int64 { return 0 })))
@@ -738,6 +740,24 @@ func (c *Console) hostImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Log.Info("image host diubah lewat konsol", "host", r.PathValue("id"), "images", in.Images)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// hostDisks mengganti disk yang boleh dipakai VM di host.
+func (c *Console) hostDisks(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Disks []string `json:"disks"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	if err := c.A.SetHostDisks(ctx, r.PathValue("id"), in.Disks); err != nil {
+		c.fail(w, err)
+		return
+	}
+	c.Log.Info("disk host diubah lewat konsol", "host", r.PathValue("id"), "disks", in.Disks)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

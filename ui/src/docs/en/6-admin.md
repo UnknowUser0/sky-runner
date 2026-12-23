@@ -25,6 +25,13 @@ Changes apply to the next job, without a restart.
 
 [Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent and image v0.6.0 or newer.
 
+On the same page, **Sizes and durations** sets the sandbox sizes and duration options. You can add, change, delete, or turn off sizes. Sandboxes that are already running don't change.
+
+Two things are for admins only:
+
+- Admins can still use sizes that are off.
+- When creating a sandbox, admins can pick **No limit**. That sandbox runs until it's deleted and uses quota the whole time. Its contents are still lost if the agent or host restarts, and an agent upgrade on that host waits until the sandbox is deleted.
+
 ## Updating
 
 The [Updates](/dashboard#/settings/updates) page tells you when a new version is out and how to install it. Back up the database before you update.
