@@ -8,6 +8,7 @@
   import Icon from '../../lib/Icon.svelte'
   import Meter from '../../lib/Meter.svelte'
   import Status from '../../lib/Status.svelte'
+  import { flow } from '../../lib/motion.js'
 
   let { st, me, labels, weather } = $props()
   let jobs = $state(null)
@@ -49,7 +50,7 @@
     </section>
   {:else}
     <div class="cols" style="--min: 380px">
-      <section>
+      <section use:flow>
         <div class="sec"><h2>Job terbaru</h2><a href="#/jobs">Lihat semua job</a></div>
         {#if err}<p class="error" role="alert">{err}</p>{/if}
         {#each jobs?.slice(0, 4) ?? [] as j (j.id)}

@@ -1,8 +1,10 @@
 <script>
   // <dialog> bawaan: fokus terkurung, Esc menutup, latar tidak bisa diklik.
+  import { animate } from 'motion'
   import Icon from './Icon.svelte'
+  import { spring } from './motion.js'
   let { title, onclose, width = 560, children } = $props()
-  const open = (el) => el.showModal()
+  const open = (el) => (el.showModal(), void animate(el, { opacity: [0, 1], y: [28, 0], scale: [0.97, 1] }, spring))
 </script>
 
 <dialog use:open style:max-width="{width}px" aria-label={title} oncancel={(e) => (e.preventDefault(), onclose())} onmousedown={(e) => e.target === e.currentTarget && onclose()}>

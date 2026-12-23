@@ -2,7 +2,7 @@
   import { live } from '../lib/live.js'
   import { get, post, api } from '../lib/api.js'
   import { confirmDialog } from '../lib/confirm.svelte.js'
-  import { ago, clock, duration, gib, jobState } from '../lib/format.js'
+  import { ago, clock, duration, gib, jobName, jobState } from '../lib/format.js'
   import { go } from '../lib/router.svelte.js'
   import { hostWeather } from '../lib/weather.js'
   import Head from '../lib/Head.svelte'
@@ -40,11 +40,14 @@
     for (const j of mine.filter((j) => ['running', 'queued'].includes(j.status) && j.vcpu > 0).toSorted((a, b) => b.vcpu - a.vcpu)) {
       if (j.vcpu > left) continue
       left -= j.vcpu
-      out.push({ n: j.vcpu, j })
+      out.push({ key: j.id, n: j.vcpu, j })
     }
-    if (left > 0) out.push({ n: left })
+    if (left > 0) out.push({ key: 'other', n: left })
     return out
   })
+  let picked = $state(null)
+  const sel = $derived(blocks.find((b) => b.key === picked) ?? blocks[0]) // blok yang dipilih bisa hilang saat job selesai
+  const since = (j) => (j.started_at ? 'berjalan ' + duration(j.started_at) : 'VM sedang disiapkan')
   const free = $derived(h ? Math.max(0, h.vcpu - h.used_vcpu) : 0)
 
   async function act(fn) {
@@ -86,14 +89,20 @@
     <section>
       <div class="sec"><h2>Isi host</h2></div>
       <div class="scroll"><div class="slots" style:--n={h.vcpu}>
-        {#each blocks as b}
-          {#if b.j}
-            <a href={'#/jobs/' + b.j.id} style:--w={b.n} aria-label="{b.j.repo}, {b.n} vCPU"><b>{b.j.repo.split('/').at(-1)}</b><span>{b.j.started_at ? duration(b.j.started_at) : 'disiapkan'}</span></a>
-          {:else}<span class="other" style:--w={b.n}><b>VM lain</b><span>{b.n} vCPU</span></span>{/if}
+        {#each blocks as b (b.key)}
+          <button class:other={!b.j} style:--w={b.n} aria-pressed={b === sel} aria-label={b.j ? `${b.j.repo}, ${b.n} vCPU, ${since(b.j)}` : `VM lain, ${b.n} vCPU`} onclick={() => (picked = b.key)} onfocus={() => (picked = b.key)} onpointerenter={(e) => e.pointerType === 'mouse' && (picked = b.key)}>
+            <span class="in"><b>{b.j ? b.j.repo.split('/').at(-1) : 'VM lain'}</b><span>{b.j?.started_at ? duration(b.j.started_at) : b.n + ' vCPU'}</span></span>
+          </button>
         {/each}
         {#each { length: free }}<i></i>{/each}
       </div></div>
-      <p class="soft" style="margin-top: 12px">Lebar blok sesuai jumlah vCPU. Blok pucat masih kosong.</p>
+      {#if sel}
+        <div class="note detail">
+          {#if sel.j}<p><b>{sel.j.repo}</b><small>{jobName(sel.j)}, {sel.n} vCPU, {since(sel.j)}</small></p><a class="btn sm" href={'#/jobs/' + sel.j.id}>Buka job</a>
+          {:else}<p><b>VM lain, {sel.n} vCPU</b><small>VM yang sedang disiapkan atau baru selesai, jadi belum tercatat dengan job.</small></p>{/if}
+        </div>
+      {/if}
+      <p class="soft" style="margin-top: 12px">Lebar blok sesuai jumlah vCPU, blok pucat masih kosong.{blocks.length ? ' Tunjuk atau ketuk sebuah blok untuk rinciannya.' : ''}</p>
     </section>
 
     <div class="cols" style="--min: 360px">
@@ -144,8 +153,14 @@
   .scroll { overflow-x: auto; }
   .slots { min-width: min(calc(var(--n) * 24px), 2400px); display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; padding: 3px; }
   .slots > * { height: 74px; border-radius: 14px; background: var(--track); }
-  .slots a, .other { grid-column: span var(--w); display: grid; align-content: start; padding: 9px 7px; overflow: hidden; background: var(--h2); color: #fff; font-size: 15px; line-height: 1.25; text-decoration: none; white-space: nowrap; }
-  .slots a:hover { background: color-mix(in srgb, var(--h2) 82%, #000); }
-  .other { background: var(--storm); }
-  .slots a > *, .other > * { overflow: hidden; text-overflow: ellipsis; }
+  .slots button { container-type: inline-size; grid-column: span var(--w); padding: 0; border: 0; background: var(--h2); color: #fff; }
+  .slots .other { background: var(--other); }
+  .slots { --other: light-dark(#54627a, #51627a); }
+  .slots [aria-pressed='true'] { box-shadow: inset 0 -8px var(--sun); }
+  .slots button:focus-visible { outline-offset: -3px; outline-color: #fff; }
+  .in { display: none; padding: 0 10px; text-align: left; font-size: 15px; line-height: 1.25; white-space: nowrap; }
+  .in > * { overflow: hidden; text-overflow: ellipsis; }
+  @container (min-width: 84px) { .in { display: grid; } } /* di bawah ini teks pasti terpotong; rinciannya ada di bawah blok */
+  .detail { margin-top: 12px; }
+  .detail small { color: var(--soft); }
 </style>

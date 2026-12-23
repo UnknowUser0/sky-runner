@@ -1,10 +1,13 @@
 <script>
-  import { gibs } from '../../lib/format.js'
+  import { animate } from 'motion'
+  import { size } from '../../lib/format.js'
   import { labelBlock } from '../../lib/weather.js'
   import CopyBtn from '../../lib/CopyBtn.svelte'
   import Empty from '../../lib/Empty.svelte'
   import Head from '../../lib/Head.svelte'
   import Icon from '../../lib/Icon.svelte'
+  import Machine from '../../lib/Machine.svelte'
+  import Pill from '../../lib/Pill.svelte'
 
   let { me, labels } = $props()
   const accounts = $derived(me.installations.filter((t) => !t.suspended))
@@ -13,13 +16,14 @@
     const yes = accounts.filter((t) => !no.some(([n]) => n === t.login)).map((t) => t.login)
     return { ...l, no, yes }
   }))
-  // Balok ukuran: satu kotak per vCPU, diskalakan bila label terbesar lebih dari 16.
-  const top = $derived(Math.max(8, ...labels.map((l) => l.vcpu)))
-  const cells = $derived(Math.min(16, top))
-  // Contoh memakai label terbesar kedua yang bisa dipakai, biasanya ukuran menengah.
-  const usable = $derived(rows.filter((r) => r.yes.length || !accounts.length).toSorted((a, b) => a.vcpu - b.vcpu))
-  const pick = $derived((usable[1] ?? usable[0] ?? labels[0])?.name)
+  // Awalnya terpilih: label terbesar kedua yang bisa dipakai, biasanya ukuran menengah.
+  const sorted = $derived(rows.toSorted((a, b) => a.vcpu - b.vcpu))
+  const usable = $derived(sorted.filter((r) => r.yes.length || !accounts.length))
+  let chosen = $state('')
+  const l = $derived(rows.find((r) => r.name === chosen) ?? usable[1] ?? usable[0] ?? sorted[0])
+  const pick = $derived(l?.name)
   const example = $derived(['jobs:', '  test:', `    runs-on: ${pick}`, '    steps:', '      - uses: actions/checkout@v4', '      - run: npm test'])
+  const flash = (el) => void animate(el, { scale: [1.08, 1] }, { type: 'spring', stiffness: 400, damping: 14 })
 </script>
 
 <div class="body">
@@ -27,28 +31,32 @@
   {#if !labels.length}
     <Empty kind="cloudy" title="Belum ada label" text="Admin belum membuka satu label pun. Hubungi admin Anda." />
   {:else}
-    <section class="cards">
-      {#each rows as l (l.name)}
-        <article class="panel">
-          <h2><code>{l.name}</code></h2>
-          <div>
-            <span class="cells" aria-hidden="true" style:--n={cells}>{#each { length: cells }, i}<i class:on={i < Math.max(1, Math.round((l.vcpu / top) * cells))}></i>{/each}</span>
-            <p class="v">{l.vcpu} vCPU</p>
-            <p>{gibs(l.memory_mib)} RAM, {l.disk_gib} GiB disk</p>
-          </div>
-          <ul>
-            {#if accounts.length && !l.no.length}<li><Icon name="check" />Bisa dipakai di semua akun Anda</li>
-            {:else if l.yes.length}<li><Icon name="check" />Bisa dipakai di {l.yes.join(', ')}</li>{/if}
-            {#each l.no as [login, b]}<li class="no"><Icon name="x" />Tidak bisa di {login}, batasnya {b}</li>{/each}
-          </ul>
-          <CopyBtn value="runs-on: {l.name}" text="Salin baris runs-on" label="Salin runs-on: {l.name}" cls="onfill" />
-        </article>
-      {/each}
+    <section class="pick">
+      <fieldset>
+        <legend class="sr">Label</legend>
+        <Pill dep={[pick, rows]} radius={20} />
+        {#each sorted as r (r.name)}
+          <label data-on={r.name === pick ? '' : undefined}>
+            <input class="sr" type="radio" name="label" value={r.name} checked={r.name === pick} onchange={() => (chosen = r.name)} />
+            <span><code>{r.name}</code><small>{size(r)}</small></span>
+            {#if accounts.length && !r.yes.length}<span class="no"><Icon name="x" />Terlalu besar</span>{/if}
+          </label>
+        {/each}
+      </fieldset>
+      <div class="sky partly machine">
+        <Machine label={l} all={rows} />
+        <ul>
+          {#if accounts.length && !l.no.length}<li><Icon name="check" />Bisa dipakai di semua akun Anda</li>
+          {:else if l.yes.length}<li><Icon name="check" />Bisa dipakai di {l.yes.join(', ')}</li>{/if}
+          {#each l.no as [login, b]}<li><Icon name="x" />Tidak bisa di {login}, batasnya {b}</li>{/each}
+        </ul>
+        {#key pick}<CopyBtn value="runs-on: {pick}" text="Salin baris runs-on" label="Salin runs-on: {pick}" cls="main" />{/key}
+      </div>
     </section>
     <div class="cols" style="--min: 380px">
       <section>
         <div class="sec"><h2>Contoh pemakaian</h2></div>
-        <div class="code"><pre>{#each example as line, i}{#if i === 2}{'    '}<mark>{line.trim()}</mark>{:else}{line}{/if}{'\n'}{/each}</pre><CopyBtn value={example.join('\n')} text="Salin contoh" cls="sm" /></div>
+        <div class="code"><pre>{#each example as line, i}{#if i === 2}{'    '}{#key pick}<mark use:flash>{line.trim()}</mark>{/key}{:else}{line}{/if}{'\n'}{/each}</pre><CopyBtn value={example.join('\n')} text="Salin contoh" cls="sm" /></div>
       </section>
       <section>
         <div class="sec"><h2>Kalau job ditolak</h2></div>
@@ -61,18 +69,21 @@
 </div>
 
 <style>
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px; }
-  article { display: flex; flex-direction: column; gap: 18px; }
-  h2 code { font-size: 20px; letter-spacing: 0; }
-  .cells { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 4px; }
-  .cells i { height: 30px; border-radius: 8px; background: var(--sky); }
-  .cells .on { background: var(--h2); }
-  .v { margin-top: 12px; font-size: 27px; font-weight: 700; letter-spacing: -0.02em; }
-  ul { display: grid; gap: 6px; font-size: 16px; }
+  .pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+  fieldset { position: relative; isolation: isolate; --pill: var(--sky); }
+  label { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 76px; padding: 12px 20px; border-radius: 20px; cursor: pointer; }
+  label:hover code { text-decoration: underline; }
+  label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: -3px; }
+  label code { font-size: 19px; }
+  label small { color: var(--soft); }
+  label[data-on] small { color: var(--ink); }
+  .no { display: flex; align-items: center; gap: 6px; color: var(--warn); font-weight: 600; font-size: 16px; }
+  label[data-on] .no { color: var(--ink); }
+  .machine { padding: 28px; border-radius: 28px; }
+  ul { display: grid; gap: 6px; margin: 20px 0; }
   li { display: flex; gap: 8px; }
   li :global(svg) { margin-top: 2px; }
-  .no { color: var(--warn); }
-  article :global(.btn) { margin-top: auto; background: var(--bg); }
   .tr { --cols: minmax(0, 1fr); }
-  mark { background: #ffd257; color: #10304f; border-radius: 6px; padding: 2px 6px; margin-left: -6px; }
+  mark { display: inline-block; background: #ffd257; color: #10304f; border-radius: 6px; padding: 0 6px; margin-left: -6px; transform-origin: 0 50%; }
+  @container main (max-width: 760px) { .pick { grid-template-columns: minmax(0, 1fr); gap: 20px; } .machine { padding: 20px; } }
 </style>

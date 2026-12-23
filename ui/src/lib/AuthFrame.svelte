@@ -11,7 +11,7 @@
 <div class="auth">
   <div class="sky {weather}">
     <span class="brand"><Logo size={46} />sky-runner</span>
-    <span class="icon"><Weather kind={isDark() && weather !== 'storm' ? 'moon' : weather} width={210} onsky /></span>
+    <span class="icon"><Weather kind={isDark() && weather !== 'storm' ? 'moon' : weather} width={210} onsky alive /></span>
     <div class="hills"><Hills load={hills} max={70} /></div>
   </div>
   <main><div>

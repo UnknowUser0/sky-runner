@@ -61,7 +61,7 @@ small { display: block; font-size: 16px; }
 .error { color: var(--bad); font-weight: 600; }
 
 /* Halaman */
-.body { max-width: 1240px; padding: 40px 48px 56px; display: flex; flex-direction: column; gap: 36px; }
+.body { padding: 40px 48px 56px; display: flex; flex-direction: column; gap: 36px; }
 .narrow { max-width: 720px; }
 .stack { display: grid; gap: 20px; }
 .sec { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }

@@ -1,13 +1,14 @@
 <script>
   import { live as watch } from '../lib/live.js'
   import { get } from '../lib/api.js'
-  import { ago, duration, jobState, time } from '../lib/format.js'
+  import { duration, jobState, time } from '../lib/format.js'
   import { href } from '../lib/router.svelte.js'
-  import { hostWeather } from '../lib/weather.js'
+  import { flow } from '../lib/motion.js'
   import Hero from '../lib/Hero.svelte'
   import Icon from '../lib/Icon.svelte'
   import Status from '../lib/Status.svelte'
-  import Weather from '../lib/Weather.svelte'
+  import HostSky from '../lib/HostSky.svelte'
+  import Num from '../lib/Num.svelte'
   import Chart from '../lib/Chart.svelte'
 
   let { st, fleet, weather } = $props()
@@ -39,10 +40,16 @@
   })
   const rate = $derived(stats && stats.totals.jobs ? Math.round(((stats.totals.jobs - stats.totals.failed) * 100) / stats.totals.jobs) : null)
   const dec = (n) => n.toFixed(1).replace('.', ',')
+  const sec = (n) => dec(n) + ' dtk'
+  // Warna selalu ditemani nama di legenda.
+  const JOBS = [['succeeded', 'Berhasil', '--run'], ['failed', 'Gagal', '--bad'], ['rejected', 'Ditolak', '--storm'], ['other', 'Belum selesai', '--sun']].map(([key, name, c]) => ({ key, name, color: `var(${c})` }))
+  const BOOT = [{ key: 'boot_sec', name: 'Boot rata-rata', color: 'var(--run)' }]
+  let at = $state(null) // waktu yang ditunjuk, sama untuk kedua grafik
+  let hour = $state(null) // titik bukit yang ditunjuk
   const kpis = $derived(stats && [
-    ['Job', stats.totals.jobs], ['Berhasil', rate === null ? '-' : rate + '%'], ['Ditolak', stats.totals.rejected],
-    ['Waktu VM', stats.totals.minutes >= 120 ? Math.round(stats.totals.minutes / 60) + ' jam' : Math.round(stats.totals.minutes) + ' mnt'],
-    ['Boot rata-rata', stats.totals.avg_boot_sec ? dec(stats.totals.avg_boot_sec) + ' dtk' : '-'], ['Tunggu VM', stats.totals.avg_wait_sec ? dec(stats.totals.avg_wait_sec) + ' dtk' : '-'],
+    ['Job', stats.totals.jobs], ['Berhasil', rate, (n) => Math.round(n) + '%'], ['Ditolak', stats.totals.rejected],
+    stats.totals.minutes >= 120 ? ['Waktu VM', stats.totals.minutes / 60, (n) => Math.round(n) + ' jam'] : ['Waktu VM', stats.totals.minutes, (n) => Math.round(n) + ' mnt'],
+    ['Boot rata-rata', stats.totals.avg_boot_sec || null, sec], ['Tunggu VM', stats.totals.avg_wait_sec || null, sec],
   ])
 
   const hosts = $derived((fleet.hosts ?? []).filter((h) => h.status !== 'revoked'))
@@ -71,13 +78,12 @@
 </script>
 
 {#if weather}
-  <Hero {weather} load={load24} max={cap}>
+  <Hero {weather} load={load24} max={cap} now={hosts.reduce((n, h) => n + h.used_vcpu, 0)} bind:at={hour}>
     {#if peak.v}
-      <span class="tag peak" style:left="clamp(80px, {peak.x}%, calc(100% - 200px))">Puncak {peak.v} vCPU</span>
-      <span class="tag now">Sekarang {hosts.reduce((n, h) => n + h.used_vcpu, 0)}</span>
+      {#if hour === null && peak.x < 80}<span class="peak" aria-hidden="true" style:left="max(80px, {peak.x}%)">Puncak {peak.v} vCPU</span>{/if}
       <span class="sr">vCPU terpakai 24 jam terakhir. Puncak {peak.v} vCPU pukul {time(peak.t)}.</span>
     {/if}
-    {#each ticks as t}<span class="tick" aria-hidden="true" style:left="{t.x}%">{t.h}</span>{/each}
+    {#each ticks as t}<span class="tick" aria-hidden="true" style:left="clamp(28px, {t.x}%, calc(100% - 28px))">{t.h}</span>{/each}
   </Hero>
 {/if}
 
@@ -107,12 +113,12 @@
   {/each}
 
   <div class="cols" style="--min: 380px">
-    <section>
+    <section use:flow>
       <div class="sec"><h2>Sedang berjalan</h2>{#if running.length > 5}<a href={href('/jobs', { status: 'running' })}>Lihat {running.length} job</a>{:else}<a href="#/jobs">Semua job</a>{/if}</div>
       {#each running.slice(0, 5) as j (j.id)}{@render jobRow(j)}{:else}<p class="soft">Tidak ada job yang berjalan. Job muncul di sini begitu workflow memakai label sky-runner.</p>{/each}
     </section>
     <div class="stack" style="gap: 32px; align-content: start">
-      <section>
+      <section use:flow>
         <div class="sec"><h2>Menunggu VM</h2></div>
         {#each queued.slice(0, 4) as j (j.id)}{@render jobRow(j)}{:else}<p class="soft">Tidak ada antrean.</p>{/each}
       </section>
@@ -129,13 +135,7 @@
     <div class="sec"><h2>Keadaan tiap host</h2><a class="btn" href={href('/hosts', { add: 1 })}><Icon name="plus" />Tambah host</a></div>
     <div class="hosts">
       {#each hosts as h (h.id)}
-        {@const w = hostWeather(h)}
-        <a href={'#/hosts/' + h.id}>
-          <Weather kind={w.kind} width={84} />
-          <span class="big" class:error={h.status === 'unhealthy'}>{w.text}</span>
-          <b>{h.name}</b>
-          <span class="soft">{h.status === 'unhealthy' ? 'Kabar terakhir ' + ago(h.last_heartbeat) : `${h.used_vcpu} dari ${h.vcpu} vCPU, ${h.active_vms} VM`}</span>
-        </a>
+        <HostSky {h} />
       {:else}{#if fleet.hosts}<p class="soft">Belum ada host.</p>{/if}{/each}
     </div>
   </section>
@@ -148,10 +148,10 @@
       </div>
     </div>
     {#if stats}
-      <dl class="kpis">{#each kpis as [k, v]}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}</dl>
+      <dl class="kpis">{#each kpis as [k, v, fmt] (k)}<div><dt>{k}</dt><dd>{#if v === null}-{:else}<Num value={v} {fmt} />{/if}</dd></div>{/each}</dl>
       <div class="cols">
-        <figure><figcaption><b>{{ 3600: 'Job per jam', 21600: 'Job per 6 jam', 86400: 'Job per hari' }[stats.step_sec]}</b></figcaption><Chart kind="jobs" data={stats.jobs} step={stats.step_sec} label="Grafik batang jumlah job menurut hasil: {stats.totals.jobs} job, {stats.totals.failed} gagal, {stats.totals.rejected} ditolak" /></figure>
-        <figure><figcaption><b>Waktu boot VM</b></figcaption><Chart kind="boot" data={stats.vms} step={stats.step_sec} label="Grafik garis waktu boot, rata-rata {dec(stats.totals.avg_boot_sec)} detik" /></figure>
+        <figure><figcaption><b>{{ 3600: 'Job per jam', 21600: 'Job per 6 jam', 86400: 'Job per hari' }[stats.step_sec]}</b></figcaption><Chart series={JOBS} data={stats.jobs} step={stats.step_sec} bind:at label="Grafik batang jumlah job menurut hasil: {stats.totals.jobs} job, {stats.totals.failed} gagal, {stats.totals.rejected} ditolak" /></figure>
+        <figure><figcaption><b>Waktu boot VM</b></figcaption><Chart series={BOOT} line fmt={sec} data={stats.vms} step={stats.step_sec} bind:at label="Grafik garis waktu boot, rata-rata {dec(stats.totals.avg_boot_sec)} detik" /></figure>
         {@render rank('Tenant tersibuk', top(stats.top_tenants, 'login'))}
         {@render rank('Repo tersibuk', top(stats.top_repos, 'repo'))}
       </div>
@@ -160,16 +160,10 @@
 </div>
 
 <style>
-  .tag { position: absolute; padding: 4px 14px; border-radius: 99px; background: var(--pill); font-size: 16px; font-weight: 600; white-space: nowrap; }
-  .peak { top: 4px; transform: translateX(-50%); }
-  .now { right: 16px; top: 52px; background: var(--btn); color: var(--btn-t); }
+  .peak { position: absolute; top: 4px; transform: translateX(-50%); padding: 4px 14px; border-radius: 99px; background: var(--pill); font-size: 16px; font-weight: 600; white-space: nowrap; }
   .tick { position: absolute; bottom: 6px; transform: translateX(-50%); color: #fff; font-size: 16px; font-weight: 600; }
-  .hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 28px; }
-  .hosts a { display: grid; justify-items: start; align-content: start; text-decoration: none; }
-  .hosts a:hover b { text-decoration: underline; }
-  .hosts :global(svg) { margin-left: -6px; }
-  .big { margin-top: 8px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 20px; margin-bottom: 32px; padding: 22px 26px; border-radius: 24px; background: var(--fill); }
+  .hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 20px; margin-bottom: 32px; padding: 22px 26px; border-radius: 24px; background: var(--fill); }
   .kpis dt { color: var(--soft); font-size: 16px; }
   .kpis dd { font-size: 27px; font-weight: 700; letter-spacing: -0.02em; }
   figcaption { margin-bottom: 10px; }
@@ -177,5 +171,5 @@
   .rank > b { text-align: right; }
   .bar { height: 12px; border-radius: 99px; background: var(--track); }
   .bar i { display: block; height: 100%; border-radius: 99px; background: var(--run); }
-  @container main (max-width: 760px) { .peak { display: none; } .now { top: auto; bottom: 34px; } }
+  @container main (max-width: 760px) { .peak { display: none; } }
 </style>

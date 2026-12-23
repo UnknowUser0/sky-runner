@@ -1,6 +1,6 @@
 <script>
   import { get, api } from '../lib/api.js'
-  import { LIMITS } from '../lib/limits.js'
+  import { LIMITS, fromUnit, toUnit } from '../lib/limits.js'
   import Head from '../lib/Head.svelte'
   import Status from '../lib/Status.svelte'
 
@@ -23,7 +23,7 @@
     err = ok = ''
     busy = true
     try {
-      const body = Object.fromEntries(Object.entries(limits).map(([k, l]) => [k, { enabled: !!l.enabled, value: Number(l.value) || 0 }]))
+      const body = Object.fromEntries(Object.entries(limits).map(([k, l]) => [k, { enabled: !!l.enabled, value: Math.round(Number(l.value) || 0) }]))
       limits = (await api('PUT', '/limits', { limits: body })).limits
       ok = 'Limit disimpan. Berlaku untuk job berikutnya.'
     } catch (x) {
@@ -39,10 +39,10 @@
   {#if limits}
     <form class="stack" onsubmit={save}>
       <div>
-        {#each LIMITS as [key, label, unit, hint]}
+        {#each LIMITS as [key, label, unit, hint, div]}
           <div class="tr fold" style="--cols: minmax(260px, 1fr) 150px 70px 135px">
             <span class="full"><label class="check"><input type="checkbox" bind:checked={limits[key].enabled} /><span>{label}<small>{hint}</small></span></label></span>
-            <span style="flex: 0 1 150px"><input class="input" type="number" min="1" bind:value={limits[key].value} disabled={!limits[key].enabled} required={limits[key].enabled} aria-label="{label} ({unit})" /></span>
+            <span style="flex: 0 1 150px"><input class="input" type="number" min={div ? 0.5 : 1} step={div ? 'any' : 1} bind:value={() => toUnit(limits[key].value, div), (v) => (limits[key].value = fromUnit(v, div))} disabled={!limits[key].enabled} required={limits[key].enabled} aria-label="{label} ({unit})" /></span>
             <span class="soft">{unit}</span>
             {#if limits[key].enabled}<Status kind="ok" label="Aktif" />{:else}<Status kind="off" label="Tanpa batas" />{/if}
           </div>

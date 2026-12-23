@@ -1,6 +1,7 @@
 <script>
   // Batang pemakaian. max 0 = tanpa batas.
   import Icon from './Icon.svelte'
+  import { slide } from './motion.js'
   let { used, max, unit = '', label = '' } = $props()
   const pct = $derived(max ? Math.min(100, (used / max) * 100) : 0)
 </script>
@@ -9,7 +10,7 @@
   {#if label}<span class="soft">{label}</span>{/if}
   {#if max}
     <span>{used} dari {max}{unit && ' ' + unit}</span>
-    <span class="bar"><i style:width="{pct}%" class:hot={pct >= 90}></i></span>
+    <span class="bar"><i use:slide={{ width: pct + '%' }} class:hot={pct >= 90}></i></span>
   {:else}
     <span class="inf">{used}{unit && ' ' + unit}, tanpa batas <Icon name="inf" /></span>
   {/if}

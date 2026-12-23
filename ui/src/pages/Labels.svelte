@@ -2,6 +2,7 @@
   import { live } from '../lib/live.js'
   import { get, api } from '../lib/api.js'
   import { gibs } from '../lib/format.js'
+  import { fromUnit, toUnit } from '../lib/limits.js'
   import Head from '../lib/Head.svelte'
   import Icon from '../lib/Icon.svelte'
   import Status from '../lib/Status.svelte'
@@ -33,7 +34,7 @@
     e.preventDefault()
     formErr = ''
     busy = true
-    const body = { name: f.name.trim(), vcpu: +f.vcpu, memory_mib: +f.memory_mib, disk_gib: +f.disk_gib, enabled: f.enabled }
+    const body = { name: f.name.trim(), vcpu: +f.vcpu, memory_mib: Math.round(+f.memory_mib), disk_gib: +f.disk_gib, enabled: f.enabled }
     try {
       await (f.old ? api('PUT', '/labels/' + encodeURIComponent(f.old), body) : api('POST', '/labels', body))
       f = null
@@ -95,7 +96,7 @@
       <label class="field">Nama<input class="input mono" bind:value={f.name} required pattern="sky-runner[a-z0-9\-]*" maxlength="64" autocomplete="off" /><span class="hint">Diawali sky-runner, huruf kecil.{f.old ? ' Kalau nama diganti, workflow yang memakai nama lama akan ditolak.' : ''}</span></label>
       <div class="cols" style="--min: 130px; gap: 16px">
         <label class="field">vCPU<input class="input" type="number" min="1" max="64" bind:value={f.vcpu} required /></label>
-        <label class="field">RAM (MiB)<input class="input" type="number" min="512" step="256" bind:value={f.memory_mib} required /></label>
+        <label class="field">RAM (GiB)<input class="input" type="number" min="0.5" step="0.25" bind:value={() => toUnit(f.memory_mib, 1024), (v) => (f.memory_mib = fromUnit(v, 1024))} required /></label>
         <label class="field">Disk (GiB)<input class="input" type="number" min="5" bind:value={f.disk_gib} required /></label>
       </div>
       {#if formErr}<p class="error" role="alert">{formErr}</p>{/if}
