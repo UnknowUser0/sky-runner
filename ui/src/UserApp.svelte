@@ -17,6 +17,8 @@
   import Labels from './pages/user/Labels.svelte'
   import Repo from './pages/user/Repo.svelte'
   import Repos from './pages/user/Repos.svelte'
+  import Cli from './pages/user/Cli.svelte'
+  import Sandboxes from './pages/user/Sandboxes.svelte'
   import Log from './pages/Log.svelte'
   import { tr } from './lib/i18n.js'
 
@@ -53,13 +55,14 @@
     me?.installations.length
       ? { label: tr('Repo'), icon: 'repo', items: [{ key: 'repos', label: tr('Semua akun'), short: tr('Repo'), icon: 'repo' }, ...me.installations.map((t) => ({ key: 'repos/' + t.installation_id, label: t.login }))] }
       : { key: 'repos', label: tr('Repo'), icon: 'repo' },
+    { key: 'sandboxes', label: 'Sandbox', icon: 'term' },
   ])
   const space = $derived({ name: admin ? tr('Workspace pengguna') : tr('Workspace saya'), items: spaces(admin ? 'user' : null, setWs) })
   // Notifikasi admin menautkan ke halaman workspace admin.
-  const opennote = (e, n) => admin && (e.preventDefault(), setWs('admin', n.link))
+  const opennote = (e, n) => admin && !n.kind.startsWith('sandbox_') && (e.preventDefault(), setWs('admin', n.link))
 </script>
 
-<Frame {nav} {space} {opennote} tabs={['', 'jobs', 'labels', 'repos']} onlogout={logout}
+<Frame {nav} {space} {opennote} tabs={['', 'jobs', 'repos', 'sandboxes']} onlogout={logout}
   account={{ name: st.user.github_login ? '@' + st.user.github_login : st.user.email, href: '#/account', avatar: st.user.avatar }}>
   {#if err}<div class="body" style="padding-bottom: 0"><p class="error" role="alert">{err}</p></div>{/if}
   {#if section === '' && me}<Home {st} {me} {labels} {state} />
@@ -68,6 +71,8 @@
   {:else if section === 'labels' && me}<Labels {me} {labels} />
   {:else if section === 'repos' && me && id}{#key id}<Repo {id} {me} reload={load} />{/key}
   {:else if section === 'repos' && me}<Repos {st} {me} />
+  {:else if section === 'sandboxes'}<Sandboxes {id} />
+  {:else if section === 'cli' && id}<Cli code={id} />
   {:else if section === 'logs' && id}<Log {id} />
   {:else if section === 'notifications'}<Notes {admin} />
   {:else if ['account', 'settings'].includes(section)}<div class="body"><Head title={tr('Akun saya')} /><Account {st} onlogout={logout} user /></div>

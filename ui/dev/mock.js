@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 // API palsu untuk `bun run dev`: mengisi UI dengan data armada contoh tanpa
 // controller/Postgres. Hanya dipakai saat pengembangan, tidak ikut build produksi.
 const min = (n) => new Date(Date.now() - n * 60_000).toISOString()
@@ -147,6 +148,29 @@ const logOf = (j) => {
 }
 const vmsFor = (j) => j.vm_id ? [{ id: j.vm_id, host: j.host, status: j.status === 'running' ? 'running' : 'destroyed', failure_reason: j.status === 'failed' ? 'job timeout' : '', created_at: j.queued_at, booted_at: j.started_at, started_at: j.started_at, stopped_at: j.completed_at }] : []
 
+const boxes = [
+  { id: 'sb-abcdefgh23456777', name: 'coba-1', owner: 'octo@contoh.com', host_id: 'h-q7k2m9x4', host: 'kvm-sg-01', image: 'linux-x64', vcpu: 2, memory_mib: 4096, disk_gib: 20, status: 'running', ports: [{ port: 3000, url: 'https://contoh-kata-acak-saja.trycloudflare.com' }], created_at: min(95), expires_at: min(-145) },
+  { id: 'sb-lain', name: 'belajar-k8s', owner: 'sari@contoh.com', host_id: 'h-b3n8t1v6', host: 'kvm-sg-02', image: 'linux-arm64', vcpu: 4, memory_mib: 8192, disk_gib: 40, status: 'running', ports: [], created_at: min(600), expires_at: min(-9) },
+  { id: 'sb-baru', name: 'uji-nginx', owner: 'orang-dengan-email-panjang@contoh.com', host_id: 'h-q7k2m9x4', host: 'kvm-sg-01', image: 'linux-x64', vcpu: 1, memory_mib: 2048, disk_gib: 10, status: 'booting', ports: [], created_at: min(0), expires_at: min(-60) },
+]
+const boxSet = { vcpu: 16, memory_mib: 32768, disk_gib: 200, per_user: 2, max_hours: 24 }
+const boxSizes = { small: { vcpu: 1, memory_mib: 2048, disk_gib: 10 }, medium: { vcpu: 2, memory_mib: 4096, disk_gib: 20 }, large: { vcpu: 4, memory_mib: 8192, disk_gib: 40 } }
+const devices = [{ id: 1, device: 'laptop-kantor', created_at: min(9000), last_used_at: min(33), expires_at: min(-30000) }]
+// Terminal palsu: menampilkan prompt dan mengulang ketikan. Bingkai pendek saja, cukup untuk melihat tampilannya.
+function fakeShell(req, socket) {
+  if (!req.url.endsWith('/terminal')) return
+  const key = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`)
+  const say = (s) => { const b = Buffer.from(s); socket.write(Buffer.concat([b.length < 126 ? Buffer.from([0x82, b.length]) : Buffer.from([0x82, 126, b.length >> 8, b.length & 255]), b])) }
+  const ps = '\x1b[1;32mrunner@sandbox\x1b[0m:\x1b[1;34m~\x1b[0m$ '
+  say(ps + 'docker run -d -p 3000:80 nginx\r\nUnable to find image \'nginx:latest\' locally\r\n\x1b[33mlatest: Pulling from library/nginx\x1b[0m\r\n4f1c0c7a1d6e\r\n' + ps)
+  socket.on('error', () => {}).on('data', (b) => {
+    if ((b[0] & 15) === 8) return socket.end()
+    const n = b[1] & 127, mask = b.subarray(2, 6), d = Buffer.from(b.subarray(6, 6 + n).map((x, i) => x ^ mask[i % 4]))
+    if (n < 126 && d[0] === 100) say(d.subarray(3).toString().replace(/\r/g, '\r\n' + ps).replace(/\x7f/g, '\b \b'))
+  })
+}
+
 export function mockApi(opts = {}) {
   let authed = opts.initial !== 'login'
   let role = ['user', 'baru'].includes(opts.initial) ? 'user' : 'admin'
@@ -157,6 +181,7 @@ export function mockApi(opts = {}) {
   return {
     name: 'sky-mock-api',
     configureServer(server) {
+      server.httpServer?.on('upgrade', fakeShell)
       server.middlewares.use(async (req, res, next) => {
         if (!req.url.startsWith('/api/v1')) return next()
         const url = new URL(req.url, 'http://x')
@@ -166,7 +191,7 @@ export function mockApi(opts = {}) {
         const m = req.method
         const many = (req.headers.referer ?? '').match(/\?banyak(?:=(\d+))?/)
         await new Promise((r) => setTimeout(r, 120))
-        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, open_signup: openSignup, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, open_signup: openSignup, github_signin: openSignup, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
         if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
@@ -201,6 +226,18 @@ export function mockApi(opts = {}) {
         if (p === '/stats') return send(res, 200, stats(url.searchParams.get('range') || '24h'))
         if (p === '/limits' && m === 'GET') return send(res, 200, { limits: glob, keys: Object.keys(glob) })
         if (p === '/limits' && m === 'PUT') { Object.assign(glob, JSON.parse(body || '{}').limits); for (const t of tenants) sync(t); return send(res, 200, { limits: glob, keys: Object.keys(glob) }) }
+        if (p === '/sandboxes' && m === 'GET') { const u = (k) => boxes.reduce((n, b) => n + b[k], 0); return send(res, 200, { ...pageOf((many ? Array.from({ length: +(many[1] ?? 40) }, (_, i) => ({ ...boxes[i % 3], id: 'sb-' + i, name: 'coba-' + i })) : boxes).filter((b) => has(q, b.name, b.owner, b.host)).map((b) => ({ ...b, ports: b.ports.length })), at, boxes.length), settings: boxSet, used: { vcpu: u('vcpu'), memory_mib: u('memory_mib'), disk_gib: u('disk_gib') }, capacity: { vcpu: 88, memory_mib: 360448, disk_gib: 5000 }, ready_hosts: 2, hosts: 4 }) }
+        if (p === '/sandboxes/settings') return send(res, 200, Object.assign(boxSet, JSON.parse(body || '{}')))
+        if (p === '/me/sandboxes' && m === 'GET') return send(res, 200, { items: boxes.filter((b) => b.owner === 'octo@contoh.com'), enabled: !!boxSet.vcpu, per_user: boxSet.per_user, max_hours: boxSet.max_hours, max_ports: 3, sizes: boxSizes })
+        if (p === '/me/sandboxes') { const b = JSON.parse(body || '{}'); if (boxes.some((x) => x.name === b.name)) return send(res, 409, { error: 'Nama ini sudah dipakai sandbox Anda yang lain.' }); const x = { ...boxes[0], ...boxSizes[b.size], id: 'sb-' + Date.now().toString(36), name: b.name, status: 'booting', ports: [], created_at: min(0), expires_at: min(-60 * b.hours) }; boxes.unshift(x); setTimeout(() => (x.status = 'running'), 3000); return send(res, 201, x) }
+        if (/^\/(me\/)?sandboxes\/./.test(p)) { const [, id, act, port] = p.match(/sandboxes\/([^/]+)\/?(\w*)\/?(\d*)/), b = boxes.find((x) => x.id === id); if (!b) return send(res, 404, { error: 'tidak ditemukan' })
+          if (act === 'extend') b.expires_at = new Date(Math.min(+new Date(b.expires_at) + JSON.parse(body).hours * 3600e3, +new Date(b.created_at) + boxSet.max_hours * 3600e3)).toISOString()
+          else if (act === 'ports') { await new Promise((r) => setTimeout(r, 1200)); if (m === 'POST' && port === '7777') return send(res, 409, { error: 'Cloudflare tidak menjawab. Coba lagi sebentar lagi.' }); b.ports = m === 'DELETE' ? b.ports.filter((x) => x.port !== +port) : [...b.ports, { port: +port, url: `https://alamat-acak-port-${port}.trycloudflare.com` }] }
+          else boxes.splice(boxes.indexOf(b), 1)
+          return send(res, 200, { ok: true }) }
+        if (p === '/me/cli') return send(res, 200, { items: devices })
+        if (p.startsWith('/me/cli/login/')) return p.endsWith('/HABIS') ? send(res, 404, { error: 'tidak ditemukan' }) : send(res, 200, { device: 'laptop-kantor' })
+        if (p.startsWith('/me/cli/')) { devices.length = 0; return send(res, 200, { ok: true }) }
         if (p === '/labels' && m === 'GET') return send(res, 200, labelRows)
         if (p === '/labels' && m === 'POST') { const b = JSON.parse(body || '{}'); if (labelRows.some((r) => r.name === b.name)) return send(res, 409, { error: `label "${b.name}" sudah ada` }); labelRows.push(b); return send(res, 201, { ok: true }) }
         if (p.startsWith('/labels/')) { const i = labelRows.findIndex((r) => r.name === decodeURIComponent(p.slice(8))); if (m === 'DELETE') { if (labelRows.length < 2) return send(res, 409, { error: 'harus tersisa minimal satu label' }); labelRows.splice(i, 1) } else labelRows[i] = JSON.parse(body || '{}'); return send(res, 200, { ok: true }) }

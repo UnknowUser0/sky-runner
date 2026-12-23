@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/hoststats"
+	"github.com/coder/websocket"
 )
 
 // Capacity dan Job mencerminkan tipe JSON API controller (internal/store).
@@ -23,6 +25,7 @@ type Capacity struct {
 }
 
 type Job struct {
+	Kind           string `json:"kind"` // "sandbox", atau kosong untuk job GitHub
 	ID             string `json:"id"`
 	Label          string `json:"label"`
 	VCPU           int    `json:"vcpu"`
@@ -104,6 +107,12 @@ func (c *HTTPClient) post(ctx context.Context, path string, in, out any) (int, e
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+// Dial membuka WebSocket ke controller untuk relay sandbox.
+func (c *HTTPClient) Dial(ctx context.Context, path string) (*websocket.Conn, error) {
+	ws, _, err := websocket.Dial(ctx, c.BaseURL+path, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Token}}})
+	return ws, err
 }
 
 // Register menukar join token dengan identitas host (dipakai `sky-agent register`).

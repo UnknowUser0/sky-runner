@@ -49,6 +49,18 @@ func TestConfigureAndStart(t *testing.T) {
 	if bodies["/machine-config"]["vcpu_count"] != float64(2) || bodies["/network-interfaces/eth0"]["host_dev_name"] != "tap0" {
 		t.Fatalf("config salah: %v", bodies)
 	}
+	if _, ok := bodies["/network-interfaces/eth0"]["tx_rate_limiter"]; ok {
+		t.Fatal("jaringan job tidak dibatasi")
+	}
+	if err := newFCAPI(sock).configureAndStart(context.Background(), bootConfig{CID: 3, Sandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"rx_rate_limiter", "tx_rate_limiter"} {
+		l, _ := bodies["/network-interfaces/eth0"][k].(map[string]any)
+		if b, _ := l["bandwidth"].(map[string]any); b["size"] != float64(12_500_000) || b["refill_time"] != float64(1000) {
+			t.Fatalf("%s = %v", k, l)
+		}
+	}
 	paths = nil
 	if err := newFCAPI(sock).configureAndStart(context.Background(), bootConfig{CID: 0}); err == nil {
 		t.Fatal("error dari Firecracker harus diteruskan")

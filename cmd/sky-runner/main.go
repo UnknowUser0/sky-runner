@@ -27,6 +27,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/mailer"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
+	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/update"
@@ -215,7 +216,8 @@ func serve() error {
 	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
 	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version, skyrunner.ImageVersion)
 	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
-	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	hub := relay.NewHub(log)
+	(&agentapi.API{Relay: hub, Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// Skrip pemasang host agent (publik, tanpa secret) untuk perintah sekali jalan dari konsol.
 	mux.Handle("GET /install/{name}", &agentapi.Installer{Files: skyrunner.InstallFiles, Names: skyrunner.InstallNames})
 	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
@@ -228,7 +230,7 @@ func serve() error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
-	(&web.Console{A: st, GH: ghc, Cache: ca, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+	(&web.Console{Relay: hub, A: st, GH: ghc, Cache: ca, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
 		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
 		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)

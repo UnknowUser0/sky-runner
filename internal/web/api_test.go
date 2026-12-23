@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/db"
@@ -96,7 +97,7 @@ func newConsole(t *testing.T) (*httptest.Server, *fakeGH, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ca.Close() })
-	c := &Console{A: st, GH: gh, Version: "test", AgentVersion: "v9", Cache: ca, Log: log,
+	c := &Console{Relay: &fakeVM{}, recheck: 50 * time.Millisecond, A: st, GH: gh, Version: "test", AgentVersion: "v9", Cache: ca, Log: log,
 		OAuth: &github.OAuth{WebURL: fake.URL, APIURL: fake.URL, APIVersion: "test"},
 		dist:  fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
 	mux := http.NewServeMux()

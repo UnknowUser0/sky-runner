@@ -53,6 +53,14 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - **Host milik tenant (BYO) belum ada.** Butuh token host yang terikat tenant dan filter claim per tenant (ADR-0006).
 - **Tidak ada penagihan.** Kuota per tenant diatur operator lewat CLI/konsol. Bila pendaftaran dibuka, satu orang bisa memakai beberapa akun GitHub untuk mendapat kuota lebih.
 
+## Sandbox
+
+- **Isinya tidak pernah disimpan.** Tidak ada snapshot, jeda, atau disk permanen. Restart atau upgrade agent menghentikannya seketika.
+- **Port HTTP memakai quick tunnel Cloudflare**: tanpa jaminan ketersediaan, alamat acak, dan paling banyak 200 permintaan bersamaan. Server-Sent Events tidak didukung di sana. Domain sendiri belum ada.
+- **Sesi berada di memori controller.** Restart controller memutus terminal dan SSH; shell di VM tetap hidup dan terminal menyambung lagi.
+- **Tidak ada antrean.** Bila jatah atau host penuh, pembuatan ditolak. Jatah bukan cadangan, jadi job yang ramai bisa menghabiskan tempatnya.
+- **`sky-sandbox-cli` hanya berbahasa Indonesia** dan tidak memperbarui dirinya sendiri.
+
 ## Operasional
 
 - **Restart agent menghentikan semua VM di host itu.** VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
@@ -74,6 +82,7 @@ Ringkasan; detail di [security-model.md](security-model.md).
 
 ## Belum teruji (per tahap 7)
 
+- Sandbox: port HTTP lewat Cloudflare dari ujung ke ujung, host ARM64, dan reverse proxy sungguhan. Terminal, SSH, penerusan port, Docker, jaringan, restart controller, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
 - Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
 - `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image dibangun CI rilis. Integration test (termasuk penempatan dan kapasitas antar-host di `internal/agentapi`) dijalankan di Postgres 16 secara lokal; CI memakai Postgres 18.
 - Penempatan dengan lebih dari satu host nyata dan beberapa VM bersamaan di KVM nyata hanya diuji dengan agent/hypervisor tiruan, belum di mesin KVM (test/e2e).

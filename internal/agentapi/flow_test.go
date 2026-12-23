@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -392,6 +393,12 @@ func (r *rtStub) Exited(id string) <-chan struct{} {
 	defer r.unlock()
 	return r.exits[id]
 }
+func (r *rtStub) Dial(context.Context, string, int) (net.Conn, error) {
+	a, b := net.Pipe()
+	go func() { _, _ = io.Copy(b, b) }()
+	return a, nil
+}
+
 func (r *rtStub) Destroy(string) error { return nil }
 
 // Agent asli (internal/agent, HTTPClient) melawan controller asli (API + Postgres).

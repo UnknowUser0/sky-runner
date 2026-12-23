@@ -65,6 +65,8 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 | `vm_requests` | id internal | **Permintaan kapasitas**: satu per job `queued` yang lolos validasi. Inilah antrean yang di-claim agent |
 | `vms` | id internal (dipakai juga sebagai nama runner) | Satu microVM. Terhubung ke `vm_requests`, dan ke `jobs` setelah runner mengambil job |
 | `hosts` | id internal | Host agent terdaftar: kapasitas vCPU/RAM/disk (setelah cadangan host), heartbeat terakhir, versi, status `active` / `unhealthy` / `draining` / `revoked` |
+| `sandboxes` | `sb-` + id acak | VM sekali pakai milik satu pengguna (§10.5) |
+| `cli_tokens` | hash token | Perangkat yang masuk lewat `sky-sandbox-cli`, 30 hari |
 | `host_join_tokens` | hash token | Token sekali pakai untuk mendaftarkan host baru |
 | `labels` | nama label | Tabel `labels` (migrasi 0007), diatur admin di konsol; diisi awal dari `config/labels.yaml` (lihat §8) |
 
@@ -326,6 +328,17 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 - **Hook `job-started`** (`image/job-started.sh`): menggagalkan job dari fork kecuali tenant `allow_fork_jobs` (diteruskan lewat boot arg `sky.allow_fork=1`).
 - Perlu dicek ulang di uji e2e: mount ulang `/dev/vda` saat ia sudah menjadi root, perilaku exit code hook job-started pada runner yang dipin, dan apakah xattr/file capability (misalnya `ping`) bertahan lewat `mkfs.ext4 -d`.
 
+### 10.5 Sandbox
+
+VM milik pengguna, bukan job. Datanya di tabel `sandboxes` (migrasi 0015); view `machines` menggabungkannya dengan `vms`, sehingga semua hitungan kapasitas memakai angka yang sama.
+
+- **Jatah**: batas vCPU, RAM, dan disk untuk semua sandbox bersama-sama (0 = mati). Ini batas atas, bukan cadangan: penempatan job tidak melihatnya. Sandbox ditempatkan langsung saat dibuat atau ditolak; tidak ada antrean.
+- **Syarat host**: agent v0.6.0 dan base image v0.6.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
+- **Jalur**: agent membuka WebSocket perintah ke `/agent/v1/control`. Saat pengguna membuka terminal, controller meminta agent membuka satu WebSocket lagi (`/agent/v1/sessions/{id}`) dan menyambungkannya ke port vsock di VM: 7001 terminal, 7002 kendali, 7022 SSH (`internal/relay`). Host tetap tanpa port masuk.
+- **Di dalam VM**: boot arg `sky.sandbox=1` membuat `sky-guest` menjalankan shell yang bertahan antar-koneksi, `sshd` lewat vsock, dan `cloudflared` untuk tiap port yang dibagikan, alih-alih runner.
+- **Batas**: 16 sesi dan 100 Mbit/s per sandbox di relay, 3 port HTTP, 24 jam sejak dibuat.
+- **`sky-sandbox-cli`**: memakai program `ssh` di komputer pengguna, dengan dirinya sendiri sebagai `ProxyCommand`. Login disetujui di browser; token CLI hanya berlaku di `/api/cli/v1`.
+
 ## 11. Base image (dibangun CI, tanpa Docker socket)
 
 `image/Dockerfile` dibangun oleh pipeline rilis (`.github/workflows/ci.yml`, job `base-image`, hanya untuk tag `v*`) bila rilis untuk versi di `image/VERSION` belum ada; hasilnya menjadi rilis tersendiri `image-vX.Y.Z` (rilis `v0.4.6` dan sebelumnya masih memuatnya langsung). Tidak ada service Compose untuk ini dan control plane tidak menyimpan image. Hasilnya aset GitHub Release (nama file per image: `internal/images`) yang diunduh langsung oleh setiap host agent, sekali per versi. Build manual untuk base image kustom:
@@ -375,6 +388,7 @@ sky-runner/
 ├── cmd/
 │   ├── sky-runner/        # controller + CLI (serve, migrate, healthcheck, status, jobs, hosts [drain|undrain|revoke], tenants, doctor, logs, host join-token)
 │   ├── sky-agent/         # host agent (register, run); hanya build Linux
+│   ├── sky-sandbox-cli/   # SSH dan penerusan port ke sandbox, untuk komputer pengguna (Windows, macOS, Linux)
 │   └── sky-guest/         # init di dalam guest (statis)
 ├── internal/
 │   ├── config/            # env + secret file controller
@@ -386,6 +400,7 @@ sky-runner/
 │   ├── reconcile/         # loop perbaikan state (§12)
 │   ├── agentapi/          # API controller <-> agent, unduhan agent, skrip pemasang
 │   ├── agent/             # loop claim/heartbeat + lifecycle VM, unduh base image (agent)
+│   ├── relay/             # WebSocket controller <-> agent untuk sesi sandbox
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
 │   ├── httpx/             # rate limit per IP, proxy tepercaya
 │   ├── update/            # cek rilis terbaru untuk konsol

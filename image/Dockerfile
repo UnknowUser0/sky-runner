@@ -71,6 +71,10 @@ ARG UBUNTU_IMAGE
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256_AMD64=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 ARG RUNNER_SHA256_ARM64=e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0
+# Dipakai hanya di sandbox, untuk membagikan port HTTP.
+ARG CLOUDFLARED_VERSION=2026.12.2
+ARG CLOUDFLARED_SHA256_AMD64=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2
+ARG CLOUDFLARED_SHA256_ARM64=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 # Guest tidak butuh man/dokumentasi/terjemahan: jangan dipasang (rootfs jauh lebih kecil).
@@ -85,7 +89,8 @@ RUN apt-get update \
  && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /tmp/packages.txt
 # User runner (uid 1001) dengan sudo tanpa password, seperti runner GitHub-hosted.
 # Aman karena batas isolasi adalah VM sekali pakai, bukan user di dalam guest.
-RUN useradd -m -u 1001 -s /bin/bash runner \
+# Password '*': tidak bisa dipakai masuk, tetapi akunnya tidak dianggap terkunci oleh sshd.
+RUN useradd -m -u 1001 -s /bin/bash -p '*' runner \
  && usermod -aG docker runner \
  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner
@@ -101,17 +106,27 @@ RUN case "${TARGETARCH:-amd64}" in \
  && ./bin/installdependencies.sh \
  && rm -rf /var/lib/apt/lists/* \
  && chown -R runner:runner /home/runner
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) arch=amd64; sha=$CLOUDFLARED_SHA256_AMD64 ;; \
+      arm64) arch=arm64; sha=$CLOUDFLARED_SHA256_ARM64 ;; \
+      *) exit 1 ;; esac \
+ && curl -fsSL -o /usr/local/bin/cloudflared \
+      "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
+ && echo "${sha}  /usr/local/bin/cloudflared" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/cloudflared
 COPY --from=guest-init /out/sky-guest-${TARGETARCH:-amd64} /sbin/sky-guest
 COPY image/job-started.sh /opt/sky-runner/job-started.sh
 COPY --from=kernel /kernel-version.txt /etc/sky-runner/kernel-version.txt
 # Titik mount untuk init tahap 1; daftar software untuk pengguna dan audit.
 RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
  && mkdir -p /scratch /lower /newroot /var/lib/docker \
+ && rm -f /etc/ssh/ssh_host_* \
  && rm -f /etc/machine-id && touch /etc/machine-id \
  && { echo "# sky-runner guest software list"; \
       echo "base: ${UBUNTU_IMAGE:-ubuntu}"; \
       echo "kernel: $(cat /etc/sky-runner/kernel-version.txt)"; \
       echo "actions/runner: ${RUNNER_VERSION}"; \
+      echo "cloudflared: ${CLOUDFLARED_VERSION}"; \
       echo "docker: $(dpkg-query -W -f '${Version}' docker.io)"; \
       echo; echo "## paket (dpkg)"; \
       dpkg-query -W -f '${Package} ${Version}\n'; } > /etc/sky-runner/software-list.txt

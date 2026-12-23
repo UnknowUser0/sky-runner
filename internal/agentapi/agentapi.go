@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 )
 
@@ -33,6 +34,8 @@ type API struct {
 	Artifacts *Artifacts
 	// Base: base image VM yang diminta dari semua agent (Version kosong = tidak diatur).
 	Base BaseImage
+	// Relay menyambungkan sesi sandbox; nil = sandbox mati.
+	Relay *relay.Hub
 }
 
 type ctxKey struct{}
@@ -52,6 +55,12 @@ func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.
 	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
 	mux.Handle("POST /agent/v1/base-image", a.auth(a.baseImage)) // agent sebelum image bisa dipilih
 	mux.Handle("POST /agent/v1/images", a.auth(a.images))
+	if a.Relay != nil {
+		mux.Handle("GET /agent/v1/control", a.auth(func(w http.ResponseWriter, r *http.Request) { a.Relay.Control(w, r, hostID(r)) }))
+		mux.Handle("GET /agent/v1/sessions/{id}", a.auth(func(w http.ResponseWriter, r *http.Request) {
+			a.Relay.Session(w, r, hostID(r), r.PathValue("id"))
+		}))
+	}
 	if a.Artifacts != nil {
 		// Dibungkus limiter yang sama dengan register: join token bisa ditebak-tebak.
 		mux.Handle("GET /agent/v1/artifacts", wrapRegister(a.authInstaller(a.artifactManifest)))

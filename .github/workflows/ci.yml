@@ -223,6 +223,12 @@ jobs:
             CGO_ENABLED=0 GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w" -o "out/sky-agent-$a" ./cmd/sky-agent
           done
           mv out/sky-agent-amd64 out/sky-agent
+      - name: build sky-sandbox-cli
+        run: |
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os=${p%/*} a=${p#*/} ext=; if [[ $os == windows ]]; then ext=.exe; fi
+            CGO_ENABLED=0 GOOS=$os GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w" -o "out/sky-sandbox-cli-$os-$a$ext" ./cmd/sky-sandbox-cli
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent
@@ -337,10 +343,10 @@ jobs:
           merge-multiple: true
       - name: checksum
         working-directory: dist
-        run: sha256sum sky-agent sky-agent-arm64 > SHA256SUMS && cat SHA256SUMS
+        run: sha256sum sky-* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/sky-agent*
+          subject-path: dist/sky-*
       - name: buat rilis
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -353,4 +359,4 @@ jobs:
             notes+=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes "${notes[@]}" \
-            dist/sky-agent dist/sky-agent-arm64 dist/SHA256SUMS
+            dist/sky-* dist/SHA256SUMS

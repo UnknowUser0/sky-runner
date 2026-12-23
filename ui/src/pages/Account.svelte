@@ -3,6 +3,7 @@
   import { setWs } from '../lib/workspace.svelte.js'
   import { userName } from '../lib/format.js'
   import { tr, trh } from '../lib/i18n.js'
+  import CliDevices from '../lib/CliDevices.svelte'
   let { st, onlogout, user = false } = $props()
   const u = $derived(st.user)
 </script>
@@ -22,6 +23,7 @@
     {#if !user}<dt>{tr('Versi')}</dt><dd>sky-runner {st.version}</dd>{/if}
   </dl>
 </section>
+<CliDevices />
 <section class="narrow">
   <div class="sec"><h2>{tr('Sesi')}</h2></div>
   {#if !user}<p style="margin-bottom: 18px">{@html trh('Lupa password? Jalankan <code>sky users set-password {email}</code> di mesin control plane.', { email: u.email })}</p>{/if}

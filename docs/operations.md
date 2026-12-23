@@ -233,6 +233,12 @@ Hari kuota dihitung dalam UTC (07.00 WIB).
 
 Layanan bersama: tiap instalasi GitHub App menjadi satu tenant dengan kuota default (4 VM paralel, 200 job dan 600 menit per hari). Naikkan per tenant dengan `sky tenants set`, atau tambah host bila antrean sering menumpuk walau kuota longgar.
 
+### Sandbox
+
+Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk mematikannya; sandbox yang sudah menyala tetap jalan sampai waktunya habis atau dihapus dari daftar di halaman yang sama. Sebelum upgrade agent, lihat daftar itu: semua sandbox di host tersebut ikut berhenti.
+
+Bila terminal terus "Menyambungkan…", periksa WebSocket di reverse proxy (docs/install.md §3) dan log agent dengan `journalctl -u sky-agent`.
+
 ## 6. Rotasi secret
 
 Secret dibaca saat controller start, jadi setiap rotasi diakhiri restart controller.

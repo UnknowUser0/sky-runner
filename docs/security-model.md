@@ -94,6 +94,13 @@ flowchart TB
 - Body maksimum 1 MiB (payload `workflow_job` jauh lebih kecil; batas resmi GitHub 25 MB terlalu longgar untuk endpoint publik).
 - Rate limit per IP di controller (fixed window di memori: webhook 1200/menit, register dan manifest artefak 10/menit, login 10/menit). IP klien diambil dari `X-Forwarded-For` hanya bila koneksi datang dari proxy tepercaya, dibaca dari kanan, jadi entri yang dipalsukan klien diabaikan.
 
+### 4.5 Sandbox
+
+- Isolasinya sama dengan job: satu microVM per sandbox, jailer, uid sendiri, dan nftables yang sama. Tidak ada JIT config atau token GitHub di dalamnya. TCP port 25 keluar diblokir.
+- Terminal, port, dan SSH hanya untuk pemiliknya; admin bisa melihat daftar dan menghapus, tidak bisa membuka isinya dari konsol. Kepemilikan diperiksa saat menyambung dan diulang tiap 30 detik. WebSocket dari situs lain ditolak lewat `Origin`.
+- Isi sesi diteruskan tanpa dibaca atau dicatat. SSH terenkripsi dari komputer pengguna sampai VM, dengan kunci host yang dilaporkan controller.
+- Token `sky-sandbox-cli` disimpan sebagai hash, berlaku 30 hari, bisa dicabut di halaman Akun, dan ditolak di `/api/v1`. Kode persetujuan sekali pakai, berlaku 10 menit.
+
 ## 5. Pengiriman JIT config ke guest
 
 Pilihan yang dievaluasi:
@@ -163,6 +170,8 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Agent melaporkan kapasitas palsu untuk menyedot job | Controller memakai yang lebih kecil antara laporan agent dan hitungannya sendiri (total terdaftar − VM aktif), dan hanya host `active` yang mendapat pekerjaan (architecture §6) | Host terdaftar yang jahat tetap bisa mengambil job selama kapasitas terdaftarnya muat; mitigasi: cabut host |
 | Host bersama untuk banyak tenant | Setiap job satu microVM baru; tidak ada VM, disk, atau cache yang dipakai ulang antar-tenant; runner JIT hanya terdaftar di scope tenant-nya | Isolasi antar-tenant = hypervisor (lihat Side-channel CPU). Host milik tenant tertentu belum ada |
 | Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant, dan sejak agent v0.5.0 juga root di setiap host agent: tombol Upgrade agent membuat agent menjalankan installer dari controller sebagai root. Siapa pun yang memegang akun admin konsol hanya bisa memicu versi yang dibawa controller, bukan memilih isinya. Ini titik paling sensitif |
+| Sandbox dipakai untuk phishing, spam, atau scan | Mati secara bawaan, jatah diatur admin, port 25 diblokir, umur maksimal 24 jam, dan admin bisa menghapus sandbox mana pun | Egress publik terbuka seperti pada job, atas nama IP host. Alamat trycloudflare.com bisa dibuka siapa pun |
+| Korban ditipu menyetujui login CLI orang lain | Halaman persetujuan menampilkan nama perangkat dan kode, dengan peringatan; kode sekali pakai dan berlaku 10 menit | Pengguna yang tetap menyetujui memberi akses SSH ke semua sandbox-nya sampai izinnya dicabut |
 | Fork PR | §7 | Lihat §7 |
 | Izin App terlalu luas | Hanya izin di architecture §9.1 | **Administration: write** di level repo memang luas (bisa mengubah setting repo). GitHub tidak menyediakan izin lebih sempit untuk JIT level repo. Instalasi di org lebih disarankan (izin "Self-hosted runners" saja) |
 

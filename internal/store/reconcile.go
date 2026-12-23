@@ -59,6 +59,9 @@ func (s *Store) MarkUnhealthyHosts(ctx context.Context, after time.Duration) (in
 			  AND host_id IN (SELECT id FROM hosts WHERE status = 'unhealthy')`); err != nil {
 			return err
 		}
+		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE status = 'unhealthy'`, "host tidak merespons"); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE vm_requests SET claimed_by_host = NULL, lease_expires_at = NULL, status = 'pending', updated_at = now()
 			WHERE status = 'claimed' AND claimed_by_host IN (SELECT id FROM hosts WHERE status = 'unhealthy')`)

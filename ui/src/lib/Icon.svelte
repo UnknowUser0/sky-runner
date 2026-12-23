@@ -17,6 +17,7 @@
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a6 6 0 0 1 3 5.5"/>',
     repo: '<path d="M6 4h13v16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M4 17a2 2 0 0 1 2-1.5h13M9 8h6"/>',
     book: '<path d="M12 6c-2-1.5-4.5-2-8-2v14c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4c-3.5 0-6 .5-8 2zM12 6v14"/>',
+    term: '<rect x="3" y="5" width="18" height="14"/><path d="m7 9 3 3-3 3M12 15h5"/>',
     gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     swap: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>',
     back: '<path d="M19 12H5l6-6M5 12l6 6"/>',

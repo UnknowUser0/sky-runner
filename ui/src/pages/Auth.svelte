@@ -38,15 +38,15 @@
 </script>
 
 <AuthFrame version={st.version} title={setup ? tr('Buat akun admin pertama') : tr('Masuk')}
-  text={setup ? tr('Akun ini memegang semua pengaturan. Pakai email yang Anda baca dan password yang tidak dipakai di tempat lain.') : st.open_signup && st.github_link ? tr('Belum punya akun? Masuk dengan GitHub, akun Anda langsung dibuat.') : tr('Belum punya akun? Minta admin mengundang Anda.')}>
+  text={setup ? tr('Akun ini memegang semua pengaturan. Pakai email yang Anda baca dan password yang tidak dipakai di tempat lain.') : st.open_signup && st.github_signin ? tr('Belum punya akun? Masuk dengan GitHub, akun Anda langsung dibuat.') : tr('Belum punya akun? Minta admin mengundang Anda.')}>
   {#if githubError}<p class="error" role="alert">{githubError}</p>{/if}
-  {#if !setup && st.github_link}<a class="btn main" href="/auth/github/start"><Icon name="github" />{tr('Masuk dengan GitHub')}</a><p class="or soft">{tr('atau dengan email')}</p>{/if}
+  {#if !setup && st.github_signin}<a class="btn main" href="/auth/github/start"><Icon name="github" />{tr('Masuk dengan GitHub')}</a><p class="or soft">{tr('atau dengan email')}</p>{/if}
   <form class="stack" onsubmit={submit}>
     <label class="field">{tr('Email')}<input class="input" type={setup ? 'email' : 'text'} bind:value={email} autocomplete="username" required maxlength="254" placeholder={tr('nama@contoh.com')} /></label>
     <PasswordInput label={tr('Password')} bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} rules={setup} />
     {#if setup}<PasswordInput label={tr('Ketik ulang password')} bind:value={confirm} autocomplete="new-password" />{/if}
     {#if err}<p class="error" role="alert">{err}</p>{/if}
-    <button class="btn" class:main={setup || !st.github_link} disabled={busy}>{busy ? tr('Memproses…') : setup ? tr('Buat akun') : tr('Masuk')}</button>
+    <button class="btn" class:main={setup || !st.github_signin} disabled={busy}>{busy ? tr('Memproses…') : setup ? tr('Buat akun') : tr('Masuk')}</button>
   </form>
   {#if !setup}<p class="soft">{@html trh('Tanpa masuk, Anda tetap bisa melihat <a href="/">runner aktif</a>, <a href="/#/capacity">kapasitas</a>, dan <a href="/#/docs">dokumentasi</a>.')}</p>{/if}
 </AuthFrame>

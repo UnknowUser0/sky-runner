@@ -9,9 +9,9 @@ import (
 	"sync"
 )
 
-// idRe membatasi id VM ke format yang dibuat controller ("sr-" + 16 base32 huruf kecil).
+// idRe membatasi id VM ke format yang dibuat controller ("sr-" atau "sb-" + 16 base32 huruf kecil).
 // Id dipakai di path dan nama netns, jadi wajib divalidasi sebelum menyentuh host.
-var idRe = regexp.MustCompile(`^sr-[a-z2-7]{16}$`)
+var idRe = regexp.MustCompile(`^s[rb]-[a-z2-7]{16}$`)
 
 func ValidID(id string) bool { return idRe.MatchString(id) }
 

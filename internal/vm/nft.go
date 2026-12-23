@@ -34,6 +34,10 @@ table inet sky_runner {
 	set vm_addrs {
 		type ifname . ipv4_addr
 	}
+	# Sandbox: terminal untuk setiap pemilik akun, jadi jalur spam email ditutup.
+	set sandboxes {
+		type ifname
+	}
 	set deny4 {
 		type ipv4_addr
 		flags interval
@@ -59,6 +63,7 @@ table inet sky_runner {
 		type filter hook forward priority filter - 1; policy accept;
 		iifname "srh*" iifname . ip saddr != @vm_addrs drop
 		iifname "srh*" meta nfproto ipv6 drop
+		iifname @sandboxes tcp dport 25 drop
 {{- if .Allow}}
 		iifname "srh*" oifname "{{.Uplink}}" ip daddr @allow4 accept
 {{- end}}
@@ -125,10 +130,13 @@ func RenderFirewall(c FirewallConfig) (string, error) {
 }
 
 // addVMRule dan delVMRule mendaftarkan pasangan (veth, IP guest) yang sah.
-func addVMRule(s Slot) string {
-	return fmt.Sprintf("add element inet sky_runner vm_addrs { \"%s\" . %s }\n", s.HostIface, s.GuestIP)
-}
+func addVMRule(s Slot, sandbox bool) string { return vmRule("add", s, sandbox) }
+func delVMRule(s Slot, sandbox bool) string { return vmRule("delete", s, sandbox) }
 
-func delVMRule(s Slot) string {
-	return fmt.Sprintf("delete element inet sky_runner vm_addrs { \"%s\" . %s }\n", s.HostIface, s.GuestIP)
+func vmRule(op string, s Slot, sandbox bool) string {
+	r := fmt.Sprintf("%s element inet sky_runner vm_addrs { \"%s\" . %s }\n", op, s.HostIface, s.GuestIP)
+	if sandbox {
+		r += fmt.Sprintf("%s element inet sky_runner sandboxes { \"%s\" }\n", op, s.HostIface)
+	}
+	return r
 }

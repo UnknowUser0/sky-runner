@@ -56,8 +56,9 @@ type NotifPage struct {
 func (s *Store) Notifications(ctx context.Context, userID int64, role string, page int) (*NotifPage, error) {
 	where := `n.audience = 'tenant' AND n.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`
 	if role == "admin" {
-		where = `n.audience = 'admin' AND $1 > 0`
+		where = `n.audience = 'admin'`
 	}
+	where = `(` + where + ` OR n.user_id = $1)`
 	p := &NotifPage{}
 	var total int
 	if err := s.Pool.QueryRow(ctx, `

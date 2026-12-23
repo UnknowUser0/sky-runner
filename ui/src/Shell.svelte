@@ -19,6 +19,8 @@
   import Limits from './pages/Limits.svelte'
   import Labels from './pages/Labels.svelte'
   import Users from './pages/Users.svelte'
+  import Sandboxes from './pages/Sandboxes.svelte'
+  import Cli from './pages/user/Cli.svelte'
   import Notes from './pages/Notes.svelte'
   import Settings from './pages/Settings.svelte'
   import Log from './pages/Log.svelte'
@@ -50,6 +52,7 @@
     { label: tr('Mesin'), icon: 'host', items: [
       { key: 'hosts', label: tr('Host'), icon: 'host', count: down, countLabel: tr('host terputus') },
       { key: 'labels', label: tr('Label'), icon: 'tag' },
+      { key: 'sandboxes', label: 'Sandbox', icon: 'term' },
     ] },
     { label: tr('Akses'), icon: 'users', items: [
       { key: 'tenants', label: tr('Tenant'), icon: 'tenant' },
@@ -81,6 +84,8 @@
   {:else if section === 'tenants'}<Tenants />
   {:else if section === 'limits'}<Limits />
   {:else if section === 'labels'}<Labels {fleet} />
+  {:else if section === 'sandboxes'}<Sandboxes />
+  {:else if section === 'cli' && id}<Cli code={id} />
   {:else if section === 'users'}<Users {st} {reload} />
   {:else if section === 'notifications'}<Notes admin />
   {:else if section === 'settings'}<Settings {st} {reload} onlogout={logout} />

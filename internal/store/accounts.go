@@ -147,6 +147,9 @@ func (s *Store) SetUserPassword(ctx context.Context, username, hash string) erro
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM cli_tokens WHERE user_id = $1`, id); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id)
 		return err
 	})
