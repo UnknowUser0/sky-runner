@@ -172,7 +172,9 @@
     "Lebar blok sesuai jumlah vCPU, blok pucat masih kosong.": "Block width follows the number of vCPUs; pale blocks are free.",
     "Tunjuk atau ketuk sebuah blok untuk rinciannya.": "Point at or tap a block for details.",
     "RAM untuk VM": "RAM for VMs",
-    "{used_memory_mib} dari {memory_mib} GiB": "{used_memory_mib} of {memory_mib} GiB",
+    "{used} dari {total} GiB": "{used} of {total} GiB",
+    "Disk untuk VM": "Disk for VMs",
+    "Disk fisik": "Physical disk",
     "{disk_free_gib} GiB kosong dari {disk_total_gib} GiB": "{disk_free_gib} GiB free of {disk_total_gib} GiB",
     "{cpu_model}, {cpu_threads} thread": {
       "one": "{cpu_model}, {cpu_threads} thread",
@@ -188,9 +190,9 @@
     "Job terbaru di sini": "Latest jobs here",
     "Semua job": "All jobs",
     "Belum ada job terbaru di host ini.": "No recent jobs on this host.",
-    "{n} vCPU dan {n2} GiB RAM disisihkan untuk sistem host. Ubah <code>SKY_RESERVED_VCPU</code> dan <code>SKY_RESERVED_MEMORY_MIB</code> di <code>/etc/sky-runner/agent.env</code>, lalu jalankan <code>sky-agent restart</code>.": {
-      "one": "{n} vCPU and {n2} GiB of RAM are reserved for the host system. Change <code>SKY_RESERVED_VCPU</code> and <code>SKY_RESERVED_MEMORY_MIB</code> in <code>/etc/sky-runner/agent.env</code>, then run <code>sky-agent restart</code>.",
-      "other": "{n} vCPUs and {n2} GiB of RAM are reserved for the host system. Change <code>SKY_RESERVED_VCPU</code> and <code>SKY_RESERVED_MEMORY_MIB</code> in <code>/etc/sky-runner/agent.env</code>, then run <code>sky-agent restart</code>."
+    "{n} vCPU dan {n2} GiB RAM disisihkan untuk sistem host, begitu juga sebagian disk kosong. Ubah <code>SKY_RESERVED_VCPU</code>, <code>SKY_RESERVED_MEMORY_MIB</code>, dan <code>SKY_RESERVED_DISK_GIB</code> di <code>/etc/sky-runner/agent.env</code>, lalu jalankan <code>sky-agent restart</code>.": {
+      "one": "{n} vCPU and {n2} GiB of RAM are reserved for the host system, and so is part of the free disk. Change <code>SKY_RESERVED_VCPU</code>, <code>SKY_RESERVED_MEMORY_MIB</code> and <code>SKY_RESERVED_DISK_GIB</code> in <code>/etc/sky-runner/agent.env</code>, then run <code>sky-agent restart</code>.",
+      "other": "{n} vCPUs and {n2} GiB of RAM are reserved for the host system, and so is part of the free disk. Change <code>SKY_RESERVED_VCPU</code>, <code>SKY_RESERVED_MEMORY_MIB</code> and <code>SKY_RESERVED_DISK_GIB</code> in <code>/etc/sky-runner/agent.env</code>, then run <code>sky-agent restart</code>."
     },
     "Cabut {name}?": "Revoke {name}?",
     "{active_vms} VM yang masih berjalan di host ini akan ditandai gagal, dan host tidak bisa terhubung lagi.": {

@@ -200,7 +200,7 @@ Catatan:
 - Repo publik dengan fork dilarang: request ditahan (`admitted = false`) sampai reconciler mengecek workflow run ke API GitHub (security-model §7).
 - VM yang gagal sebelum boot membuat request diantrekan ulang, maksimal 3 percobaan.
 - Claim punya **lease 90 detik**. Kalau agent tidak melaporkan VM `booting` sebelum lease habis, reconciler mengembalikan request ke `pending`.
-- Overcommit: v1 **tidak** overcommit vCPU/RAM/disk. Kapasitas host = total dikurangi cadangan host (default 2 vCPU, 2 GiB RAM, 20 GiB disk), dapat dikonfigurasi di agent.
+- Overcommit: v1 **tidak** overcommit vCPU/RAM/disk. Kapasitas host = total dikurangi cadangan host (default 2 vCPU, 2 GiB RAM, 10 GiB disk), dapat dikonfigurasi di agent.
 
 ## 7. Kuota
 
