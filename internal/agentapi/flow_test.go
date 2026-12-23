@@ -720,6 +720,35 @@ func TestManyVMsPerHostUntilFull(t *testing.T) {
 	}
 }
 
+// Dua job yang pas menghabiskan RAM dan disk host berjalan bersamaan. Disk kurang 10 GiB
+// (cadangan lama 20 dari 50 GiB kosong) atau RAM kurang sedikit membuat yang kedua menunggu.
+func TestTwoVMsThatExactlyFit(t *testing.T) {
+	for _, tc := range []struct{ mem, disk, want int }{{10240, 40, 2}, {10240, 30, 1}, {9912, 40, 1}} {
+		e := setup(t)
+		ctx := context.Background()
+		if _, err := e.st.Pool.Exec(ctx, `UPDATE hosts SET vcpu_total = 30, memory_mib_total = $1, disk_gib_total = $2`, tc.mem, tc.disk); err != nil {
+			t.Fatal(err)
+		}
+		e.hook("", "queued", 3000, 1, true, "")
+		e.openQuota()
+		e.hook("", "queued", 3001, 1, true, "")
+		if _, err := e.st.Pool.Exec(ctx, `UPDATE vm_requests SET vcpu = 15, memory_mib = 5120, disk_gib = 20`); err != nil {
+			t.Fatal(err)
+		}
+		got := 0
+		for got < 3 && e.claim() != nil {
+			got++
+		}
+		if got != tc.want {
+			t.Errorf("RAM %d MiB, disk %d GiB: %d VM, mau %d", tc.mem, tc.disk, got, tc.want)
+		}
+		hosts, err := e.st.Hosts(ctx)
+		if err != nil || hosts[0].UsedDiskGiB != 20*tc.want {
+			t.Errorf("disk terpakai: %+v %v", hosts, err)
+		}
+	}
+}
+
 // Host yang lebih lengang mendapat request baru lebih dulu; host yang sibuk mengalah
 // hanya selama request masih muda, sehingga antrean tidak pernah macet.
 func TestPlacementPrefersLeastLoadedHost(t *testing.T) {

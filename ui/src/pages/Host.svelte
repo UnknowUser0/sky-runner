@@ -137,8 +137,9 @@
       <section>
         <div class="sec"><h2>{tr('Mesin')}</h2></div>
         <dl class="defs">
-          <dt>{tr('RAM untuk VM')}</dt><dd>{tr('{used_memory_mib} dari {memory_mib} GiB', { used_memory_mib: gib(h.used_memory_mib), memory_mib: gib(h.memory_mib) })}</dd>
-          <dt>{tr('Disk')}</dt><dd>{i?.disk_total_gib ? tr('{disk_free_gib} GiB kosong dari {disk_total_gib} GiB', { disk_free_gib: i.disk_free_gib, disk_total_gib: i.disk_total_gib }) : h.disk_gib + ' GiB'}</dd>
+          <dt>{tr('RAM untuk VM')}</dt><dd>{tr('{used} dari {total} GiB', { used: gib(h.used_memory_mib), total: gib(h.memory_mib) })}</dd>
+          <dt>{tr('Disk untuk VM')}</dt><dd>{tr('{used} dari {total} GiB', { used: h.used_disk_gib, total: h.disk_gib })}</dd>
+          {#if i?.disk_total_gib}<dt>{tr('Disk fisik')}</dt><dd>{tr('{disk_free_gib} GiB kosong dari {disk_total_gib} GiB', { disk_free_gib: i.disk_free_gib, disk_total_gib: i.disk_total_gib })}</dd>{/if}
           {#if i}
             {#if i.hostname}<dt>Hostname</dt><dd>{i.hostname}</dd>{/if}
             {#if i.cpu_model}<dt>CPU</dt><dd>{tr('{cpu_model}, {cpu_threads} thread', { cpu_model: i.cpu_model, cpu_threads: i.cpu_threads })}</dd>{/if}
@@ -161,7 +162,7 @@
       </section>
     </div>
     {#if i?.memory_total_mib}
-      <div class="note"><p>{@html trh('{n} vCPU dan {n2} GiB RAM disisihkan untuk sistem host. Ubah <code>SKY_RESERVED_VCPU</code> dan <code>SKY_RESERVED_MEMORY_MIB</code> di <code>/etc/sky-runner/agent.env</code>, lalu jalankan <code>sky-agent restart</code>.', { n: i.cpu_threads - h.vcpu, n2: gib(i.memory_total_mib - h.memory_mib) })}</p></div>
+      <div class="note"><p>{@html trh('{n} vCPU dan {n2} GiB RAM disisihkan untuk sistem host, begitu juga sebagian disk kosong. Ubah <code>SKY_RESERVED_VCPU</code>, <code>SKY_RESERVED_MEMORY_MIB</code>, dan <code>SKY_RESERVED_DISK_GIB</code> di <code>/etc/sky-runner/agent.env</code>, lalu jalankan <code>sky-agent restart</code>.', { n: i.cpu_threads - h.vcpu, n2: gib(i.memory_total_mib - h.memory_mib) })}</p></div>
     {/if}
   </div>
 

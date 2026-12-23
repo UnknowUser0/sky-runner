@@ -176,6 +176,7 @@ type HostRow struct {
 	ActiveVMs     int             `json:"active_vms"`
 	UsedVCPU      int             `json:"used_vcpu"`
 	UsedMemoryMiB int             `json:"used_memory_mib"`
+	UsedDiskGiB   int             `json:"used_disk_gib"`
 	Info          json.RawMessage `json:"info"`
 	Upgrading     bool            `json:"upgrading"`     // upgrade agent diminta, belum selesai
 	UpgradeError  string          `json:"upgrade_error"` // kegagalan upgrade terakhir
@@ -205,7 +206,7 @@ func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
-		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, h.info,
+		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, coalesce(sum(v.disk_gib), 0)::int, h.info,
 		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state
 		FROM hosts h
 		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')

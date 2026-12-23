@@ -138,16 +138,34 @@ func capacity() (agent.Capacity, error) {
 	if err := syscall.Statfs(stateDir(), &st); err != nil {
 		return agent.Capacity{}, fmt.Errorf("statfs %s: %w", stateDir(), err)
 	}
-	diskGiB := int(st.Bavail * uint64(st.Bsize) >> 30)
+	// Disk VM dibaca sesudah statfs: VM yang baru terhapus di antaranya tidak terhitung dua kali.
+	disk := st.Bavail*uint64(st.Bsize) + scratchBytes(stateDir())
 	c := agent.Capacity{
 		VCPU:      runtime.NumCPU() - envInt("SKY_RESERVED_VCPU", 2),
-		MemoryMiB: memMiB - envInt("SKY_RESERVED_MEMORY_MIB", 2048),
-		DiskGiB:   diskGiB - envInt("SKY_RESERVED_DISK_GIB", 20),
+		MemoryMiB: nominalMiB(memMiB) - envInt("SKY_RESERVED_MEMORY_MIB", 2048),
+		DiskGiB:   int(disk>>30) - envInt("SKY_RESERVED_DISK_GIB", 10),
 	}
 	if c.VCPU < 1 || c.MemoryMiB < 1024 || c.DiskGiB < 5 {
 		return c, fmt.Errorf("kapasitas host terlalu kecil setelah cadangan: %+v", c)
 	}
 	return c, nil
+}
+
+// nominalMiB membulatkan RAM ke GiB terdekat. Kernel mengambil sebagian RAM, jadi mesin 12 GiB
+// melapor sekitar 11,7 GiB; tanpa ini dua VM 5 GiB tidak muat walau cadangan host hanya 2 GiB.
+func nominalMiB(mib int) int { return (mib + 512) / 1024 * 1024 }
+
+// scratchBytes adalah ruang yang sudah ditulis VM yang berjalan. Penjadwal mengurangi jatah
+// penuh tiap VM, jadi ruang ini harus dikembalikan ke total supaya tidak dihitung dua kali.
+func scratchBytes(state string) (n uint64) {
+	files, _ := filepath.Glob(filepath.Join(state, "jailer", "*", "*", "root", "scratch.ext4"))
+	for _, f := range files {
+		var st syscall.Stat_t
+		if syscall.Lstat(f, &st) == nil {
+			n += uint64(st.Blocks) * 512
+		}
+	}
+	return n
 }
 
 func memTotalMiB() (int, error) {

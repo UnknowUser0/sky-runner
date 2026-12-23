@@ -4,11 +4,11 @@ const min = (n) => new Date(Date.now() - n * 60_000).toISOString()
 const sec = (n) => new Date(Date.now() - n * 1000).toISOString()
 
 const hosts = [
-  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22, used_memory_mib: 90112,
+  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22, used_memory_mib: 90112, used_disk_gib: 60,
     info: { hostname: 'kvm-sg-01', os: 'Ubuntu 24.04.1 LTS', kernel: '6.8.0-45-generic', arch: 'amd64', cpu_model: 'AMD EPYC 7543 32-Core Processor', cpu_threads: 36, kvm: true, memory_total_mib: 131072, disk_total_gib: 1900, disk_free_gib: 1640, uptime_sec: '1234567' } },
-  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.0', can_upgrade: true, last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10, used_memory_mib: 40960 },
-  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: 'v0.4.6', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4, used_memory_mib: 16384 },
-  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: 'v0.4.6', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0, used_memory_mib: 0 },
+  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.0', can_upgrade: true, last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10, used_memory_mib: 40960, used_disk_gib: 60 },
+  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: 'v0.4.6', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4, used_memory_mib: 16384, used_disk_gib: 60 },
+  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: 'v0.4.6', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0, used_memory_mib: 0, used_disk_gib: 0 },
 ]
 // kvm-sg-01 menjalankan keduanya, kvm-sg-02 host ARM, sisanya agent lama yang hanya mengenal x64.
 const image = (id, o = {}) => ({ id, version: '', selected: false, emulated: false, blocked: '', ...o })
@@ -225,7 +225,7 @@ export function mockApi(opts = {}) {
         if (/^\/hosts\/[^/]+\/upgrade$/.test(p)) {
           const h = hosts.find((x) => x.id === p.split('/')[2]); h.upgrading = m === 'POST'
           // Pura-pura: VM selesai setelah 6 detik, agent terpasang 4 detik kemudian.
-          if (h.upgrading) setTimeout(() => { if (h.upgrading) { Object.assign(h, { active_vms: 0, used_vcpu: 0, used_memory_mib: 0 }); setTimeout(() => Object.assign(h, { upgrading: false, agent_version: 'v0.5.1' }), 4000) } }, 6000)
+          if (h.upgrading) setTimeout(() => { if (h.upgrading) { Object.assign(h, { active_vms: 0, used_vcpu: 0, used_memory_mib: 0, used_disk_gib: 0 }); setTimeout(() => Object.assign(h, { upgrading: false, agent_version: 'v0.5.1' }), 4000) } }, 6000)
           return send(res, 200, { ok: true })
         }
         if (/^\/hosts\/[^/]+\/images$/.test(p)) {
