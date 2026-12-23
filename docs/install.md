@@ -18,6 +18,7 @@ Tidak ada file secret yang diisi manual, tidak ada skrip secret, dan tidak ada C
 
 - Mesin x86_64 **bare metal**, atau VM dengan **nested virtualization aktif** (§6).
 - **Bukan** container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. `preflight.sh` menolaknya.
+- **WSL2** bisa dipakai untuk uji coba atau kapasitas tambahan, dengan batasan di §6.6.
 - Debian 12 (disarankan, host kernel 6.1 divalidasi Firecracker) atau Ubuntu 24.04 LTS (best effort).
 - Control plane: mesin apa pun dengan Docker Engine + Compose plugin (dipasang otomatis oleh `install-controller.sh` di Debian/Ubuntu), atau server Dokploy (§5c). Tidak butuh KVM.
 - Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang otomatis oleh skrip pemasang agent). Tidak butuh Docker.
@@ -226,9 +227,10 @@ Skrip pemasang (`/install/agent.sh` disajikan controller, isinya sama dengan `sc
 
 1. memasang paket yang dibutuhkan bila belum ada: `nftables`, `iproute2`, `e2fsprogs`, `curl`, `ca-certificates` (Debian/Ubuntu). `nftables.service` sengaja tidak diaktifkan, karena konfigurasi bawaannya menghapus semua aturan saat boot;
 2. mengunduh file pendampingnya (preflight, unit systemd, contoh `agent.env`) dari control plane, lalu menjalankan preflight `--role agent`;
-3. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
-4. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
-5. memasang unit systemd, mendaftarkan host, dan menjalankan agent.
+3. membuat `/swapfile` sebesar 1/4 RAM dan mencatatnya di `/etc/fstab`, **hanya bila** belum ada swap (aktif atau di `fstab`) dan disk masih menyisakan 20 GiB. Ini juga berlaku saat upgrade. Swap melindungi proses host; microVM tidak memakainya (`memory.swap.max=0`), jadi RAM job tidak pernah ditulis ke disk;
+4. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
+5. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
+6. memasang unit systemd, mendaftarkan host, dan menjalankan agent.
 
 Saat start, `sky-agent` menanyakan versi base image ke control plane lalu mengunduh `vmlinux` dan `rootfs.ext4.gz` (sekitar 480 MB untuk v0.1.0, 2,2 GB setelah diekstrak) dari rilis GitHub (atau `SKY_BASE_IMAGE_URL`), memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images`. Unduhan hanya terjadi sekali per versi. Agent baru mengirim heartbeat dan mengambil job setelah image siap; itulah kapan modal menampilkan **online**. Setiap 10 menit agent mengecek apakah versinya berubah; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
 
@@ -334,6 +336,36 @@ Di nested virtualization, setiap VM exit dari guest Firecracker ditangani dua la
 
 Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata sebelum produksi. Isolasinya juga bergantung pada hypervisor lapis luar, yang di luar kendali sky-runner.
 
+### 6.6 WSL2
+
+WSL2 adalah VM Hyper-V dengan kernel Linux sendiri, jadi `/dev/kvm` bisa tersedia (WSL1 tidak bisa). Preflight, jaringan VM, dan cgroup sudah diuji di Ubuntu 26.04 dengan `networkingMode=Mirrored`; job nyata di WSL2 **belum diuji**.
+
+1. Di WSL, `/etc/wsl.conf` harus berisi:
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+2. Di Windows 11, `%UserProfile%\.wslconfig`. Tanpa ini WSL dimatikan sekitar 15 detik setelah terminal terakhir ditutup, karena service systemd tidak dihitung sebagai pemakaian:
+
+   ```ini
+   [general]
+   instanceIdleTimeout=-1
+
+   [wsl2]
+   nestedVirtualization=true
+   vmIdleTimeout=-1
+   ```
+
+3. Jalankan `wsl --shutdown` di PowerShell, buka WSL lagi, lalu pasang agent seperti di §5b.
+
+Batasannya:
+
+- Agent mati saat Windows tidur atau restart, dan WSL tidak menyala sendiri setelah Windows restart. Buat tugas di Task Scheduler (*At log on*) yang menjalankan `wsl.exe -d Ubuntu --exec sleep infinity`; proses ini juga menjaga WSL tetap hidup bila pengaturan di atas diabaikan.
+- RAM WSL secara default hanya separuh RAM Windows (`memory=` di bagian `[wsl2]`).
+- WSL biasanya sudah punya swap sendiri (`swap=` di `.wslconfig`), jadi installer tidak menambahkannya.
+
 ## 7. Troubleshooting
 
 | Gejala | Penyebab umum | Langkah |
@@ -344,6 +376,7 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Login konsol ditolak `origin ditolak` | Proxy mengganti header Host dan `SKY_PUBLIC_URL` tidak cocok dengan alamat di browser | Samakan `SKY_PUBLIC_URL` dengan alamat yang dibuka, atau teruskan header Host di proxy |
 | Perintah di modal Tambah host memakai alamat yang salah | `SKY_PUBLIC_URL` kosong atau salah | Isi `SKY_PUBLIC_URL`, lalu `docker compose up -d controller` |
 | Modal tetap di "Host terdaftar" lebih dari 15 menit | Agent belum selesai mengunduh base image, atau gagal | `journalctl -u sky-agent -f` di mesin agent |
+| Host di WSL2 terputus setelah terminal ditutup | WSL dimatikan karena dianggap menganggur | Atur `.wslconfig` (§6.6) |
 | Recent Deliveries `401` | Webhook secret berbeda | Salin ulang Webhook secret dari halaman GitHub App di dashboard ke pengaturan App di GitHub |
 | Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
 | Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
