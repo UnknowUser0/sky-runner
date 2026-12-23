@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -44,33 +45,37 @@ func (s *Store) NotifyAdmins(ctx context.Context, kind, severity, title, body, l
 	return notifyAdmin(ctx, s.Pool, kind, severity, title, body, link, key)
 }
 
-// Notifications mengembalikan 50 notifikasi terbaru untuk user (admin: audience admin;
-// user: instalasi miliknya) beserta jumlah yang belum dibaca.
-func (s *Store) Notifications(ctx context.Context, userID int64, role string) ([]Notification, int, error) {
+// NotifPage: Unread menghitung semua halaman. SeenAt adalah batas baca sebelum halaman ini dibuka.
+type NotifPage struct {
+	Page[Notification]
+	Unread int       `json:"unread"`
+	SeenAt time.Time `json:"seen_at"`
+}
+
+// Notifications mengembalikan satu halaman notifikasi, terbaru dulu (admin: audience admin; user: instalasi miliknya).
+func (s *Store) Notifications(ctx context.Context, userID int64, role string, page int) (*NotifPage, error) {
 	where := `n.audience = 'tenant' AND n.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`
 	if role == "admin" {
 		where = `n.audience = 'admin' AND $1 > 0`
 	}
+	p := &NotifPage{}
+	var total int
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT u.notif_seen_at, (SELECT count(*) FROM notifications n WHERE `+where+`),
+		  (SELECT count(*) FROM notifications n WHERE `+where+` AND n.created_at > u.notif_seen_at)
+		FROM users u WHERE u.id = $1`, userID).Scan(&p.SeenAt, &total, &p.Unread); err != nil {
+		return nil, err
+	}
+	p.Page = newPage[Notification](page, total, total)
 	rows, err := s.Pool.Query(ctx, `
-		SELECT n.id, n.kind, n.severity, n.title, n.body, n.link, n.created_at, n.created_at > u.notif_seen_at
-		FROM notifications n, users u WHERE u.id = $1 AND `+where+`
-		ORDER BY n.created_at DESC, n.id DESC LIMIT 50`, userID)
+		SELECT n.id, n.kind, n.severity, n.title, n.body, n.link, n.created_at, n.created_at > $2
+		FROM notifications n WHERE `+where+`
+		ORDER BY n.created_at DESC, n.id DESC LIMIT $3 OFFSET $4`, userID, p.SeenAt, perPage, p.offset())
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	defer rows.Close()
-	out, unread := []Notification{}, 0
-	for rows.Next() {
-		var n Notification
-		if err := rows.Scan(&n.ID, &n.Kind, &n.Severity, &n.Title, &n.Body, &n.Link, &n.CreatedAt, &n.Unread); err != nil {
-			return nil, 0, err
-		}
-		if n.Unread {
-			unread++
-		}
-		out = append(out, n)
-	}
-	return out, unread, rows.Err()
+	p.Items, err = pgx.AppendRows(p.Items, rows, pgx.RowToStructByPos[Notification])
+	return p, err
 }
 
 // MarkNotificationsRead menandai semua notifikasi sampai sekarang sebagai sudah dibaca.

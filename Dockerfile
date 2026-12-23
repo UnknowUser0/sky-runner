@@ -6,7 +6,7 @@ COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ui/ ./
 # vite menulis ke ../internal/web/dist (= /src/internal/web/dist)
-RUN bun run build
+RUN bun test && bun run build
 
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /src

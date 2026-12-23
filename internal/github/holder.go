@@ -46,6 +46,30 @@ func (h *Holder) GetWorkflowRun(ctx context.Context, installationID int64, repo 
 	return c.GetWorkflowRun(ctx, installationID, repo, runID)
 }
 
+func (h *Holder) RepoPrivate(ctx context.Context, installationID int64, repo string) (bool, error) {
+	c, err := h.client()
+	if err != nil {
+		return true, err
+	}
+	return c.RepoPrivate(ctx, installationID, repo)
+}
+
+func (h *Holder) CanReadRepo(ctx context.Context, installationID int64, repo, login string, userID int64) (bool, error) {
+	c, err := h.client()
+	if err != nil {
+		return false, err
+	}
+	return c.CanReadRepo(ctx, installationID, repo, login, userID)
+}
+
+func (h *Holder) JobLog(ctx context.Context, installationID int64, repo string, jobID int64) (*JobLog, error) {
+	c, err := h.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.JobLog(ctx, installationID, repo, jobID)
+}
+
 func (h *Holder) AppInfo(ctx context.Context) (string, int, error) {
 	c, err := h.client()
 	if err != nil {

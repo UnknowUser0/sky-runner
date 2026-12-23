@@ -40,8 +40,10 @@ type Controller struct {
 	// Cek rilis terbaru di GitHub untuk pemberitahuan di konsol (tiap jam).
 	UpdateRepo  string
 	DatabaseURL Secret // berisi password, jadi diperlakukan sebagai secret
-	LabelsFile  string
-	LogLevel    string
+	// RedisURL: cache jawaban konsol, mis. redis://redis:6379/0. Kosong = cache di memori proses.
+	RedisURL   Secret // bisa memuat password
+	LabelsFile string
+	LogLevel   string
 
 	GitHubAPIURL     string
 	GitHubAPIVersion string
@@ -73,6 +75,7 @@ func LoadController() (*Controller, error) {
 		UpdateRepo:       "UnknowUser0/sky-runner",
 		BaseImageURL:     "https://github.com/UnknowUser0/sky-runner/releases/download/{version}",
 		LogLevel:         env("SKY_LOG_LEVEL", "info"),
+		RedisURL:         Secret{os.Getenv("SKY_REDIS_URL")},
 		GitHubAPIURL:     "https://api.github.com",
 		GitHubAPIVersion: "2026-03-10", // perlu dicek ulang tiap rilis
 		SMTPHost:         os.Getenv("SKY_SMTP_HOST"),

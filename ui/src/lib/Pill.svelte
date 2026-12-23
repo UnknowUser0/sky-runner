@@ -1,10 +1,11 @@
 <script>
   // Latar pilihan yang meluncur ke elemen [aria-current] atau [data-on] di dalam induknya.
+  // bar: hanya garis tebal di bawahnya.
   // dep: nilai yang mengubah pilihan atau tata letak. Induk harus berposisi dan ber-isolation.
   import { animate } from 'motion'
   import { tick } from 'svelte'
   import { spring } from './motion.js'
-  let { dep, radius = 14 } = $props()
+  let { dep, bar = false } = $props()
   let el
   let placed = false
   function move(options) {
@@ -25,8 +26,9 @@
   })
 </script>
 
-<i bind:this={el} aria-hidden="true" style:border-radius="{radius}px"></i>
+<i bind:this={el} aria-hidden="true" class:bar></i>
 
 <style>
   i { position: absolute; z-index: -1; top: 0; left: 0; opacity: 0; background: var(--pill); }
+  .bar { background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 4px no-repeat; }
 </style>

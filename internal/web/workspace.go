@@ -5,8 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
-	"html"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -44,6 +45,7 @@ func (c *Console) registerWorkspaces(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/me", c.authedAny(c.me))
 	mux.Handle("GET /api/v1/me/jobs", c.authedAny(c.meJobs))
 	mux.Handle("GET /api/v1/me/jobs/{id}", c.authedAny(c.meJob))
+	mux.Handle("GET /api/v1/me/running", c.authedAny(c.running(func(r *http.Request) int64 { return c.user(r).ID })))
 	mux.Handle("GET /api/v1/me/labels", c.authedAny(c.meLabels))
 	mux.Handle("GET /api/v1/me/installations/{id}/repos", c.authedAny(c.meRepos))
 	mux.Handle("PUT /api/v1/me/installations/{id}/repos", c.authedAny(c.meReposPut))
@@ -56,18 +58,14 @@ func (c *Console) stats(w http.ResponseWriter, r *http.Request) {
 	if rng == "" {
 		rng = "24h"
 	}
-	ctx, cancel := timeout(r)
-	defer cancel()
-	s, err := c.A.Stats(ctx, rng)
-	if errors.Is(err, store.ErrInvalidValue) {
-		jsonErr(w, http.StatusBadRequest, "rentang harus 24h, 7d, atau 30d")
-		return
-	}
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, s)
+	// Statistik berjam-jam tidak perlu ikut dihitung ulang tiap job berubah: cukup kedaluwarsa sendiri.
+	c.cachedFor(w, r, 30*time.Second, 0, nil, func(ctx context.Context) (any, error) {
+		s, err := c.A.Stats(ctx, rng)
+		if errors.Is(err, store.ErrInvalidValue) {
+			err = fmt.Errorf("%w: rentang harus 24h, 7d, atau 30d", store.ErrInvalidValue)
+		}
+		return s, err
+	})
 }
 
 func (c *Console) limitsGet(w http.ResponseWriter, r *http.Request) {
@@ -105,12 +103,12 @@ func (c *Console) limitsPut(w http.ResponseWriter, r *http.Request) {
 func (c *Console) usersList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := timeout(r)
 	defer cancel()
-	u, err := c.A.ListUsers(ctx)
+	p, err := c.A.UsersPage(ctx, query(r))
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, u)
+	writeJSON(w, http.StatusOK, p)
 }
 
 func roleOrUser(r string) (string, bool) {
@@ -173,6 +171,7 @@ func (c *Console) userInvite(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email"`
 		Role  string `json:"role"`
+		Lang  string `json:"lang"` // bahasa email; kosong = Indonesia
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -199,10 +198,10 @@ func (c *Console) userInvite(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	link := base + "/#/invite/" + tok // di fragment: tidak masuk log server dan header Referer
+	link := base + "/dashboard#/invite/" + tok // di fragment: tidak masuk log server dan header Referer
 	out := map[string]any{"email": email, "sent": false}
 	if c.Mail.Enabled() {
-		subj, text, html := inviteMail(link, role)
+		subj, text, html := inviteMail(link, role, in.Lang)
 		if err := c.Mail.Send(ctx, email, subj, text, html); err != nil {
 			c.Log.Warn("email undangan gagal dikirim", "err", err)
 			out["error"] = "Email tidak terkirim: " + err.Error()
@@ -217,30 +216,15 @@ func (c *Console) userInvite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, out)
 }
 
-func inviteMail(link, role string) (subject, text, htmlBody string) {
-	as := "pengguna"
-	if role == "admin" {
-		as = "admin"
-	}
-	subject = "Undangan masuk ke sky-runner"
-	text = "Anda diundang menjadi " + as + " di sky-runner.\n\nBuka tautan ini untuk membuat password dan akun Anda (berlaku 7 hari):\n" + link + "\n\nAbaikan email ini bila Anda tidak merasa diundang."
-	htmlBody = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1a1a1a">` +
-		`<h2 style="margin:0 0 12px">Undangan ke sky-runner</h2>` +
-		`<p>Anda diundang menjadi <b>` + as + `</b>. Buat password untuk menyelesaikan akun Anda.</p>` +
-		`<p style="margin:24px 0"><a href="` + html.EscapeString(link) + `" style="background:#4f46e5;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block">Buat akun</a></p>` +
-		`<p style="color:#666;font-size:13px">Tautan berlaku 7 hari. Abaikan email ini bila Anda tidak merasa diundang.</p></div>`
-	return
-}
-
 func (c *Console) invitesList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := timeout(r)
 	defer cancel()
-	l, err := c.A.ListInvites(ctx)
+	p, err := c.A.InvitesPage(ctx, query(r))
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	writeJSON(w, http.StatusOK, p)
 }
 
 func (c *Console) inviteRevoke(w http.ResponseWriter, r *http.Request) {
@@ -384,14 +368,9 @@ func (c *Console) labelDelete(w http.ResponseWriter, r *http.Request) {
 
 func (c *Console) notifications(w http.ResponseWriter, r *http.Request) {
 	u := c.user(r)
-	ctx, cancel := timeout(r)
-	defer cancel()
-	list, unread, err := c.A.Notifications(ctx, u.ID, u.Role)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": list, "unread": unread})
+	c.cached(w, r, u.ID, []string{"notifications", "users"}, func(ctx context.Context) (any, error) {
+		return c.A.Notifications(ctx, u.ID, u.Role, query(r).Page)
+	})
 }
 
 func (c *Console) notificationsRead(w http.ResponseWriter, r *http.Request) {
@@ -472,16 +451,17 @@ func (c *Console) githubOAuthPut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// --- kaitkan akun GitHub (setelah login) -----------------------------------------------
+// --- masuk lewat GitHub, dan kaitkan akun GitHub (setelah login) -------------------------
 
-// pending: siapa yang memulai alur dan ke mana kembali (admin ke halaman Akun).
+// pending: siapa yang memulai alur (0 = belum masuk: masuk atau mendaftar) dan ke mana
+// kembali (admin ke halaman Akun).
 type pending struct {
 	user int64
 	back string
 }
 
 func (c *Console) linkFail(w http.ResponseWriter, r *http.Request, msg, back string) {
-	http.Redirect(w, r, "/?github_error="+url.QueryEscape(msg)+back, http.StatusFound)
+	http.Redirect(w, r, "/dashboard?github_error="+url.QueryEscape(msg)+back, http.StatusFound)
 }
 
 func (c *Console) secureCookie(r *http.Request) bool {
@@ -490,17 +470,12 @@ func (c *Console) secureCookie(r *http.Request) bool {
 }
 
 // githubStart mengalihkan ke GitHub dengan state acak yang juga disimpan di cookie.
-// Hanya untuk user yang sudah login.
+// Yang sudah login mengaitkan akunnya; yang belum, masuk atau mendaftar.
 func (c *Console) githubStart(w http.ResponseWriter, r *http.Request) {
-	u := c.user(r)
-	if u == nil {
-		http.Redirect(w, r, "/", http.StatusFound)
-		return
-	}
 	id, _, ok := c.GH.OAuthCreds()
 	base, err := c.baseURL(r)
 	if c.OAuth == nil || !ok || err != nil {
-		c.linkFail(w, r, "Pengaitan GitHub belum diatur admin.", "")
+		c.linkFail(w, r, "Login GitHub belum diatur admin.", "")
 		return
 	}
 	b := make([]byte, 24)
@@ -509,11 +484,14 @@ func (c *Console) githubStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := base64.RawURLEncoding.EncodeToString(b)
-	back := ""
-	if u.Role == "admin" {
-		back = "#/settings/account"
+	var p pending
+	if u := c.user(r); u != nil {
+		p.user = u.ID
+		if u.Role == "admin" {
+			p.back = "#/settings/account"
+		}
 	}
-	c.oauthPending.Store(state, pending{u.ID, back})
+	c.oauthPending.Store(state, p)
 	time.AfterFunc(10*time.Minute, func() { c.oauthPending.Delete(state) })
 	// Lax: callback datang dari github.com (navigasi lintas situs), Strict tidak akan terkirim.
 	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Value: state, Path: "/auth/github", MaxAge: 600,
@@ -537,13 +515,13 @@ func (c *Console) githubCallback(w http.ResponseWriter, r *http.Request) {
 	p := uid.(pending)
 	userID, back := p.user, p.back
 	if q.Get("error") != "" || q.Get("code") == "" {
-		c.linkFail(w, r, "Pengaitan GitHub dibatalkan.", back)
+		c.linkFail(w, r, "Permintaan ke GitHub dibatalkan.", back)
 		return
 	}
 	id, secret, ok := c.GH.OAuthCreds()
 	base, berr := c.baseURL(r)
 	if c.OAuth == nil || !ok || berr != nil {
-		c.linkFail(w, r, "Pengaitan GitHub belum diatur admin.", back)
+		c.linkFail(w, r, "Login GitHub belum diatur admin.", back)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -566,7 +544,13 @@ func (c *Console) githubCallback(w http.ResponseWriter, r *http.Request) {
 		c.linkFail(w, r, "Gagal membaca instalasi GitHub App.", back)
 		return
 	}
-	if err := c.A.LinkGitHub(ctx, userID, gu.ID, gu.Login, gu.Avatar); err != nil {
+	if userID == 0 {
+		u, ok := c.githubSignIn(ctx, w, r, gu)
+		if !ok {
+			return
+		}
+		userID = u.ID
+	} else if err := c.A.LinkGitHub(ctx, userID, gu.ID, gu.Login, gu.Avatar); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			c.linkFail(w, r, "Akun GitHub ini sudah dikaitkan ke pengguna lain.", back)
 			return
@@ -584,46 +568,74 @@ func (c *Console) githubCallback(w http.ResponseWriter, r *http.Request) {
 		c.linkFail(w, r, "Terjadi kesalahan di server.", back)
 		return
 	}
+	c.Cache.Bump() // instalasi dan repo pengguna ini mungkin berubah
+	if p.user == 0 {
+		// Sesi baru dibuat setelah semuanya berhasil.
+		if err := c.newSession(w, r, &store.User{ID: userID}); err != nil {
+			c.Log.Error("login github: buat sesi", "err", err)
+			c.linkFail(w, r, "Terjadi kesalahan di server.", "")
+			return
+		}
+	}
 	c.Log.Info("github dikaitkan", "login", gu.Login, "installations", len(list))
-	http.Redirect(w, r, "/"+back, http.StatusFound)
+	http.Redirect(w, r, "/dashboard"+back, http.StatusFound)
+}
+
+// githubSignIn: akun yang sudah terkait langsung masuk; yang belum dibuat hanya bila
+// pendaftaran dibuka admin. false = jawaban sudah dikirim.
+func (c *Console) githubSignIn(ctx context.Context, w http.ResponseWriter, r *http.Request, gu *github.GitHubUser) (*store.User, bool) {
+	open, err := c.A.OpenSignup(ctx)
+	var u *store.User
+	if err == nil {
+		u, err = c.A.GitHubUser(ctx, gu.ID, gu.Login, gu.Avatar, open)
+	}
+	msg := ""
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		msg = "Akun GitHub ini belum terdaftar. Minta undangan ke admin."
+	case errors.Is(err, store.ErrDisabled):
+		msg = "Akun ini dinonaktifkan admin."
+	case err != nil:
+		c.Log.Error("login github", "err", err)
+		msg = "Terjadi kesalahan di server."
+	case u.Role == "admin": // akun GitHub yang dibobol tidak boleh membuka seluruh control plane
+		msg = "Akun admin masuk dengan email dan password."
+	}
+	if msg != "" {
+		c.linkFail(w, r, msg, "")
+		return nil, false
+	}
+	return u, true
 }
 
 // --- workspace user -----------------------------------------------------------------------
 
 func (c *Console) me(w http.ResponseWriter, r *http.Request) {
 	u := c.user(r)
-	ctx, cancel := timeout(r)
-	defer cancel()
-	t, err := c.A.UserTenants(ctx, u.ID)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	o, err := c.A.Overview(ctx)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
 	st := c.GH.Status()
-	// hosts_ready: ada host yang menerima job baru. Jumlah dan nama host tetap urusan admin.
-	out := map[string]any{"user": u, "installations": t, "app_ready": st.Configured, "hosts_ready": o.HostsByStatus["active"] > 0}
-	if st.Slug != "" {
-		out["install_url"] = c.githubWeb() + "/apps/" + st.Slug + "/installations/new"
-	}
-	writeJSON(w, http.StatusOK, out)
+	c.cached(w, r, u.ID, append([]string{"hosts", "users"}, tenantTopics...), func(ctx context.Context) (any, error) {
+		t, err := c.A.UserTenants(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		o, err := c.A.Overview(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// hosts_ready: ada host yang menerima job baru. Jumlah dan nama host tetap urusan admin.
+		out := map[string]any{"user": map[string]any{"github_login": u.GitHubLogin}, "installations": t, "app_ready": st.Configured, "hosts_ready": o.HostsByStatus["active"] > 0}
+		if st.Slug != "" {
+			out["install_url"] = c.githubWeb() + "/apps/" + st.Slug + "/installations/new"
+		}
+		return out, nil
+	})
 }
 
 func (c *Console) meJobs(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	q := r.URL.Query()
-	page, _ := strconv.Atoi(q.Get("page"))
-	p, err := c.A.UserJobs(ctx, c.user(r).ID, store.JobFilter{Status: q.Get("status"), Repo: q.Get("repo"), Page: page})
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, p)
+	id, q := c.user(r).ID, r.URL.Query()
+	c.cached(w, r, id, []string{"jobs", "users"}, func(ctx context.Context) (any, error) {
+		return c.A.UserJobs(ctx, id, store.JobFilter{Status: q.Get("status"), Repo: q.Get("repo"), Page: query(r).Page})
+	})
 }
 
 func (c *Console) meJob(w http.ResponseWriter, r *http.Request) {
@@ -654,20 +666,16 @@ func (c *Console) meJob(w http.ResponseWriter, r *http.Request) {
 
 // meLabels: label yang sedang dilayani, supaya user tahu apa yang bisa ditulis di runs-on.
 func (c *Console) meLabels(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	all, err := c.A.Labels(ctx)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	out := []store.LabelRow{}
-	for _, l := range all {
-		if l.Enabled {
-			out = append(out, l)
+	c.cached(w, r, 0, []string{"labels"}, func(ctx context.Context) (any, error) {
+		all, err := c.A.Labels(ctx)
+		out := []store.LabelRow{}
+		for _, l := range all {
+			if l.Enabled {
+				out = append(out, l)
+			}
 		}
-	}
-	writeJSON(w, http.StatusOK, out)
+		return out, err
+	})
 }
 
 // owned memastikan instalasi di URL milik user yang login.
@@ -691,81 +699,117 @@ func (c *Console) owned(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-func (c *Console) githubRepos(ctx context.Context, w http.ResponseWriter, id int64) ([]github.Repo, bool) {
-	repos, err := c.GH.Repos(ctx, id)
-	if err != nil {
-		c.Log.Warn("ambil repo instalasi gagal", "installation", id, "err", err)
-		msg := "Tidak bisa membaca repo dari GitHub. Coba lagi sebentar."
-		if github.IsStatus(err, http.StatusNotFound) {
-			msg = "GitHub App sudah dilepas dari akun ini. Pasang lagi lewat tombol Pasang GitHub App."
-		}
-		jsonErr(w, http.StatusBadGateway, msg)
-		return nil, false
+func (c *Console) reposFail(w http.ResponseWriter, id int64, err error) {
+	c.Log.Warn("ambil repo instalasi gagal", "installation", id, "err", err)
+	msg := "Tidak bisa membaca repo dari GitHub. Coba lagi sebentar."
+	if github.IsStatus(err, http.StatusNotFound) {
+		msg = "GitHub App sudah dilepas dari akun ini. Pasang lagi lewat tombol Pasang GitHub App."
 	}
-	sort.Slice(repos, func(i, j int) bool { return repos[i].FullName < repos[j].FullName })
-	return repos, true
+	jsonErr(w, http.StatusBadGateway, msg)
 }
 
+func sortRepos(l []github.Repo) {
+	sort.Slice(l, func(i, j int) bool { return l[i].FullName < l[j].FullName })
+}
+
+type repoItem struct {
+	FullName string `json:"full_name"`
+	Private  bool   `json:"private"`
+	Selected bool   `json:"selected"`
+}
+
+// meRepos: satu halaman repo. allowed=1 hanya memuat yang boleh memakai runner.
 func (c *Console) meRepos(w http.ResponseWriter, r *http.Request) {
 	id, ok := c.owned(w, r)
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	mode, sel, err := c.A.TenantRepos(ctx, id)
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	repos, ok := c.githubRepos(ctx, w, id)
-	if !ok {
+	// Daftarnya datang dari GitHub, jadi disimpan semenit: pindah halaman dan mencari tidak memanggil GitHub lagi.
+	raw, err := c.Cache.Get(ctx, "repos:"+strconv.FormatInt(id, 10), time.Minute, []string{"github"}, func(ctx context.Context) ([]byte, error) {
+		repos, err := c.GH.Repos(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(repos)
+	})
+	var repos []github.Repo
+	if err == nil {
+		err = json.Unmarshal(raw, &repos)
+	}
+	if err != nil {
+		c.reposFail(w, id, err)
 		return
 	}
+	sortRepos(repos)
 	chosen := map[string]bool{}
 	for _, s := range sel {
 		chosen[s] = true
 	}
-	type item struct {
-		FullName string `json:"full_name"`
-		Private  bool   `json:"private"`
-		Selected bool   `json:"selected"`
+	q, onlyAllowed := query(r), r.URL.Query().Get("allowed") != ""
+	list, selected := []repoItem{}, 0
+	for _, rp := range repos {
+		it := repoItem{rp.FullName, rp.Private, chosen[rp.FullName]}
+		if it.Selected {
+			selected++
+		}
+		if onlyAllowed && mode == "selected" && !it.Selected || !strings.Contains(strings.ToLower(it.FullName), strings.ToLower(q.Q)) {
+			continue
+		}
+		list = append(list, it)
 	}
-	list := make([]item, len(repos))
-	for i, rp := range repos {
-		list[i] = item{rp.FullName, rp.Private, chosen[rp.FullName]}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "repos": list})
+	writeJSON(w, http.StatusOK, struct {
+		store.Page[repoItem]
+		Mode     string `json:"mode"`
+		Selected int    `json:"selected"`
+	}{store.PageOf(list, q.Page, len(repos)), mode, selected})
 }
 
+// meReposPut: browser hanya memegang satu halaman, jadi ia mengirim yang ditambah dan yang dilepas saja.
 func (c *Console) meReposPut(w http.ResponseWriter, r *http.Request) {
 	id, ok := c.owned(w, r)
 	if !ok {
 		return
 	}
 	var in struct {
-		Mode  string   `json:"mode"`
-		Repos []string `json:"repos"`
+		Mode   string   `json:"mode"`
+		Add    []string `json:"add"`
+		Remove []string `json:"remove"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
 	if !readJSONLimited(w, r, &in) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	repos := []string{}
 	if in.Mode == "selected" {
-		all, ok := c.githubRepos(ctx, w, id)
-		if !ok {
+		all, err := c.GH.Repos(ctx, id)
+		if err != nil {
+			c.reposFail(w, id, err)
 			return
 		}
-		have := map[string]bool{}
-		for _, rp := range all {
-			have[rp.FullName] = true
+		_, cur, err := c.A.TenantRepos(ctx, id)
+		if err != nil {
+			c.fail(w, err)
+			return
 		}
-		for _, name := range in.Repos {
-			if have[name] { // hanya repo yang memang diberikan ke instalasi ini
-				repos = append(repos, name)
+		want := map[string]bool{}
+		for _, n := range append(cur, in.Add...) {
+			want[n] = true
+		}
+		for _, n := range in.Remove {
+			delete(want, n)
+		}
+		for _, rp := range all {
+			if want[rp.FullName] { // hanya repo yang memang diberikan ke instalasi ini
+				repos = append(repos, rp.FullName)
 			}
 		}
 		if len(repos) == 0 {

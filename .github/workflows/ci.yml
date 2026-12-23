@@ -60,7 +60,7 @@ jobs:
         run: |
           code=true
           if [ -n "$PR" ]; then
-            n=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' | grep -vcE '^(docs/|LICENSE)|\.md$' || true)
+            n=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename | select(startswith("ui/") or (test("^(docs/|LICENSE)|[.]md$") | not))' | wc -l)
             [ "$n" = 0 ] && code=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -81,7 +81,14 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U skytest -d skytest"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8.10.5-trixie
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      SKY_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       SKY_TEST_DATABASE_URL: postgres://skytest:skytest@127.0.0.1:5432/skytest?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

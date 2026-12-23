@@ -2,6 +2,7 @@
   // Kolom password dengan tombol mata. rules=true menampilkan daftar syarat yang terpenuhi.
   import Icon from './Icon.svelte'
   import { passwordChecks } from './password.js'
+  import { tr } from './i18n.js'
   let { label, value = $bindable(''), autocomplete = 'current-password', rules = false, required = true, placeholder = '' } = $props()
   let show = $state(false)
   const id = $props.id()
@@ -11,11 +12,11 @@
   <label for={id}>{label}</label>
   <span class="pw">
     <input {id} class="input" type={show ? 'text' : 'password'} bind:value {autocomplete} {required} {placeholder} />
-    <button type="button" aria-label="Tampilkan password" aria-pressed={show} onclick={() => (show = !show)}><Icon name={show ? 'eyeoff' : 'eye'} size={22} /></button>
+    <button type="button" aria-label={tr('Tampilkan password')} aria-pressed={show} onclick={() => (show = !show)}><Icon name={show ? 'eyeoff' : 'eye'} size={22} /></button>
   </span>
   {#if rules}
-    <ul aria-label="Syarat password">
-      {#each passwordChecks(value) as c}<li class:ok={c.ok}><Icon name={c.ok ? 'check' : 'dot'} size={17} />{c.label}<span class="sr">{c.ok ? ', terpenuhi' : ', belum'}</span></li>{/each}
+    <ul aria-label={tr('Syarat password')}>
+      {#each passwordChecks(value) as c}<li class:ok={c.ok}><Icon name={c.ok ? 'check' : 'dot'} size={17} />{c.label}<span class="sr">, {c.ok ? tr('terpenuhi') : tr('belum terpenuhi')}</span></li>{/each}
     </ul>
   {/if}
 </div>

@@ -12,7 +12,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.4.4](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.4.4) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.4.7](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.4.7) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -21,6 +21,7 @@ flowchart LR
   GH[GitHub] -- webhook workflow_job --> CD[reverse proxy TLS<br/>milikmu / Dokploy]
   CD --> CT[controller Go]
   CT <--> PG[(PostgreSQL)]
+  CT <-. cache .-> RD[(Redis)]
   CT -- JIT runner config --> GH
   AG[host agent<br/>systemd] -- claim job --> CD
   AG -- jailer --> VM1[microVM job A]

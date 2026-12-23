@@ -25,6 +25,7 @@ go vet ./...
 go test -race ./...                          # unit test + cek statis compose
 # integration test (database kosong; skema dihapus tiap test):
 SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disable' go test -race -p 1 ./...
+# tambahkan SKY_TEST_REDIS_URL='redis://127.0.0.1:6379/0' untuk menguji cache dengan Redis nyata
 shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
 hadolint --ignore DL3008 --ignore DL3003 Dockerfile image/Dockerfile
 docker compose --profile monitoring config -q
@@ -39,6 +40,7 @@ Bagian yang butuh KVM (agent nyata, guest image) diuji manual dengan [test/e2e](
 - Komentar menjelaskan **kenapa**, bukan apa.
 - Logika non-trivial wajib punya test. Bug fix datang dengan test yang gagal sebelum perbaikan.
 - Migrasi database hanya maju (`internal/db/migrations/NNNN_nama.sql`); jangan ubah migrasi yang sudah dirilis.
+- Teks di konsol web ditulis dengan `tr()` supaya bisa diterjemahkan. Menambah bahasa cukup satu berkas: [docs/translating.md](docs/translating.md).
 - Bahasa: dokumentasi pengguna dan komentar boleh Bahasa Indonesia; identifier, log key, dan pesan commit teknis dalam bahasa Inggris boleh.
 
 ## Aturan keamanan yang tidak bisa ditawar

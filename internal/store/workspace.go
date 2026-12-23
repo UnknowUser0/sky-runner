@@ -25,10 +25,14 @@ type UserRow struct {
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
+	return s.users(ctx, `ORDER BY role, username`)
+}
+
+func (s *Store) users(ctx context.Context, rest string, args ...any) ([]UserRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT `+userCols+`, disabled, created_at, last_login_at,
 		       (SELECT count(*) FROM user_installations ui WHERE ui.user_id = users.id)::int
-		FROM users ORDER BY role, username`)
+		FROM users `+rest, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -118,12 +122,17 @@ type Install struct {
 }
 
 // SyncUserInstallations mengganti daftar instalasi milik user dengan hasil dari GitHub
-// dan memastikan tenant-nya ada (sebelum job pertama pun).
+// dan memastikan tenant-nya ada (sebelum job pertama pun). GitHub juga menyebut instalasi akun
+// pribadi milik orang lain bila user berkolaborasi di salah satu reponya; itu tidak ikut disimpan.
 func (s *Store) SyncUserInstallations(ctx context.Context, userID int64, in []Install) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var me string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(github_login, '') FROM users WHERE id = $1`, userID).Scan(&me); err != nil {
+			return err
+		}
 		ids := make([]int64, 0, len(in))
 		for _, i := range in {
-			if i.Type != "User" && i.Type != "Organization" {
+			if i.Type != "Organization" && (i.Type != "User" || !strings.EqualFold(i.Login, me)) {
 				continue
 			}
 			ids = append(ids, i.ID)
@@ -143,7 +152,7 @@ func (s *Store) SyncUserInstallations(ctx context.Context, userID int64, in []In
 }
 
 func (s *Store) UserTenants(ctx context.Context, userID int64) ([]TenantRow, error) {
-	return s.scanTenants(ctx, ` WHERE t.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`, userID)
+	return s.scanTenants(ctx, `tenants t WHERE t.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`, userID)
 }
 
 func (s *Store) UserOwns(ctx context.Context, userID, installation int64) (bool, error) {
@@ -166,11 +175,10 @@ type JobPage struct {
 	Total   int      `json:"total"`
 	All     int      `json:"all"`
 	Running int      `json:"running"`
+	Page    int      `json:"page"`
 	PerPage int      `json:"per_page"`
 	Repos   []string `json:"repos"`
 }
-
-const jobsPerPage = 10
 
 func (s *Store) UserJobs(ctx context.Context, userID int64, f JobFilter) (*JobPage, error) {
 	const mine = `j.installation_id IN (SELECT installation_id FROM user_installations WHERE user_id = $1)`
@@ -181,8 +189,7 @@ func (s *Store) UserJobs(ctx context.Context, userID int64, f JobFilter) (*JobPa
 		WHEN 'failed' THEN j.status = 'completed' AND j.conclusion IN ('failure', 'timed_out', 'startup_failure')
 		WHEN 'rejected' THEN j.status = 'rejected'
 		ELSE false END`
-	f.Page = min(max(f.Page, 1), 1_000_000)
-	p := &JobPage{PerPage: jobsPerPage}
+	p := &JobPage{PerPage: perPage}
 	err := s.Pool.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE `+match+`), count(*), count(*) FILTER (WHERE j.status IN ('queued', 'running')),
 		  coalesce(array_agg(DISTINCT j.repo_full_name ORDER BY j.repo_full_name), '{}')
@@ -191,7 +198,9 @@ func (s *Store) UserJobs(ctx context.Context, userID int64, f JobFilter) (*JobPa
 	if err != nil {
 		return nil, err
 	}
-	p.Jobs, err = s.jobs(ctx, mine+` AND `+match, jobsPerPage, (f.Page-1)*jobsPerPage, userID, f.Repo, f.Status)
+	pg := newPage[JobRow](f.Page, p.Total, p.All)
+	p.Page = pg.No
+	p.Jobs, err = s.jobs(ctx, mine+` AND `+match, perPage, pg.offset(), userID, f.Repo, f.Status)
 	return p, err
 }
 

@@ -5,8 +5,9 @@
   import { gridStep } from './curve.js'
   import { grow } from './motion.js'
   import Scrub from './Scrub.svelte'
+  import { date, num, tr } from './i18n.js'
 
-  let { data, step, series, line = false, fmt = (v) => v.toLocaleString('id-ID', { maximumFractionDigits: 1 }), at = $bindable(null), label } = $props()
+  let { data, step, series, line = false, fmt = (v) => num(v), at = $bindable(null), label } = $props()
   const H = 210, L = 58, B = 28, T = 8
   let w = $state(0)
   let off = $state([]) // seri yang disembunyikan lewat legenda
@@ -27,8 +28,8 @@
   const pts = $derived(line ? rows.flatMap(([v], i) => (data[i]?.[series[0].key] ? [[X(i), Y(v)]] : [])) : [])
 
   const day = { day: 'numeric', month: 'short' }, hm = { hour: '2-digit', minute: '2-digit' }
-  const tick = (t) => new Date(t)[step >= 21600 ? 'toLocaleDateString' : 'toLocaleTimeString']('id-ID', step >= 21600 ? day : hm)
-  const full = (t) => new Date(t).toLocaleString('id-ID', step >= 86400 ? day : { ...day, ...hm })
+  const tick = (t) => date(t, step >= 21600 ? day : hm)
+  const full = (t) => date(t, step >= 86400 ? day : { ...day, ...hm })
   const every = $derived(Math.max(1, Math.ceil(76 / (band || 76))))
   const shown = $derived(at ?? data.length - 1)
   const text = $derived(data[shown] ? `${full(data[shown].t)}: ` + on.map((s) => `${s.name} ${fmt(data[shown][s.key])}`).join(', ') : '')
@@ -57,11 +58,11 @@
   <div class="over" style:left="{L}px" style:bottom="{B}px"><Scrub n={data.length} bind:at {label} {text} band /></div>
 </div>
 <div class="read" aria-hidden="true">
-  <b>{at === null ? 'Tunjuk grafik untuk rinciannya' : full(data[at]?.t)}</b>
-  {#if line && at !== null}<span>{data[at]?.[series[0].key] ? fmt(data[at][series[0].key]) : 'Tidak ada VM'}</span>{/if}
+  <b>{at === null ? tr('Tunjuk grafik untuk rinciannya') : full(data[at]?.t)}</b>
+  {#if line && at !== null}<span>{data[at]?.[series[0].key] ? fmt(data[at][series[0].key]) : tr('Tidak ada VM')}</span>{/if}
 </div>
 {#if !line}
-  <div class="legend" role="group" aria-label="Seri yang ditampilkan">
+  <div class="legend" role="group" aria-label={tr('Seri yang ditampilkan')}>
     {#each series as s}
       <button aria-pressed={!off.includes(s.key)} onclick={() => toggle(s.key)}><i style:background={s.color}></i>{s.name}{#if at !== null && !off.includes(s.key)}<b>{fmt(data[at]?.[s.key] ?? 0)}</b>{/if}</button>
     {/each}
@@ -81,7 +82,7 @@
   .read b { color: var(--soft); }
   .legend { display: flex; flex-wrap: wrap; gap: 0 18px; }
   .legend button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 16px; }
-  .legend i { width: 14px; height: 14px; border-radius: 4px; }
+  .legend i { width: 14px; height: 14px; }
   .legend [aria-pressed='false'] { color: var(--soft); text-decoration: line-through; }
   .legend [aria-pressed='false'] i { opacity: 0.3; }
 </style>

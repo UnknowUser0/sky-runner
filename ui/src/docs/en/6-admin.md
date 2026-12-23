@@ -1,0 +1,34 @@
+# Running the server
+
+This page is for admins.
+
+## Connect GitHub
+
+Without a GitHub App, sky-runner receives no jobs. Open [GitHub App](/dashboard#/settings/github) and follow the steps. The server address must be https and reachable from the internet.
+
+## Who can use it
+
+- **Invitations.** Invite people by email on the [Users](/dashboard#/users) page. The link is valid for 7 days.
+- **Open sign-up.** When it's on, anyone with a GitHub account can sign up and run jobs on your machines. Usage limits still apply.
+
+Admins sign in with email and password. Admin accounts can't sign in with GitHub.
+
+## Labels, limits, and tenants
+
+- [Labels](/dashboard#/labels) sets the names used in `runs-on` and their VM sizes.
+- [Limits](/dashboard#/limits) apply to every tenant.
+- [Tenants](/dashboard#/tenants) are the accounts or organizations that installed the GitHub App. Each tenant can get its own limits or be suspended.
+
+Changes apply to the next job, without a restart.
+
+## Updating
+
+The [Updates](/dashboard#/settings/updates) page tells you when a new version is out and how to install it. Back up the database before you update.
+
+## Forgot the admin password
+
+Run this on the control plane machine:
+
+```bash
+printf "%s\n" "New-Password-1!" | docker compose exec -T controller /sky-runner users set-password <email>
+```

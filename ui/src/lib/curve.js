@@ -1,20 +1,5 @@
-// Hitungan murni untuk bukit dan grafik, terpisah dari DOM supaya bisa dites.
+// Hitungan murni untuk grafik, terpisah dari DOM supaya bisa dites.
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n))
-
-// Tinggi (Y) punggung bukit di indeks pecahan f. ys = Y tiap titik; bentuknya sama dengan path() di Hills.
-export function ridge(ys, f) {
-  f = clamp(f, 0, ys.length - 1)
-  const i = Math.min(Math.floor(f), ys.length - 2)
-  if (i < 0) return ys[0]
-  // Titik kendali di tengah: x(t) = 1,5t(1-t) + t^3, y(t) = 3t^2 - 2t^3. x(t) selalu naik, jadi cukup dibagi dua.
-  let lo = 0, hi = 1
-  for (let k = 0; k < 20; k++) {
-    const t = (lo + hi) / 2
-    if (1.5 * t * (1 - t) + t ** 3 < f - i) lo = t
-    else hi = t
-  }
-  return ys[i] + (ys[i + 1] - ys[i]) * (3 * lo * lo - 2 * lo ** 3)
-}
 
 // Baris di antara prev dan next pada kemajuan p (0..1), merambat dari kiri ke kanan.
 // Jumlah baris boleh berbeda: prev dicuplik ulang; prev kosong berarti tumbuh dari nol.

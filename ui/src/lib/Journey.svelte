@@ -24,12 +24,12 @@
 <style>
   ol { display: grid; grid-template-columns: repeat(var(--n), 1fr); }
   .rail { display: flex; align-items: center; height: 32px; }
-  .dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--h2); color: var(--bg); }
+  .dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--run); color: var(--bg); }
   .s0 { background: none; border: 3px solid var(--edge); }
   .s2 { width: 32px; height: 32px; background: var(--sun); }
   .s3 { width: 32px; height: 32px; background: var(--bad); }
   .line { flex: 1; height: 6px; background: var(--track); }
-  .line i { display: block; width: 100%; height: 100%; background: var(--h2); transform-origin: 0 0; }
+  .line i { display: block; width: 100%; height: 100%; background: var(--run); transform-origin: 0 0; }
   .dot i { width: 32px; height: 32px; border-radius: 50%; background: var(--sun); }
   .txt { display: grid; margin-top: 10px; padding-right: 12px; }
   @container main (max-width: 760px) {

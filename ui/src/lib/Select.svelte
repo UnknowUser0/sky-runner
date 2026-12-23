@@ -53,8 +53,8 @@
   .sel { position: relative; }
   button { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
   button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  ul { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; min-width: 100%; max-height: 300px; overflow-y: auto; padding: 6px; background: var(--bg); border: 2px solid var(--edge); border-radius: 18px; }
-  li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 0 12px; border-radius: 12px; cursor: pointer; white-space: nowrap; }
-  .hi { background: var(--sky); }
+  ul { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; min-width: 100%; max-height: 300px; overflow-y: auto; padding: 6px; background: var(--bg); border: 2px solid var(--edge); }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 0 12px; cursor: pointer; white-space: nowrap; }
+  .hi { background: var(--fill); }
   li[aria-selected='true'] { font-weight: 600; }
 </style>

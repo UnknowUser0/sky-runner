@@ -158,10 +158,10 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		status, rejectReason = "rejected", &reason
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, reject_reason)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO NOTHING`,
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, reject_reason, repo_private)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (id) DO NOTHING`,
 		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
-		d.Label, status, rejectReason)
+		d.Label, status, rejectReason, ev.RepoPrivate)
 	if err != nil {
 		return "", "", err
 	}
@@ -217,13 +217,13 @@ func startJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	}
 	// Webhook bisa datang tidak berurutan: in_progress sebelum queued diproses.
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, runner_name, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now())
-		ON CONFLICT (id) DO UPDATE SET status = 'running', runner_name = EXCLUDED.runner_name, reject_reason = NULL,
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, runner_name, started_at, repo_private)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now(), $10)
+		ON CONFLICT (id) DO UPDATE SET status = 'running', runner_name = EXCLUDED.runner_name, reject_reason = NULL, repo_private = EXCLUDED.repo_private,
 		  started_at = coalesce(jobs.started_at, now()), updated_at = now()
 		WHERE jobs.status IN ('queued', 'running', 'rejected', 'orphaned')`,
 		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
-		d.Label, ev.RunnerName); err != nil {
+		d.Label, ev.RunnerName, ev.RepoPrivate); err != nil {
 		return "", "", err
 	}
 	if !strings.HasPrefix(ev.RunnerName, "sr-") {

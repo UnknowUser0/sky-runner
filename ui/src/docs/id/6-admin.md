@@ -1,0 +1,34 @@
+# Mengelola server
+
+Halaman ini untuk admin.
+
+## Hubungkan GitHub
+
+Tanpa GitHub App, sky-runner tidak menerima job. Buka [GitHub App](/dashboard#/settings/github) dan ikuti langkahnya. Alamat server harus https dan bisa dijangkau dari internet.
+
+## Siapa yang boleh memakai
+
+- **Undangan.** Undang lewat email di halaman [Pengguna](/dashboard#/users). Tautannya berlaku 7 hari.
+- **Pendaftaran terbuka.** Kalau diaktifkan, siapa saja yang punya akun GitHub bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.
+
+Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub.
+
+## Label, limit, dan tenant
+
+- [Label](/dashboard#/labels) mengatur nama yang ditulis di `runs-on` beserta ukuran VM-nya.
+- [Limit](/dashboard#/limits) berlaku untuk semua tenant.
+- [Tenant](/dashboard#/tenants) adalah akun atau organisasi yang memasang GitHub App. Tiap tenant bisa diberi batas sendiri atau ditangguhkan.
+
+Perubahan berlaku untuk job berikutnya, tanpa restart.
+
+## Memperbarui
+
+Halaman [Pembaruan](/dashboard#/settings/updates) memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.
+
+## Lupa password admin
+
+Jalankan di mesin control plane:
+
+```bash
+printf "%s\n" "Password-Baru-1!" | docker compose exec -T controller /sky-runner users set-password <email>
+```

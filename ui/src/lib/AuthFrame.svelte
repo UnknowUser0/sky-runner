@@ -1,20 +1,20 @@
 <script>
-  // Halaman sebelum masuk: langit di satu sisi, formulir di sisi lain.
-  import { isDark } from './theme.svelte.js'
-  import Hills from './Hills.svelte'
+  // Halaman sebelum masuk: jam di satu sisi, formulir di sisi lain. Busurnya menit yang sudah lewat di jam ini.
+  import Dial from './Dial.svelte'
   import Logo from './Logo.svelte'
-  import Weather from './Weather.svelte'
-  let { title, text = '', weather, version, children } = $props()
-  const hills = [14, 20, 34, 30, 44, 62, 50, 36, 40, 28].map((vcpu) => ({ vcpu }))
+  import { clock, hhmm } from './clock.svelte.js'
+  import Prefs from './Prefs.svelte'
+  import { tr } from './i18n.js'
+  let { title, text = '', version, children } = $props()
+  const part = $derived(new Date(clock.t).getMinutes() / 60)
 </script>
 
 <div class="auth">
-  <div class="sky {weather}">
-    <span class="brand"><Logo size={46} />sky-runner</span>
-    <span class="icon"><Weather kind={isDark() && weather !== 'storm' ? 'moon' : weather} width={210} onsky alive /></span>
-    <div class="hills"><Hills load={hills} max={70} /></div>
+  <div class="ground">
+    <span class="brand"><Logo size={36} />sky-runner</span>
+    <div class="dial"><Dial gauges={[{ part, tone: '#ffc61a' }]} big={hhmm(clock.t)} small={tr('sekarang')} label={tr('Jam menunjukkan pukul {t}', { t: hhmm(clock.t) })} /></div>
   </div>
-  <main><div>
+  <main><div class="top"><Prefs /></div><div class="form">
     <h1>{title}</h1>
     {#if text}<p class="soft lead">{text}</p>{/if}
     {@render children?.()}
@@ -23,20 +23,18 @@
 </div>
 
 <style>
-  .auth { display: grid; grid-template-columns: 1fr 1.1fr; min-height: 100vh; }
-  .sky { position: relative; overflow: hidden; min-height: 200px; padding: 36px 44px; }
-  .brand { display: flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
-  .icon { position: absolute; right: 12%; top: 22%; }
-  .hills { position: absolute; left: 0; right: 0; bottom: 0; height: 38%; }
-  main { display: grid; place-items: center; padding: 56px 24px; }
-  main > div { width: 100%; max-width: 440px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .lead { margin-top: -10px; font-size: 18px; overflow-wrap: anywhere; }
+  .auth { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); min-height: 100vh; }
+  .ground { display: grid; grid-template-rows: auto 1fr; padding: 30px 40px 40px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 900; letter-spacing: -0.03em; }
+  .dial { place-self: center; width: min(100%, 78vh, 640px); }
+  main { display: grid; grid-template: auto 1fr / minmax(0, 1fr); place-items: center; padding: 20px 24px 56px; }
+  .form { width: 100%; max-width: 440px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .top { justify-self: end; }
+  .lead { margin-top: -8px; font-size: 18px; overflow-wrap: anywhere; }
   @media (max-width: 900px) {
     .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-    .sky { padding: 20px 24px; }
-    .icon { top: 14px; right: 20px; }
-    .icon :global(svg) { width: 110px; height: 100px; }
-    .hills { height: 70px; }
-    main { padding: 32px 24px; align-items: start; }
+    .ground { grid-template: auto / 1fr auto; align-items: center; padding: 14px 20px; }
+    .dial { width: 92px; }
+    main { padding: 10px 20px 32px; align-items: start; }
   }
 </style>

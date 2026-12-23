@@ -25,10 +25,11 @@ function connect() {
 }
 
 // live(['hosts', 'jobs'], load) -> fungsi pembersih. Dipakai di $effect.
+// Tanpa topik: hanya polling (halaman publik, karena SSE wajib login).
 export function live(topics, fn, fallbackMs = 60000) {
   const s = { topics, run: debounce(fn, 250) }
   subs.add(s)
-  connect()
+  if (topics.length) connect()
   const t = setInterval(fn, fallbackMs)
   return () => {
     subs.delete(s)

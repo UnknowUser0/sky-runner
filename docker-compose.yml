@@ -1,4 +1,4 @@
-# sky-runner: control plane (controller + Postgres), plus Prometheus + Grafana (profile monitoring).
+# sky-runner: control plane (controller + Postgres + Redis), plus Prometheus + Grafana (profile monitoring).
 # Semua konfigurasi ada di .env (lihat .env.example). Yang wajib: SKY_PUBLIC_URL dan
 # POSTGRES_PASSWORD. Tidak ada bind mount ke path host, hanya volume Docker bernama,
 # jadi berjalan apa adanya di Dokploy. TLS dan domain diurus reverse proxy milikmu
@@ -31,10 +31,29 @@ services:
       retries: 10
       start_period: 20s
 
+  # Cache jawaban konsol selama beberapa detik. Isinya boleh hilang kapan saja, jadi tidak ada volume
+  # maupun penyimpanan ke disk; bila mati, controller membaca langsung dari Postgres.
+  redis:
+    image: redis:8.10.5-trixie
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    user: redis
+    tmpfs: [/data]
+    # Tanpa password: hanya terjangkau dari jaringan internal ini dan tidak dipublikasikan.
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   controller:
     # Dibangun CI dan di-pull dari GHCR. Build lokal: docker build -t sky-runner-controller:dev .
     # lalu SKY_IMAGE=sky-runner-controller dan SKY_VERSION=dev di .env.
-    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.4.4}
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.4.7}
     restart: unless-stopped
     command: ["serve"]
     # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host yang
@@ -48,6 +67,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SKY_DB_HOST: postgres:5432
+      # Isi SKY_REDIS_URL= (kosong) di .env untuk berjalan tanpa Redis, atau arahkan ke Redis lain.
+      SKY_REDIS_URL: ${SKY_REDIS_URL-redis://redis:6379/0}
       # Email undangan pengguna (opsional; tanpa ini tautan undangan disalin manual).
       SKY_SMTP_HOST: ${SKY_SMTP_HOST:-}
       SKY_SMTP_PORT: ${SKY_SMTP_PORT:-587}
@@ -57,7 +78,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # backend: ke Postgres (internal). frontend: dari reverse proxy dan egress ke API GitHub.
+      redis:
+        condition: service_started # cukup dimulai: controller tetap jalan tanpanya
+    # backend: ke Postgres dan Redis (internal). frontend: dari reverse proxy dan egress ke API GitHub.
     # /metrics ada di port 9100 yang tidak dipublikasikan (hanya untuk Prometheus).
     networks: [backend, frontend]
     read_only: true
@@ -417,5 +440,5 @@ volumes:
 
 networks:
   backend:
-    internal: true # Postgres tidak punya jalur keluar/masuk selain dari controller
+    internal: true # Postgres dan Redis tidak punya jalur keluar/masuk selain dari controller
   frontend:

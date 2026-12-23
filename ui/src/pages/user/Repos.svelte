@@ -3,36 +3,35 @@
   import Empty from '../../lib/Empty.svelte'
   import Head from '../../lib/Head.svelte'
   import Icon from '../../lib/Icon.svelte'
+  import { tr } from '../../lib/i18n.js'
   let { st, me } = $props()
 
-  // Nama repo diambil dari GitHub sekali saat halaman dibuka; gagal berarti hanya jumlahnya yang tampil.
+  // Sepuluh repo pertama yang diizinkan, diambil dari GitHub saat halaman dibuka; gagal berarti hanya jumlahnya yang tampil.
   let names = $state({})
-  for (const t of me.installations) get(`/me/installations/${t.installation_id}/repos`).then((r) => (names[t.installation_id] = r), () => {})
-  const MAX = 12
-  const allowed = (id) => (names[id]?.repos ?? []).filter((r) => names[id].mode === 'all' || r.selected).map((r) => r.full_name.split('/').at(-1))
-  const count = (t) => (t.repo_mode === 'all' ? 'semua repo diizinkan, termasuk yang baru' : `${t.repo_count}${names[t.installation_id] ? ' dari ' + names[t.installation_id].repos.length : ''} repo diizinkan`)
+  for (const t of me.installations) get(`/me/installations/${t.installation_id}/repos?allowed=1`).then((r) => (names[t.installation_id] = r), () => {})
+  const count = (t) => (t.repo_mode === 'all' ? tr('semua repo diizinkan, termasuk yang baru') : names[t.installation_id] ? tr('{repo_count} dari {n} repo diizinkan', { repo_count: t.repo_count, n: names[t.installation_id].all }) : tr('{repo_count} repo diizinkan', { repo_count: t.repo_count }))
 </script>
 
 <div class="body">
-  <Head title="Repo" sub="Hanya repo di bawah ini yang boleh memakai runner.">
+  <Head title={tr('Repo')} sub={tr('Hanya repo di bawah ini yang boleh memakai runner.')}>
     {#if me.installations.length}
-      <a class="btn" href="/auth/github/start">Segarkan dari GitHub</a>
-      {#if me.install_url}<a class="btn main" href={me.install_url} target="_blank" rel="noreferrer noopener"><Icon name="plus" />Tambah akun</a>{/if}
+      <a class="btn" href="/auth/github/start">{tr('Segarkan dari GitHub')}</a>
+      {#if me.install_url}<a class="btn main" href={me.install_url} target="_blank" rel="noreferrer noopener"><Icon name="plus" />{tr('Tambah akun')}</a>{/if}
     {/if}
   </Head>
   {#if !me.installations.length}
-    <Empty title="Belum ada akun GitHub" text={st.user.github_login ? 'Pasang GitHub App di akun atau organisasi Anda, lalu pilih repo yang boleh memakai runner.' : 'Kaitkan akun GitHub Anda dulu, lalu pilih repo yang boleh memakai runner.'}><a class="btn main" href="#/">Lanjutkan persiapan</a></Empty>
+    <Empty title={tr('Belum ada akun GitHub')} text={st.user.github_login ? tr('Pasang GitHub App di akun atau organisasi Anda, lalu pilih repo yang boleh memakai runner.') : tr('Kaitkan akun GitHub Anda dulu, lalu pilih repo yang boleh memakai runner.')}><a class="btn main" href="#/">{tr('Lanjutkan persiapan')}</a></Empty>
   {/if}
-  <div class="stack">
+  <div class="stack" style="gap: 40px">
     {#each me.installations as t (t.installation_id)}
-      {@const l = allowed(t.installation_id)}
-      <section class="panel">
-        <div class="sec" style="margin: 0">
-          <div><h2>{t.login}</h2><span class="soft">{t.type === 'Organization' ? 'Organisasi' : 'Pribadi'}, {count(t)}</span></div>
-          <a class="btn" href={'#/repos/' + t.installation_id}>Atur repo</a>
+      {@const l = names[t.installation_id]}
+      <section>
+        <div class="sec">
+          <div><h2>{t.login}</h2><span class="soft">{t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}, {count(t)}</span></div>
+          <a class="btn" href={'#/repos/' + t.installation_id}>{tr('Atur repo')}</a>
         </div>
-        {#if t.suspended}<p class="error" style="margin-top: 12px">Ditangguhkan admin. Job baru dari akun ini tidak diterima.</p>{/if}
-        {#if l.length}<ul>{#each l.slice(0, MAX) as n}<li>{n}</li>{/each}{#if l.length > MAX}<li>{l.length - MAX} lainnya</li>{/if}</ul>{/if}
+        {#if t.suspended}<p class="error" style="margin-top: 12px">{tr('Ditangguhkan admin. Job baru dari akun ini tidak diterima.')}</p>{/if}
+        {#if l?.items.length}<ul>{#each l.items as r (r.full_name)}<li>{r.full_name.split('/').at(-1)}</li>{/each}{#if l.total > l.items.length}<li>{tr('{n} lainnya', { n: l.total - l.items.length })}</li>{/if}</ul>{/if}
       </section>
     {/each}
   </div>
@@ -40,5 +39,5 @@
 
 <style>
   ul { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-  li { padding: 8px 16px; border-radius: 99px; background: var(--bg); font-weight: 500; overflow-wrap: anywhere; }
+  li { padding: 8px 14px; background: var(--fill); font-weight: 500; overflow-wrap: anywhere; }
 </style>

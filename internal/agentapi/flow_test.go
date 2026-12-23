@@ -271,6 +271,10 @@ func TestEndToEndHappyPath(t *testing.T) {
 	if s := e.scalar(`SELECT status || ':' || conclusion FROM jobs WHERE id = 11`); s != "completed:success" {
 		t.Fatalf("job = %s", s)
 	}
+	e.hook("", "queued", 12, 502, false, "")
+	if s := e.scalar(`SELECT string_agg(id || ':' || repo_private, ',' ORDER BY id) FROM jobs`); s != "11:true,12:false" {
+		t.Fatalf("repo privat = %s", s)
+	}
 }
 
 func TestQuotaForkAndLease(t *testing.T) {
@@ -949,11 +953,11 @@ func TestNotifications(t *testing.T) {
 	if err := e.st.Pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('a@x.co', 'x', 'admin') RETURNING id`).Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
-	items, unread, err := e.st.Notifications(ctx, uid, "admin")
-	if err != nil || unread != 0 { // notif_seen_at = waktu pembuatan akun; yang lama tidak dihitung
-		t.Fatalf("unread = %d %v", unread, err)
+	np, err := e.st.Notifications(ctx, uid, "admin", 1)
+	if err != nil || np.Unread != 0 { // notif_seen_at = waktu pembuatan akun; yang lama tidak dihitung
+		t.Fatalf("unread = %+v %v", np, err)
 	}
-	for _, it := range items {
+	for _, it := range np.Items {
 		if it.Kind != "host_down" {
 			t.Fatalf("admin tidak boleh melihat notifikasi tenant: %+v", it)
 		}
