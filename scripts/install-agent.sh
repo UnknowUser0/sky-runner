@@ -233,7 +233,7 @@ comp=/usr/local/share/bash-completion/completions
 [[ -f /usr/share/bash-completion/bash_completion ]] || ! command -v apt-get >/dev/null ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends bash-completion ||
   echo "autocomplete butuh paket bash-completion; pasang manual bila perlu" >&2
-mkdir -p "$comp" && "$BIN_DIR/sky-agent" completion > "$comp/sky-agent" || true
+{ mkdir -p "$comp" && "$BIN_DIR/sky-agent" completion > "$comp/sky-agent"; } || true
 
 echo "== konfigurasi"
 install -d -m 0750 "$ETC_DIR" "$STATE_DIR" "$STATE_DIR/images" "$STATE_DIR/jailer" "$STATE_DIR/logs"

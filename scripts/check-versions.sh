@@ -2,7 +2,7 @@
 # Menjaga supaya VERSION agent dan base image ikut naik saat isinya berubah (CI, di PR):
 #   ./scripts/check-versions.sh <commit-pembanding>
 # Tanpa ini host tidak tahu ada agent atau base image baru.
-# shellcheck disable=SC2329 # fungsi di bawah dipanggil lewat argumen check()
+# shellcheck disable=SC2317,SC2329 # fungsi di bawah dipanggil lewat argumen check()
 set -euo pipefail
 base=${1:?pemakaian: check-versions.sh <commit-pembanding>}
 cd "$(git rev-parse --show-toplevel)"
