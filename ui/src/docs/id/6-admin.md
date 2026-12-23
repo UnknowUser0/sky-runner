@@ -21,6 +21,10 @@ Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub
 
 Perubahan berlaku untuk job berikutnya, tanpa restart.
 
+## Sandbox
+
+[Sandbox](/#/docs/sandbox) mati sampai Anda mengisi jatahnya di halaman [Sandbox](/dashboard#/sandboxes). Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent dan image v0.6.0 atau lebih baru.
+
 ## Memperbarui
 
 Halaman [Pembaruan](/dashboard#/settings/updates) memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.

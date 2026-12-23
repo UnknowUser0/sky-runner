@@ -53,6 +53,9 @@ func (b *bumpWriter) WriteHeader(code int) {
 	b.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap membuat http.ResponseController (batas waktu, flush) sampai ke koneksi aslinya.
+func (b *bumpWriter) Unwrap() http.ResponseWriter { return b.ResponseWriter }
+
 // clip: teks pencarian dari alamat, dibatasi supaya tidak menjadi query yang mahal.
 func clip(s string) string {
 	r := []rune(strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")))

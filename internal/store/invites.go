@@ -159,6 +159,14 @@ func (s *Store) SetOpenSignup(ctx context.Context, open bool) error {
 	return s.PutSettings(ctx, map[string][]byte{keyOpenSignup: []byte(v)})
 }
 
+// HasGitHubOnlyUser: ada akun aktif tanpa password, yang hanya bisa masuk lewat GitHub.
+func (s *Store) HasGitHubOnlyUser(ctx context.Context) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users
+		WHERE role = 'user' AND NOT disabled AND github_id IS NOT NULL AND password_hash IS NULL)`).Scan(&ok)
+	return ok, err
+}
+
 // LinkGitHub mengaitkan akun GitHub ke user yang sedang login.
 func (s *Store) LinkGitHub(ctx context.Context, userID, ghID int64, login, avatar string) error {
 	var other int64

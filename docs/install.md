@@ -55,7 +55,8 @@ Yang harus diatur di proxy:
 |---|---|
 | TLS (https) | Webhook GitHub, token host agent, dan password konsol lewat koneksi ini |
 | Batas body request 1 MB | Payload webhook jauh di bawah itu; menutup DoS body besar. Controller juga membatasi sendiri |
-| Timeout baca minimal 30 detik | Agent memakai long-poll sampai 25 detik |
+| Timeout baca minimal 45 detik | Agent memakai long-poll sampai 25 detik; koneksi sandbox yang diam dijaga ping tiap 30 detik |
+| WebSocket | Dipakai sandbox: terminal browser, `sky-sandbox-cli`, dan jalur agent ke controller. Caddy, Traefik, dan Dokploy sudah meneruskannya; nginx butuh tiga baris di bawah |
 | Header `X-Forwarded-For` dan `X-Forwarded-Proto` | Rate limit per IP dan cookie `Secure`. Header ini dipercaya hanya dari jaringan privat dan loopback (`SKY_TRUSTED_PROXIES`) |
 
 `/metrics` tidak ada di port 8080; ia ada di port 9100 yang tidak dipublikasikan, jadi tidak ikut terekspos lewat proxy. `/healthz` dan `/readyz` aman untuk health check proxy.
@@ -63,6 +64,7 @@ Yang harus diatur di proxy:
 **nginx** (`/etc/nginx/sites-available/sky-runner`, sertifikat misalnya dari certbot):
 
 ```nginx
+map $http_upgrade $sky_connection { default upgrade; '' ''; }
 server {
     listen 443 ssl;
     http2 on;
@@ -77,6 +79,10 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
+        # WebSocket (sandbox)
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $sky_connection;
     }
 }
 ```
@@ -156,10 +162,10 @@ Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, liha
 
 #### Pendaftaran terbuka atau lewat undangan
 
-Setelah Client ID dan secret terisi, halaman masuk juga menampilkan **Masuk dengan GitHub**. Admin memilih siapa yang boleh membuat akun baru di **Akses → Pengguna**, bagian Pendaftaran:
+Setelah Client ID dan secret terisi, admin memilih siapa yang boleh membuat akun baru di **Akses → Pengguna**, bagian Pendaftaran:
 
-- **Tertutup** (bawaan): hanya akun yang sudah ada dan sudah terkait yang bisa masuk dengan GitHub. Akun baru lewat undangan atau dibuat admin.
-- **Terbuka**: siapa saja yang masuk dengan GitHub langsung mendapat akun pengguna dan bisa memakai runner. App harus bisa dipasang di *Any account*. Periksa dulu halaman **Limit**, karena orang yang tidak dikenal ikut memakai host Anda.
+- **Tertutup** (bawaan): akun baru hanya lewat undangan atau dibuat admin. Tombol **Masuk dengan GitHub** disembunyikan, kecuali masih ada akun aktif yang dulu mendaftar lewat GitHub dan tidak punya password.
+- **Terbuka**: halaman masuk menampilkan **Masuk dengan GitHub**, dan siapa saja yang masuk dengan GitHub langsung mendapat akun pengguna dan bisa memakai runner. App harus bisa dipasang di *Any account*. Periksa dulu halaman **Limit**, karena orang yang tidak dikenal ikut memakai host Anda.
 
 Menutup pendaftaran tidak menghapus akun yang sudah dibuat; nonaktifkan akunnya di halaman yang sama. Akun admin selalu masuk dengan email dan password.
 

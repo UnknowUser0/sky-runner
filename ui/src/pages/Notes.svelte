@@ -22,7 +22,7 @@
   })
   const items = $derived(list.d && local(list.d.items).map((n) => ({ ...n, unread: new Date(n.created_at) > seen })))
   function open(e, n) {
-    if (admin && ws.mode !== 'admin') (e.preventDefault(), setWs('admin', n.link))
+    if (admin && ws.mode !== 'admin' && !n.kind.startsWith('sandbox_')) (e.preventDefault(), setWs('admin', n.link))
   }
 </script>
 

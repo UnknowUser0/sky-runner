@@ -149,6 +149,10 @@ func stage2() {
 	}
 	_ = os.Chown("/var/run/docker.sock", 0, dockerGID())
 
+	if cmdlineFlag(sandboxFlag) {
+		sandbox(r) // tidak pernah kembali; host yang mematikan VM
+	}
+
 	var cfg string
 	var err error
 	if emulated {

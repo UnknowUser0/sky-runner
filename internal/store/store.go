@@ -499,7 +499,9 @@ type Capacity struct {
 
 // ClaimedVM adalah pekerjaan untuk agent.
 type ClaimedVM struct {
-	ID             string `json:"id"`
+	ID string `json:"id"`
+	// Kind "sandbox": VM milik pengguna konsol, tanpa runner GitHub.
+	Kind           string `json:"kind,omitempty"`
 	Label          string `json:"label"`
 	VCPU           int    `json:"vcpu"`
 	MemoryMiB      int    `json:"memory_mib"`
@@ -537,7 +539,7 @@ const hostFreeSQL = `
 	FROM hosts h
 	LEFT JOIN LATERAL (
 	  SELECT sum(v.vcpu) AS vcpu, sum(v.memory_mib) AS mem, sum(v.disk_gib) AS disk
-	  FROM vms v WHERE v.host_id = h.id AND v.status <> 'destroyed') u ON true`
+	  FROM machines v WHERE v.host_id = h.id AND v.status <> 'destroyed') u ON true`
 
 // Claim mengambil satu request untuk host ini, lalu membuat baris VM berstatus
 // provisioning. Controller yang memutuskan penempatan:
@@ -556,15 +558,12 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// Kunci baris host: dua claim dari host yang sama tidak bisa sama-sama
 		// melihat kapasitas lama.
-		var status string
-		var total int
-		var db Capacity
-		err := tx.QueryRow(ctx, hostFreeSQL+` WHERE h.id = $1 FOR UPDATE OF h`, hostID).
-			Scan(&status, &total, &db.VCPU, &db.MemoryMiB, &db.DiskGiB)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		status, total, db, err := lockHost(ctx, tx, hostID)
 		if err != nil {
+			return err
+		}
+		// Tempat sandbox sudah dipesan di host ini, jadi diserahkan walau host baru saja ditutup.
+		if out, err = claimSandbox(ctx, tx, hostID); err != nil || out != nil {
 			return err
 		}
 		if status == "draining" {
@@ -669,6 +668,9 @@ const MaxAttempts = 3
 func (s *Store) ReportVM(ctx context.Context, hostID, vmID, status, reason string) error {
 	if !AgentMayReport(status) {
 		return fmt.Errorf("%w: agent tidak boleh melaporkan %q", ErrConflict, status)
+	}
+	if strings.HasPrefix(vmID, "sb-") {
+		return s.reportSandbox(ctx, hostID, vmID, status, reason)
 	}
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var cur string
@@ -822,7 +824,7 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.
 		rows, err := tx.Query(ctx, `
 			SELECT r.id FROM unnest($2::text[]) AS r(id)
-			LEFT JOIN vms v ON v.id = r.id AND v.host_id = $1
+			LEFT JOIN machines v ON v.id = r.id AND v.host_id = $1
 			WHERE v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')`, hostID, running)
 		if err != nil {
 			return err
@@ -834,15 +836,23 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		// 2) VM yang controller kira masih hidup tetapi tidak dilaporkan agent.
 		//    stopping/failed: agent sudah membersihkannya -> destroyed.
 		//    lainnya (lebih tua dari lease): hilang dari host -> failed lalu destroyed.
-		_, err = tx.Exec(ctx, `
-			UPDATE vms SET updated_at = now(), stopped_at = coalesce(stopped_at, now()), destroyed_at = now(),
-			  failure_reason = CASE WHEN status IN ('stopping', 'failed') THEN failure_reason ELSE 'hilang dari host' END,
-			  status = 'destroyed'
-			WHERE host_id = $1 AND NOT (id = ANY($2::text[]))
-			  AND (status IN ('stopping', 'failed')
-			       OR (status IN ('booting', 'ready', 'running') AND created_at < now() - $3::interval))`,
-			hostID, running, fmt.Sprintf("%d seconds", int(LeaseDuration.Seconds())))
-		return err
+		if err := notifySandbox(ctx, tx, `s.host_id = $1 AND NOT (s.id = ANY($2::text[])) AND s.status IN ('booting', 'running') AND s.created_at < now() - $3::interval`,
+			"sandbox_failed", "warn", "Sandbox berhenti: ", "Agent di host-nya dimulai ulang. Isinya hilang; buat sandbox baru untuk melanjutkan.", hostID, running, interval(LeaseDuration)); err != nil {
+			return err
+		}
+		for _, table := range []string{"vms", "sandboxes"} {
+			if _, err := tx.Exec(ctx, `
+				UPDATE `+table+` SET updated_at = now(), stopped_at = coalesce(stopped_at, now()), destroyed_at = now(),
+				  failure_reason = CASE WHEN status IN ('stopping', 'failed') THEN failure_reason ELSE 'hilang dari host' END,
+				  status = 'destroyed'
+				WHERE host_id = $1 AND NOT (id = ANY($2::text[]))
+				  AND (status IN ('stopping', 'failed')
+				       OR (status IN ('booting', 'ready', 'running') AND created_at < now() - $3::interval))`,
+				hostID, running, interval(LeaseDuration)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return destroy, upgrade, err
 }

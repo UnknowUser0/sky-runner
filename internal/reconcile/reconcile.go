@@ -56,6 +56,7 @@ func (r *Reconciler) Once(ctx context.Context) {
 	step("expire_leases", func() (int64, error) { return r.Store.ExpireLeases(ctx) })
 	step("unhealthy_hosts", func() (int64, error) { return r.Store.MarkUnhealthyHosts(ctx, r.HeartbeatTimeout) })
 	step("stop_stale_vms", func() (int64, error) { return r.Store.StopStaleVMs(ctx, r.BootTimeout, r.IdleTimeout) })
+	step("sandboxes", func() (int64, error) { return r.Store.ReconcileSandboxes(ctx, r.BootTimeout) })
 	step("requeue_orphaned", func() (int64, error) { return r.Store.RequeueOrphanedRequests(ctx) })
 	step("housekeeping", func() (int64, error) { return 0, r.Store.Housekeeping(ctx) })
 	step("admission", func() (int64, error) { return r.admit(ctx) })

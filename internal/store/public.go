@@ -21,7 +21,7 @@ func (s *Store) Capacity(ctx context.Context) (*PoolCapacity, error) {
 	var c PoolCapacity
 	err := s.Pool.QueryRow(ctx, `
 		WITH h AS (SELECT * FROM hosts WHERE `+hostStatusSQL("")+` = 'active' AND upgrade_requested_at IS NULL),
-		v AS (SELECT * FROM vms WHERE status NOT IN ('destroyed', 'failed') AND host_id IN (SELECT id FROM h))
+		v AS (SELECT * FROM machines WHERE status NOT IN ('destroyed', 'failed') AND host_id IN (SELECT id FROM h))
 		SELECT (SELECT coalesce(sum(vcpu_total), 0)::int FROM h), (SELECT coalesce(sum(memory_mib_total), 0)::int FROM h),
 		  (SELECT coalesce(sum(disk_gib_total), 0)::int FROM h),
 		  (SELECT coalesce(sum(vcpu), 0)::int FROM v), (SELECT coalesce(sum(memory_mib), 0)::int FROM v),

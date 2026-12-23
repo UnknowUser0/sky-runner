@@ -40,7 +40,7 @@ func TestSlots(t *testing.T) {
 
 func TestValidID(t *testing.T) {
 	for id, want := range map[string]bool{
-		"sr-abcdefghijklmnop": true, "sr-abc": false, "sr-../../etc/passwdx": false,
+		"sr-abcdefghijklmnop": true, "sb-abcdefghijklmnop": true, "sx-abcdefghijklmnop": false, "sr-abc": false, "sr-../../etc/passwdx": false,
 		"SR-abcdefghijklmnop": false, "sr-abcdefghijklmno1": false, "": false,
 	} {
 		if ValidID(id) != want {
@@ -60,11 +60,19 @@ func TestRenderFirewall(t *testing.T) {
 	for _, want := range []string{
 		"169.254.0.0/16", "10.0.0.0/8", "203.0.113.7/32", "172.31.0.0/16",
 		`iifname "srh*" drop`, `oifname != "eno1" drop`, "ip daddr @allow4 accept",
-		"ip saddr 172.31.0.0/16 oifname \"eno1\" masquerade", "meta nfproto ipv6 drop",
+		`iifname @sandboxes tcp dport 25 drop`, "ip saddr 172.31.0.0/16 oifname \"eno1\" masquerade", "meta nfproto ipv6 drop",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ruleset tidak memuat %q", want)
 		}
+	}
+	// Pengecualian admin (allow) tidak membuka SMTP untuk sandbox.
+	if strings.Index(out, "@sandboxes tcp dport 25") > strings.Index(out, "@allow4 accept") {
+		t.Error("blokir SMTP harus sebelum allow")
+	}
+	job, box := Slot{HostIface: "srh1"}, Slot{HostIface: "srh2"}
+	if strings.Contains(addVMRule(job, false), "sandboxes") || !strings.Contains(addVMRule(box, true), `sandboxes { "srh2" }`) || !strings.Contains(delVMRule(box, true), `delete element inet sky_runner sandboxes { "srh2" }`) {
+		t.Error("hanya sandbox yang masuk daftar blokir SMTP")
 	}
 	// Allow harus dievaluasi sebelum deny supaya pengecualian berlaku.
 	if strings.Index(out, "@allow4 accept") > strings.Index(out, "@deny4 drop") {

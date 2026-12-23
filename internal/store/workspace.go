@@ -89,6 +89,9 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 			return err
 		}
 		if disabled {
+			if _, err := tx.Exec(ctx, `DELETE FROM cli_tokens WHERE user_id = $1`, id); err != nil {
+				return err
+			}
 			_, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id)
 			return err
 		}

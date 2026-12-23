@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -71,6 +72,19 @@ type Admin interface {
 	LinkGitHub(ctx context.Context, userID, ghID int64, login, avatar string) error
 	CreateInvite(ctx context.Context, email, role string, invitedBy int64) (string, error)
 	InvitesPage(ctx context.Context, f store.Query) (*store.Page[store.Invite], error)
+	SandboxSettings(ctx context.Context) (store.SandboxSettings, error)
+	SetSandboxSettings(ctx context.Context, c store.SandboxSettings) error
+	SandboxesPage(ctx context.Context, f store.Query) (*store.SandboxPage, error)
+	CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*store.Sandbox, error)
+	UserSandboxes(ctx context.Context, userID int64) ([]store.Sandbox, error)
+	UserSandbox(ctx context.Context, userID int64, id string) (*store.Sandbox, error)
+	ExtendSandbox(ctx context.Context, userID int64, id string, hours int) error
+	StopSandbox(ctx context.Context, userID int64, id string) error
+	SetSandboxPorts(ctx context.Context, id string, ports []store.SandboxPort) error
+	CreateCLIToken(ctx context.Context, userID int64, device, sshKey string) (string, error)
+	CLITokenUser(ctx context.Context, tok string) (*store.User, string, error)
+	CLIDevices(ctx context.Context, userID int64) ([]store.CLIDevice, error)
+	DeleteCLIToken(ctx context.Context, userID, id int64) error
 	RevokeInvite(ctx context.Context, id int64) error
 	InviteEmail(ctx context.Context, tok string) (string, error)
 	AcceptInvite(ctx context.Context, tok, hash string) (*store.User, error)
@@ -86,6 +100,7 @@ type Admin interface {
 
 	OpenSignup(ctx context.Context) (bool, error)
 	SetOpenSignup(ctx context.Context, open bool) error
+	HasGitHubOnlyUser(ctx context.Context) (bool, error)
 	GitHubUser(ctx context.Context, ghID int64, login, avatar string, create bool) (*store.User, error)
 	Capacity(ctx context.Context) (*store.PoolCapacity, error)
 	PublicRunners(ctx context.Context, f store.LiveFilter) (*store.LivePage, error)
@@ -141,8 +156,15 @@ type Console struct {
 	// oauthPending: state OAuth -> user yang memulainya (cookie sesi Strict tidak ikut
 	// saat GitHub mengalihkan balik). shortcut: di memori, hilang saat restart; ulangi saja.
 	oauthPending sync.Map
-	hub          hub
-	logLimit     *httpx.Limiter
+	// Relay membuka sesi ke sandbox lewat agent; nil = sandbox tidak tersedia.
+	Relay interface {
+		Open(ctx context.Context, hostID, vm string, port int) (net.Conn, error)
+	}
+	// recheck: jeda pemeriksaan ulang pemilik sesi terminal dan SSH yang sedang terbuka.
+	recheck  time.Duration
+	logins   cliLogins
+	hub      hub
+	logLimit *httpx.Limiter
 	// dist menggantikan UI yang di-embed (test).
 	dist fs.FS
 }
@@ -168,6 +190,8 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/invite/accept", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteAccept)))))
 	c.registerWorkspaces(mux)
 	c.registerPublic(mux)
+	c.registerSandboxes(mux)
+	c.registerCLI(mux, limit)
 
 	mux.Handle("GET /api/v1/events", c.authedAny(c.events))
 	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
@@ -435,6 +459,8 @@ func (c *Console) fail(w http.ResponseWriter, err error) {
 		jsonErr(w, http.StatusConflict, strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": "))
 	case errors.Is(err, store.ErrInvalidValue):
 		jsonErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrInvalidValue.Error()+": "))
+	case sandboxRefusal(err):
+		jsonErr(w, http.StatusConflict, err.Error())
 	default:
 		c.Log.Error("api", "err", err)
 		jsonErr(w, http.StatusServiceUnavailable, "database error")
@@ -462,8 +488,17 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := c.GH.Status()
+	link := c.OAuth != nil && st.OAuthConfigured && st.Configured
+	// Pendaftaran ditutup: tombol masuk GitHub hanya untuk akun yang tidak punya cara masuk lain.
+	signin := link && open
+	if link && !open {
+		if signin, err = c.A.HasGitHubOnlyUser(ctx); err != nil {
+			c.fail(w, err)
+			return
+		}
+	}
 	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false, "open_signup": open,
-		"github_link": c.OAuth != nil && st.OAuthConfigured && st.Configured}
+		"github_link": link, "github_signin": signin}
 	if u := c.user(r); u != nil {
 		out["authenticated"], out["user"] = true, u
 		out["github_configured"] = st.Configured

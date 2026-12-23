@@ -19,6 +19,7 @@ import (
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
 	"github.com/UnknowUser0/sky-runner/internal/images"
+	"github.com/UnknowUser0/sky-runner/internal/relay"
 )
 
 // JITPort adalah port vsock tempat guest mengambil JIT config (lihat sky-guest).
@@ -170,7 +171,7 @@ func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
 	f.mu.Unlock()
 	// Bila gagal di tengah, lifecycle memanggil Destroy yang membersihkan sebagian apa pun.
 
-	if err := f.setupNetwork(s.ID, slot); err != nil {
+	if err := f.setupNetwork(s.ID, slot, s.Sandbox); err != nil {
 		return err
 	}
 	if err := f.setupDisks(s, slot); err != nil {
@@ -187,23 +188,26 @@ func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
 	}
 	_, err = os.Stat(filepath.Join(f.root(s.ID), guestDisk))
 	return newFCAPI(sock).configureAndStart(ctx, bootConfig{
-		BootArgs: f.bootArgs(slot, s.AllowFork), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
-		GuestDisk: err == nil,
+		BootArgs: f.bootArgs(slot, s), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
+		GuestDisk: err == nil, Sandbox: s.Sandbox,
 	})
 }
 
-func (f *Firecracker) bootArgs(s Slot, allowFork bool) string {
+func (f *Firecracker) bootArgs(s Slot, spec agent.Spec) string {
 	dns := append(append([]string{}, f.cfg.DNS...), "", "")
 	// Format ip= kernel: client:server:gw:netmask:hostname:device:autoconf:dns0:dns1
 	ip := fmt.Sprintf("ip=%s::%s:255.255.255.252::eth0:off:%s:%s", s.GuestIP, s.HostIP, dns[0], dns[1])
 	args := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/sky-guest " + ip
-	if allowFork {
+	if spec.AllowFork {
 		args += " sky.allow_fork=1" // dibaca sky-guest, diteruskan ke hook job-started
+	}
+	if spec.Sandbox {
+		args += " sky.sandbox=1"
 	}
 	return args
 }
 
-func (f *Firecracker) setupNetwork(id string, s Slot) error {
+func (f *Firecracker) setupNetwork(id string, s Slot, sandbox bool) error {
 	ns := id
 	peer := fmt.Sprintf("srn%d", s.Index)
 	cmds := [][]string{
@@ -230,7 +234,7 @@ func (f *Firecracker) setupNetwork(id string, s Slot) error {
 			return err
 		}
 	}
-	return run(addVMRule(s), "nft", "-f", "-")
+	return run(addVMRule(s, sandbox), "nft", "-f", "-")
 }
 
 func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
@@ -349,6 +353,47 @@ func (f *Firecracker) ServeJIT(ctx context.Context, id, config string) error {
 	return err
 }
 
+// Dial menyambung ke port vsock di dalam sandbox. VM job tidak pernah bisa dibuka dari luar.
+func (f *Firecracker) Dial(ctx context.Context, id string, port int) (net.Conn, error) {
+	if !ValidID(id) || !strings.HasPrefix(id, "sb-") || !relay.ValidPort(port) {
+		return nil, errors.New("tujuan tidak valid")
+	}
+	if _, ok := f.slots.Lookup(id); !ok {
+		return nil, errors.New("VM tidak dikenal")
+	}
+	return dialVsock(ctx, filepath.Join(f.root(id), "v.sock"), port)
+}
+
+// dialVsock: Firecracker meminta satu baris "CONNECT <port>" dan menjawab "OK <port host>".
+func dialVsock(ctx context.Context, sock string, port int) (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", sock)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Unix(1, 0)) })
+	line := make([]byte, 0, 32)
+	if _, err = fmt.Fprintf(c, "CONNECT %d\n", port); err == nil {
+		// Dibaca per byte: byte sesudah baris ini sudah milik sesi.
+		for b := make([]byte, 1); len(line) < cap(line) && !bytes.HasSuffix(line, []byte("\n")); line = append(line, b[0]) {
+			if _, err = c.Read(b); err != nil {
+				break
+			}
+		}
+	}
+	if !stop() && err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && !bytes.HasPrefix(line, []byte("OK ")) {
+		err = fmt.Errorf("jawaban vsock tidak dikenal: %q", line)
+	}
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("sandbox belum menerima koneksi: %w", err)
+	}
+	return c, nil
+}
+
 func (f *Firecracker) Exited(id string) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -397,7 +442,7 @@ func (f *Firecracker) Destroy(id string) error {
 		}
 	}
 	if slot, ok := f.slots.Lookup(id); ok {
-		_ = run(delVMRule(slot), "nft", "-f", "-")
+		_ = run(delVMRule(slot, strings.HasPrefix(id, "sb-")), "nft", "-f", "-")
 	}
 	// Menghapus netns ikut menghapus tap, bridge, dan pasangan veth (sisi host juga).
 	if _, err := os.Stat("/var/run/netns/" + id); err == nil {

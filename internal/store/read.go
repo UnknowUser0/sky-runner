@@ -66,7 +66,7 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 			  (SELECT coalesce(avg(extract(epoch FROM booted_at - created_at)), 0) FROM vms WHERE updated_at > now() - interval '1 hour' AND booted_at > now() - interval '1 hour'),
 			  (SELECT count(*) FROM vms WHERE updated_at > now() - interval '1 hour' AND failure_reason IS NOT NULL AND coalesce(stopped_at, updated_at) > now() - interval '1 hour'),
 			  (SELECT coalesce(sum(vcpu_total), 0) FROM hosts WHERE `+hostStatusSQL("")+` = 'active'),
-			  (SELECT coalesce(sum(vcpu), 0) FROM vms WHERE status NOT IN ('destroyed', 'failed'))`).
+			  (SELECT coalesce(sum(vcpu), 0) FROM machines WHERE status NOT IN ('destroyed', 'failed'))`).
 			Scan(&o.PendingRequests, &o.OldestPendingSec, &o.AvgBootSec1h, &o.FailedVMs1h, &o.CapacityVCPU, &o.UsedVCPU)
 	})
 	return o, err
@@ -147,7 +147,7 @@ func (s *Store) Load(ctx context.Context) ([]LoadPoint, error) {
 		v AS (
 			SELECT vcpu, greatest(created_at, w.lo) AS a,
 			  CASE WHEN status IN ('destroyed', 'failed') THEN coalesce(destroyed_at, stopped_at, updated_at) END AS b
-			FROM vms, w WHERE status NOT IN ('destroyed', 'failed') OR updated_at > now() - interval '24 hours'
+			FROM machines, w WHERE status NOT IN ('destroyed', 'failed') OR updated_at > now() - interval '24 hours'
 		),
 		ev AS (
 			SELECT a AS t, vcpu AS d FROM v, w WHERE coalesce(b, now()) > w.lo
@@ -209,7 +209,7 @@ func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]
 		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, coalesce(sum(v.disk_gib), 0)::int, h.info,
 		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state
 		FROM hosts h
-		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
+		LEFT JOIN machines v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
 		WHERE `+where+` GROUP BY h.id ORDER BY `+order, args...)
 	if err != nil {
 		return nil, err
@@ -396,6 +396,9 @@ func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 			SELECT 'admin', 'host_revoked', 'warn', 'Host dicabut: ' || name, 'Token host ini tidak berlaku lagi dan VM-nya ditandai gagal.', '#/hosts',
 			  'host_revoked:' || id || ':' || extract(epoch FROM now())::bigint
 			FROM hosts WHERE id = $1 OR name = $1 ON CONFLICT (dedupe_key) DO NOTHING`, hostID); err != nil {
+			return err
+		}
+		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE id = $1 OR name = $1`, "host dicabut", hostID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `

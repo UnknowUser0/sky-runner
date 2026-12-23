@@ -158,3 +158,10 @@ func TestClip(t *testing.T) {
 		t.Fatalf("filter = %+v", f)
 	}
 }
+
+// Tanpa Unwrap, SetWriteDeadline diam-diam gagal dan pembukaan port yang lama terputus di 30 detik.
+func TestBumpWriterReachesConnection(t *testing.T) {
+	if err := http.NewResponseController(&bumpWriter{ResponseWriter: httptest.NewRecorder()}).Flush(); err != nil {
+		t.Fatal(err)
+	}
+}

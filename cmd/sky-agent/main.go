@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
+	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/vm"
 )
 
@@ -289,6 +290,7 @@ func runAgent() error {
 	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
 		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log}
 	go keep.Run(ctx, 15*time.Second)
+	go relay.Serve(ctx, ctrl.Dial, rt.Dial, log)
 	m := &agent.Manager{
 		Ctrl:    ctrl,
 		RT:      rt,

@@ -35,11 +35,20 @@ func githubSignIn(t *testing.T, base string) ([]*http.Cookie, string) {
 }
 
 func TestOpenSignup(t *testing.T) {
-	srv, _, st := newConsole(t)
+	srv, gh, st := newConsole(t)
+	gh.connected = true
 	admin := &client{t: t, srv: srv}
 	_, _, admin.jar = admin.do("POST", "/api/v1/setup", creds{"admin@contoh.com", "Password-Panjang1!"})
 
+	signin := func(want bool, when string) {
+		t.Helper()
+		if _, out, _ := (&client{t: t, srv: srv}).do("GET", "/api/v1/state", nil); out["github_signin"] != want || out["github_link"] != true {
+			t.Fatalf("%s: github_signin = %v, mau %v (github_link %v)", when, out["github_signin"], want, out["github_link"])
+		}
+	}
+
 	// Bawaan: tertutup, akun baru ditolak dan tidak dibuat.
+	signin(false, "tertutup")
 	if jar, msg := githubSignIn(t, srv.URL); len(jar) != 0 || !strings.Contains(msg, "undangan") {
 		t.Fatalf("pendaftaran tertutup: cookie %v pesan %q", jar, msg)
 	}
@@ -52,6 +61,7 @@ func TestOpenSignup(t *testing.T) {
 	if code, _, _ := admin.do("PUT", "/api/v1/signup", map[string]any{"open": true}); code != 200 {
 		t.Fatalf("buka pendaftaran = %d", code)
 	}
+	signin(true, "terbuka")
 	jar, msg := githubSignIn(t, srv.URL)
 	if len(jar) == 0 {
 		t.Fatalf("pendaftaran terbuka ditolak: %q", msg)
@@ -67,6 +77,7 @@ func TestOpenSignup(t *testing.T) {
 
 	// Ditutup lagi: akun yang sudah ada tetap bisa masuk, tanpa akun ganda.
 	admin.do("PUT", "/api/v1/signup", map[string]any{"open": false})
+	signin(true, "tertutup, ada akun tanpa password")
 	if jar, msg := githubSignIn(t, srv.URL); len(jar) == 0 {
 		t.Fatalf("akun lama ditolak: %q", msg)
 	}
@@ -76,6 +87,7 @@ func TestOpenSignup(t *testing.T) {
 	if _, err := st.Pool.Exec(t.Context(), `UPDATE users SET disabled = true WHERE github_id = 5`); err != nil {
 		t.Fatal(err)
 	}
+	signin(false, "tertutup, akunnya nonaktif")
 	if jar, msg := githubSignIn(t, srv.URL); len(jar) != 0 || !strings.Contains(msg, "dinonaktifkan") {
 		t.Fatalf("akun nonaktif: cookie %v pesan %q", jar, msg)
 	}

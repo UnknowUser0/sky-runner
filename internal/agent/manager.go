@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/images"
+	"github.com/UnknowUser0/sky-runner/internal/relay"
 )
 
 // Spec adalah ukuran satu microVM.
@@ -21,6 +25,7 @@ type Spec struct {
 	DiskGiB   int
 	AllowFork bool // diteruskan ke guest lewat boot args
 	Image     string
+	Sandbox   bool // terminal untuk pengguna konsol, bukan runner GitHub
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -31,6 +36,8 @@ type Runtime interface {
 	Start(ctx context.Context, s Spec) error
 	// ServeJIT menunggu guest mengambil JIT config lewat vsock (sekali saja).
 	ServeJIT(ctx context.Context, id, config string) error
+	// Dial menyambung ke port vsock di dalam sandbox.
+	Dial(ctx context.Context, id string, port int) (net.Conn, error)
 	// Exited ditutup saat proses VM berhenti (guest poweroff/reboot atau crash).
 	Exited(id string) <-chan struct{}
 	// Destroy menghapus proses, disk, jaringan, dan cgroup VM. Idempoten.
@@ -199,7 +206,7 @@ func (m *Manager) runUpgrade(ctx context.Context) {
 func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default)}
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Sandbox: j.Kind == "sandbox"}
 	m.mu.Lock()
 	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
 	m.mu.Unlock()
@@ -270,24 +277,29 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		case <-bootCtx.Done():
 		}
 	}()
-	cfg, err := m.Ctrl.JITConfig(bootCtx, s.ID)
-	if err != nil {
-		fail("jitconfig", err)
-		return
+	var err error
+	if s.Sandbox {
+		err = m.waitSandbox(bootCtx, s.ID)
+	} else {
+		var cfg string
+		if cfg, err = m.Ctrl.JITConfig(bootCtx, s.ID); err != nil {
+			fail("jitconfig", err)
+			return
+		}
+		err = m.RT.ServeJIT(bootCtx, s.ID, cfg)
+		cfg = "" // jangan simpan credential lebih lama dari perlu
 	}
-	err = m.RT.ServeJIT(bootCtx, s.ID, cfg)
-	cfg = "" // jangan simpan credential lebih lama dari perlu
 	if err != nil {
 		select {
 		case <-vmDown:
-			err = errors.New("VM berhenti sebelum runner siap; lihat log konsol di /var/lib/sky-runner/logs/" + s.ID + ".log")
+			err = errors.New("VM berhenti sebelum siap; lihat log konsol di /var/lib/sky-runner/logs/" + s.ID + ".log")
 		default:
 		}
-		fail("serve_jit", err)
+		fail("boot", err)
 		return
 	}
 	report("ready", "")
-	log.Info("runner siap di VM")
+	log.Info("VM siap")
 
 	select {
 	case <-m.RT.Exited(s.ID):
@@ -296,6 +308,28 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		log.Info("VM dihentikan", "reason", context.Cause(ctx))
 	}
 	destroy()
+}
+
+// waitSandbox menunggu sampai guest melayani koneksi.
+func (m *Manager) waitSandbox(ctx context.Context, id string) error {
+	for {
+		c, err := m.RT.Dial(ctx, id, relay.PortControl)
+		if err == nil {
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			_, err = io.WriteString(c, `{"op":"ping"}`+"\n")
+			if err == nil {
+				_, err = c.Read(make([]byte, 1))
+			}
+			c.Close()
+		}
+		if err == nil {
+			return nil
+		}
+		sleep(ctx, 200*time.Millisecond)
+		if ctx.Err() != nil {
+			return fmt.Errorf("sandbox tidak siap tepat waktu: %w", err)
+		}
+	}
 }
 
 // report membaca ulang mesin dan memperbarui Total agar penempatan VM memakai angka terbaru.

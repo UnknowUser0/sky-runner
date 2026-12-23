@@ -21,6 +21,10 @@ Admins sign in with email and password. Admin accounts can't sign in with GitHub
 
 Changes apply to the next job, without a restart.
 
+## Sandboxes
+
+[Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent and image v0.6.0 or newer.
+
 ## Updating
 
 The [Updates](/dashboard#/settings/updates) page tells you when a new version is out and how to install it. Back up the database before you update.

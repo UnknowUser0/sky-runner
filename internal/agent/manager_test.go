@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -76,6 +77,7 @@ type fakeRT struct {
 	served    map[string]string
 	destroyed []string
 	failStart string
+	dials     int
 }
 
 func newFakeRT() *fakeRT {
@@ -108,6 +110,43 @@ func (r *fakeRT) Destroy(id string) error {
 	r.mu.Unlock()
 	return nil
 }
+
+// Dial: guest belum siap pada dua percobaan pertama, lalu menjawab ping.
+func (r *fakeRT) Dial(_ context.Context, id string, _ int) (net.Conn, error) {
+	r.mu.Lock()
+	r.dials++
+	n := r.dials
+	r.mu.Unlock()
+	if n < 3 || id == "sb-macet" {
+		return nil, errors.New("belum siap")
+	}
+	a, b := net.Pipe()
+	go func() { _, _ = io.Copy(b, b) }()
+	return a, nil
+}
+
+// Sandbox tidak meminta kredensial GitHub, dan baru dilaporkan siap setelah guest menjawab.
+func TestManagerSandbox(t *testing.T) {
+	box := func(id string) Job {
+		return Job{ID: id, Kind: "sandbox", VCPU: 1, MemoryMiB: 2048, DiskGiB: 10, TimeoutMinutes: 1440}
+	}
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{box("sb-a"), box("sb-macet")}}
+	rt := newFakeRT()
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.DiscardHandler), BootTimeout: time.Second,
+		Total: Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 200}, HeartbeatEvery: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "sandbox siap", func() bool { return slices.Contains(ctrl.statuses("sb-a"), "ready") })
+	waitFor(t, "sandbox macet gagal", func() bool { return slices.Contains(ctrl.statuses("sb-macet"), "failed") })
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if ctrl.jitCalls != 0 || len(rt.served) != 0 {
+		t.Fatal("sandbox tidak boleh meminta JIT config")
+	}
+}
+
 func (r *fakeRT) exit(id string) {
 	r.mu.Lock()
 	close(r.exits[id])

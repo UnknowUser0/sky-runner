@@ -33,7 +33,10 @@ func (s *Store) HostStats(ctx context.Context, hostID string) (*HostStats, error
 		LEFT JOIN vm_requests r ON r.id = v.request_id
 		LEFT JOIN jobs j ON j.id = coalesce(v.job_id, r.job_id)
 		WHERE v.host_id = $1 AND v.status NOT IN ('destroyed', 'failed')
-		ORDER BY v.created_at`, hostID)
+		UNION ALL
+		SELECT id, 'sandbox', status, vcpu, memory_mib, disk_gib, '', 0, created_at
+		FROM sandboxes WHERE host_id = $1 AND status NOT IN ('destroyed', 'failed')
+		ORDER BY 9`, hostID)
 	if err != nil {
 		return nil, err
 	}
