@@ -144,6 +144,18 @@ func (m *Manager) Repos(ctx context.Context, installation int64) ([]github.Repo,
 	return m.Holder.InstallationRepos(ctx, installation)
 }
 
+func (m *Manager) RepoPrivate(ctx context.Context, installation int64, repo string) (bool, error) {
+	return m.Holder.RepoPrivate(ctx, installation, repo)
+}
+
+func (m *Manager) CanReadRepo(ctx context.Context, installation int64, repo, login string, userID int64) (bool, error) {
+	return m.Holder.CanReadRepo(ctx, installation, repo, login, userID)
+}
+
+func (m *Manager) JobLog(ctx context.Context, installation int64, repo string, jobID int64) (*github.JobLog, error) {
+	return m.Holder.JobLog(ctx, installation, repo, jobID)
+}
+
 // WebhookSecretText mengembalikan webhook secret untuk disalin ke GitHub; dibuat
 // sekali bila belum ada.
 func (m *Manager) WebhookSecretText(ctx context.Context) (string, error) {

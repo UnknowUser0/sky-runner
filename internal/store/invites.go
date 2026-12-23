@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,18 +51,6 @@ func (s *Store) CreateInvite(ctx context.Context, email, role string, invitedBy 
 		return err
 	})
 	return tok, err
-}
-
-func (s *Store) ListInvites(ctx context.Context) ([]Invite, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, email, role, expires_at, created_at FROM invites ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Invite])
-	if out == nil {
-		out = []Invite{}
-	}
-	return out, err
 }
 
 func (s *Store) RevokeInvite(ctx context.Context, id int64) error {
@@ -117,6 +106,57 @@ func (s *Store) SetUserEmail(ctx context.Context, old, email string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// GitHubUser mencari akun yang terkait ke akun GitHub ini, atau membuatnya bila create.
+// ErrNotFound: belum terdaftar dan create=false. ErrDisabled: dinonaktifkan admin.
+func (s *Store) GitHubUser(ctx context.Context, ghID int64, login, avatar string, create bool) (*User, error) {
+	var u User
+	var disabled bool
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE users SET github_login = $2, github_avatar = $3, last_login_at = CASE WHEN disabled THEN last_login_at ELSE now() END
+			WHERE github_id = $1 RETURNING `+userCols+`, disabled`, ghID, login, avatar).
+			Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &disabled)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !create {
+			return ErrNotFound
+		}
+		// Alamat noreply GitHub: unik per akun, dan email asli tidak perlu diminta.
+		email := fmt.Sprintf("%d+%s@users.noreply.github.com", ghID, strings.ToLower(login))
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO users (username, role, github_id, github_login, github_avatar, last_login_at)
+			VALUES ($1, 'user', $2, $3, $4, now()) RETURNING `+userCols, email, ghID, login, avatar).
+			Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar); err != nil {
+			return err
+		}
+		return notifyAdmin(ctx, tx, "user_joined", "info", "Pengguna baru bergabung", login+" mendaftar lewat GitHub.", "#/users", "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	if disabled {
+		return nil, ErrDisabled
+	}
+	return &u, nil
+}
+
+const keyOpenSignup = "signup.open"
+
+// OpenSignup: siapa pun boleh mendaftar lewat GitHub. Bawaannya mati (harus lewat undangan).
+func (s *Store) OpenSignup(ctx context.Context) (bool, error) {
+	v, err := s.Setting(ctx, keyOpenSignup)
+	return string(v) == "1", err
+}
+
+func (s *Store) SetOpenSignup(ctx context.Context, open bool) error {
+	v := "0"
+	if open {
+		v = "1"
+	}
+	return s.PutSettings(ctx, map[string][]byte{keyOpenSignup: []byte(v)})
 }
 
 // LinkGitHub mengaitkan akun GitHub ke user yang sedang login.

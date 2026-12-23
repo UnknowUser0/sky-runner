@@ -44,12 +44,14 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 
 - **Host dipakai bersama semua tenant.** Isolasi antar-tenant adalah microVM, bukan host terpisah. Host khusus untuk satu tenant (bawa mesin sendiri) belum ada.
 - **GitHub App tunggal.** Semua tenant memakai satu App milik operator, yang diisi di dashboard; private key dan webhook secret hanya di control plane operator. Pengguna tidak bisa menjalankan control plane sendiri dengan App itu; yang ingin mandiri menjalankan control plane sendiri dan mengisi App-nya sendiri (docs/install.md §4).
-- **Satu tingkat akun.** Dashboard punya akun super admin (dibuat saat setup), tanpa peran lain, tanpa undangan, tanpa SSO/2FA. Penambahan akun admin kedua belum ada di UI.
+- **Dua peran akun.** Admin dan pengguna, tanpa 2FA. Akun admin tidak bisa masuk dengan GitHub.
+- **Log job hanya setelah selesai.** API GitHub tidak memberi isi log selama job berjalan; konsol menampilkan langkah dan statusnya. Log yang sangat panjang dipotong ke 2 MiB terakhir.
+- **Cache konsol untuk satu controller.** Bila tidak ada browser yang tersambung lewat SSE, data di halaman publik bisa terlambat sampai 5 detik. Jumlah job per status dihitung dari seluruh tabel job (sekitar 0,1 detik untuk 500 ribu job, setengah detik saat mencari).
 - **Pengunjung pertama menjadi super admin.** Halaman setup tidak dilindungi kode undangan; buat akun segera setelah deploy (docs/install.md §5).
 - **Penempatan sederhana.** Job baru ke host dengan proporsi vCPU bebas terbesar, FIFO global, tanpa prioritas atau round-robin antar-tenant (tenant besar bisa menunda tenant kecil, dibatasi `max_parallel`). Request besar bisa menunggu lama saat host nyaris penuh karena request kecil di belakangnya boleh mendahului.
 - **Polling per host.** Setiap agent yang menunggu memicu satu query claim per detik. Nyaman untuk puluhan sampai ratusan host; di atas itu ganti dengan `LISTEN/NOTIFY` (`ponytail` di kode).
 - **Host milik tenant (BYO) belum ada.** Butuh token host yang terikat tenant dan filter claim per tenant (ADR-0006).
-- **Tidak ada penagihan, akun pengguna, atau pendaftaran mandiri.** Kuota per tenant diatur operator lewat CLI/konsol.
+- **Tidak ada penagihan.** Kuota per tenant diatur operator lewat CLI/konsol. Bila pendaftaran dibuka, satu orang bisa memakai beberapa akun GitHub untuk mendapat kuota lebih.
 
 ## Operasional
 

@@ -1,5 +1,5 @@
 // Semua gerak lewat berkas ini (motion.dev). "Kurangi gerakan" di perangkat: tiap animasi langsung ke akhirnya.
-import { animate, inView, MotionGlobalConfig } from 'motion'
+import { animate, inView, MotionGlobalConfig, stagger } from 'motion'
 import { blend } from './curve.js'
 
 const mq = matchMedia('(prefers-reduced-motion: reduce)')
@@ -48,6 +48,31 @@ export function flow(node) {
   })
   o.observe(node, { childList: true })
   return { destroy: () => o.disconnect() }
+}
+
+// Bagian halaman naik berurutan saat halaman dibuka.
+export function enter(els) {
+  if (els.length) animate([...els], { opacity: [0, 1], y: [16, 0] }, { duration: 0.35, delay: stagger(0.045), ease: [0.2, 0.7, 0.2, 1] })
+}
+
+// use:fold={open}: isi grup menu membuka dan menutup. Saat tertutup display none, jadi tidak terjangkau Tab.
+export function fold(el, open) {
+  const rest = () => Object.assign(el.style, { display: open ? '' : 'none', height: '', overflow: '' })
+  let a
+  rest()
+  return {
+    update(next) {
+      if (next === open) return
+      a?.stop()
+      const from = open ? el.offsetHeight : 0
+      open = next
+      Object.assign(el.style, { display: '', height: '', overflow: 'hidden' })
+      const to = open ? el.scrollHeight : 0
+      const run = (a = animate(el, { height: [from + 'px', to + 'px'], opacity: open ? 1 : 0 }, { duration: 0.24, ease: [0.2, 0.7, 0.2, 1] }))
+      run.then(() => a === run && rest())
+    },
+    destroy: () => a?.stop(),
+  }
 }
 
 // Tombol menekan ke dalam saat disentuh. Satu pendengar untuk seluruh halaman.

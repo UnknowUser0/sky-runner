@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/db"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
@@ -23,9 +24,13 @@ type fakeGH struct {
 	secret    string
 	connected bool
 	repos     []github.Repo
+	public    map[string]bool   // repo yang saat ini publik di GitHub
+	access    map[string]string // repo -> login yang punya akses
 }
 
-func (f *fakeGH) Status() ghconf.Status { return ghconf.Status{Configured: f.connected} }
+func (f *fakeGH) Status() ghconf.Status {
+	return ghconf.Status{Configured: f.connected, OAuthConfigured: true}
+}
 func (f *fakeGH) WebhookSecretText(context.Context) (string, error) {
 	return f.secret, nil
 }
@@ -40,6 +45,15 @@ func (f *fakeGH) Connect(_ context.Context, id int64, pem string) (string, error
 func (f *fakeGH) ConnectOAuth(context.Context, string, string) error { return nil }
 func (f *fakeGH) OAuthCreds() (string, string, bool) {
 	return "cid-12345678", "secret-1234567890", true
+}
+func (f *fakeGH) RepoPrivate(_ context.Context, _ int64, repo string) (bool, error) {
+	return !f.public[repo], nil
+}
+func (f *fakeGH) CanReadRepo(_ context.Context, _ int64, repo, login string, _ int64) (bool, error) {
+	return f.access[repo] == login, nil
+}
+func (f *fakeGH) JobLog(_ context.Context, _ int64, repo string, _ int64) (*github.JobLog, error) {
+	return &github.JobLog{Steps: []github.JobStep{}, Log: "log " + repo, Ready: true}, nil
 }
 func (f *fakeGH) Repos(context.Context, int64) ([]github.Repo, error) { return f.repos, nil }
 
@@ -71,13 +85,18 @@ func newConsole(t *testing.T) (*httptest.Server, *fakeGH, *store.Store) {
 		case "/user":
 			_, _ = io.WriteString(w, `{"id":5,"login":"octo","avatar_url":"x"}`)
 		case "/user/installations":
-			_, _ = io.WriteString(w, `{"installations":[{"id":900,"account":{"login":"octo","type":"User"}}]}`)
+			_, _ = io.WriteString(w, `{"installations":[{"id":900,"account":{"login":"octo","type":"User"}},{"id":910,"account":{"login":"acme","type":"Organization"}},{"id":920,"account":{"login":"zulu","type":"User"}}]}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(fake.Close)
-	c := &Console{A: st, GH: gh, Version: "test", Log: log,
+	ca, err := cache.New(os.Getenv("SKY_TEST_REDIS_URL"), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ca.Close() })
+	c := &Console{A: st, GH: gh, Version: "test", AgentVersion: "v9", Cache: ca, Log: log,
 		OAuth: &github.OAuth{WebURL: fake.URL, APIURL: fake.URL, APIVersion: "test"},
 		dist:  fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
 	mux := http.NewServeMux()
@@ -211,7 +230,7 @@ func TestSPAFallback(t *testing.T) {
 	c := &Console{dist: fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
 	mux := http.NewServeMux()
 	c.Register(mux)
-	for path, want := range map[string]int{"/": 200, "/hosts": 200, "/assets/app.js": 200, "/assets/hilang.js": 404} {
+	for path, want := range map[string]int{"/": 200, "/dashboard": 200, "/assets/app.js": 200, "/assets/hilang.js": 404} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != want {

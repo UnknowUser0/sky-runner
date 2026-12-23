@@ -4,21 +4,16 @@
   import Updates from './Updates.svelte'
   import Account from './Account.svelte'
   import Head from '../lib/Head.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let { st, reload, onlogout } = $props()
   const tab = $derived(route.seg[1] ?? 'github')
-  const items = $derived([['github', 'GitHub App', !st.github_configured], ['updates', 'Pembaruan', !!st.update?.available], ['account', 'Akun', false]])
 </script>
 
 <div class="body">
-  <Head title="Pengaturan" />
-  <nav class="chips" aria-label="Pengaturan" style="margin-top: -12px">
-    {#each items as [key, label, flag]}
-      <a class="chip" href={'#/settings/' + key} aria-current={tab === key ? 'page' : undefined}>{label}{#if flag}<b aria-hidden="true">!</b><span class="sr">, perlu ditangani</span>{/if}</a>
-    {/each}
-  </nav>
+  <Head title={{ github: 'GitHub App', updates: tr('Pembaruan'), account: tr('Akun') }[tab] ?? tr('Pengaturan')} />
   {#if tab === 'github'}<GitHub reloadState={reload} />
   {:else if tab === 'updates'}<Updates />
   {:else if tab === 'account'}<Account {st} {onlogout} />
-  {:else}<p class="soft">Bagian pengaturan ini tidak ada.</p>{/if}
+  {:else}<p class="soft">{tr('Bagian pengaturan ini tidak ada.')}</p>{/if}
 </div>

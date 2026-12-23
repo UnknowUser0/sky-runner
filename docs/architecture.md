@@ -10,7 +10,7 @@ Prinsip desain:
 
 1. **Satu job = satu microVM baru.** Tidak ada reuse VM atau disk writable.
 2. **Batas isolasi = hypervisor (KVM + Firecracker + jailer)**, bukan container.
-3. **Komponen seminimal mungkin.** Go untuk semua service, PostgreSQL untuk state dan antrean. TLS diserahkan ke reverse proxy yang sudah dipakai operator (ADR-0005). Tanpa Redis, Kafka, atau Kubernetes.
+3. **Komponen seminimal mungkin.** Go untuk semua service, PostgreSQL untuk state dan antrean. TLS diserahkan ke reverse proxy yang sudah dipakai operator (ADR-0005). Redis hanya cache konsol yang boleh hilang atau dimatikan. Tanpa Kafka atau Kubernetes.
 4. **Secret GitHub App hanya hidup di controller.** Host agent dan VM tidak pernah memegangnya.
 5. **Satu GitHub App milik operator layanan, satu control plane, banyak host.** Pengguna cukup memasang App itu di akun/organisasinya; mereka tidak membuat App sendiri. Kapasitas ditambah dengan menambah host agent (tanpa batas yang dikodekan), dan controller yang memutuskan host mana yang menjalankan job (§6).
 
@@ -31,6 +31,7 @@ flowchart LR
   GH[GitHub] -- webhook workflow_job --> C[reverse proxy TLS<br/>milik operator]
   C --> CT[controller<br/>Go]
   CT <--> PG[(PostgreSQL)]
+  CT <-. cache konsol .-> RD[(Redis)]
   CT -- REST API GitHub<br/>installation token --> GH
   AG[host agent<br/>Go, systemd] -- HTTPS long-poll<br/>claim / heartbeat / laporan --> C
   AG -- jailer --> FC1[firecracker<br/>microVM job A]
@@ -45,6 +46,7 @@ flowchart LR
 | reverse proxy | **Di luar sky-runner** (nginx, Caddy, Traefik, Dokploy) | TLS dan domain, meneruskan ke controller `:8080`, batas body. Lihat ADR-0005 |
 | controller | Compose (atau Dokploy), satu binary Go | Webhook handler (HMAC + idempotency, batas body 1 MiB), validasi label, kuota, antrean, endpoint claim untuk agent, JIT config, reconciler, API agent, rate limit per IP, API JSON `/api/v1` + dashboard web Svelte yang di-embed (akun super admin dibuat di browser saat database kosong, sesi cookie acak yang disimpan hash-nya di Postgres, pengaturan GitHub App terenkripsi di Postgres, modal tambah host), skrip pemasang agent (`/install/agent.sh` dan file pendampingnya), unduhan `sky-agent` (`/agent/v1/artifacts`), versi base image (`/agent/v1/base-image`). `/metrics` di listener terpisah `:9100` yang tidak dipublikasikan |
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
+| Redis | Compose, opsional | Cache jawaban API konsol selama beberapa detik (lihat *Daftar dan cache konsol*). Tidak menyimpan state: boleh hilang, mati, atau tidak dipasang |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
 | base image | `image/Dockerfile`, dibangun **CI rilis** (bukan service Compose) | Membangun kernel + rootfs lewat multi-stage Docker build, tanpa Docker socket. Hasilnya aset GitHub Release yang diunduh langsung oleh setiap host agent, sekali per versi. Tidak ada image-builder di `docker-compose.yml` |
@@ -247,7 +249,7 @@ Izin minimum (diverifikasi dari [REST API self-hosted runners](https://docs.gith
 |---|---|---|
 | Administration: write | Repository | `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig`, `DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}` |
 | Self-hosted runners: write | Organization | `POST /orgs/{org}/actions/runners/generate-jitconfig`, `DELETE /orgs/{org}/actions/runners/{runner_id}` |
-| Actions: read | Repository | Berlangganan event `workflow_job` dan membaca workflow run untuk cek fork **(perlu dicek ulang: izin persis yang diperlukan untuk event `workflow_job`)** |
+| Actions: read | Repository | Berlangganan event `workflow_job` dan membaca workflow run untuk cek fork, dan membaca langkah serta log job untuk konsol (log tidak disimpan) **(perlu dicek ulang: izin persis yang diperlukan untuk event `workflow_job`)** |
 | Metadata: read | Repository | Wajib untuk semua App |
 
 Event webhook: **Workflow job** saja.
@@ -389,6 +391,7 @@ sky-runner/
 │   ├── update/            # cek rilis terbaru untuk konsol
 │   ├── ghconf/            # kredensial GitHub App di database (terenkripsi)
 │   ├── secretbox/         # AES-256-GCM untuk nilai rahasia di Postgres
+│   ├── cache/             # cache jawaban konsol: Redis, atau memori proses bila Redis tidak ada
 │   └── web/               # API JSON /api/v1, auth (PBKDF2), /metrics, UI Svelte di-embed (dist/)
 ├── image/                 # Dockerfile base image (dibangun CI), kernel config, packages.txt, job-started.sh
 ├── config/labels.yaml
@@ -401,18 +404,26 @@ sky-runner/
 │   ├── install-controller.sh
 │   ├── check-host-clean.sh
 │   └── verify-isolation.sh
-├── ui/                    # dashboard (Svelte 5 + Vite, dibangun dengan Bun; hasil build ke internal/web/dist)
+├── ui/                    # dashboard (Svelte 5 + Vite, dibangun dengan Bun; hasil build ke internal/web/dist; bahasa di src/locales, halaman dokumentasi di src/docs, panduan docs/translating.md)
 ├── test/static/           # cek statis file deploy (docker.sock, privileged, tanpa path host, hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD wajib)
 ├── test/e2e/              # butuh KVM, dijalankan manual
 ├── docs/ (architecture, security-model, install, operations, limitations, adr/, releases/)
-├── docker-compose.yml       # controller (image GHCR, berisi UI) + Postgres + monitoring opsional; tanpa path host, tanpa Caddy/image-builder
+├── docker-compose.yml       # controller (image GHCR, berisi UI) + Postgres + Redis + monitoring opsional; tanpa path host, tanpa Caddy/image-builder
 ├── Dockerfile               # image controller (berisi juga sky-agent)
 ├── .env.example             # hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD yang wajib
 ├── README.md, CONTRIBUTING.md, SECURITY.md, LICENSE
 └── go.mod
 ```
 
-Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), `golang.org/x/sys` (netns, ioctl tap, vsock), `gopkg.in/yaml.v3` (labels.yaml). JWT RS256 ditulis dengan `crypto/rsa` standard library (cukup ~40 baris, tidak perlu library JWT). nftables dipanggil lewat `nft -f` dengan input dari template, bukan library netlink, supaya aturan mudah dibaca dan di-review. Migrasi memakai runner kecil buatan sendiri di atas `embed` + tabel `schema_migrations`, karena kita hanya butuh "maju".
+### Daftar dan cache konsol
+
+Semua daftar yang bisa memanjang (job, host, tenant, pengguna, undangan, notifikasi, runner aktif, repo) dipotong di server, 10 baris per halaman: `?page=`, `?q=`, dan penyaringnya dikerjakan SQL, dan jawabannya berbentuk `{items, total, all, page, per_page}`. Peta blok dan ringkasan armada dihitung server, jadi browser tidak pernah mengambil seluruh daftar. Daftar repo berasal dari GitHub: diambil sekali, disimpan semenit, lalu dipotong di controller.
+
+Jawaban baca disimpan di Redis (`SKY_REDIS_URL`) paling lama 5 detik (statistik dan peringatan kuota 30 detik, repo GitHub 1 menit). Tiap jawaban terikat pada topik SSE yang memengaruhinya. Saat controller mendeteksi topik berubah, versi topik itu naik *sebelum* browser diberi tahu, jadi jawaban lama tidak dipakai lagi. Setiap perubahan dari konsol membatalkan semuanya. Permintaan yang sama pada saat bersamaan dihitung sekali. Sesi login, daftar pengguna, dan undangan tidak lewat cache.
+
+Bila Redis tidak diisi atau tidak menjawab dalam 250 ms, cache pindah ke memori proses dan Redis dicoba lagi tiap 5 detik. Versi topik ada di memori controller, jadi rancangan ini untuk satu controller.
+
+Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), `github.com/redis/go-redis/v9` (cache), `golang.org/x/sync` (menggabungkan permintaan serentak), `golang.org/x/sys` (netns, ioctl tap, vsock), `gopkg.in/yaml.v3` (labels.yaml). JWT RS256 ditulis dengan `crypto/rsa` standard library (cukup ~40 baris, tidak perlu library JWT). nftables dipanggil lewat `nft -f` dengan input dari template, bukan library netlink, supaya aturan mudah dibaca dan di-review. Migrasi memakai runner kecil buatan sendiri di atas `embed` + tabel `schema_migrations`, karena kita hanya butuh "maju".
 
 ## 14. Keputusan desain
 

@@ -18,6 +18,7 @@ import (
 
 	skyrunner "github.com/UnknowUser0/sky-runner"
 	"github.com/UnknowUser0/sky-runner/internal/agentapi"
+	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/config"
 	"github.com/UnknowUser0/sky-runner/internal/db"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
@@ -188,6 +189,13 @@ func serve() error {
 		return err
 	}
 
+	// Redis hanya cache: bila mati, konsol tetap berjalan langsung dari database.
+	ca, err := cache.New(cfg.RedisURL.Reveal(), log)
+	if err != nil {
+		return err
+	}
+	defer ca.Close()
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
@@ -220,7 +228,7 @@ func serve() error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
-	(&web.Console{A: st, GH: ghc, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+	(&web.Console{A: st, GH: ghc, Cache: ca, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
 		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
 		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)

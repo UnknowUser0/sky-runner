@@ -5,6 +5,7 @@
   import Modal from './Modal.svelte'
   import CopyBtn from './CopyBtn.svelte'
   import Icon from './Icon.svelte'
+  import { tr } from './i18n.js'
   let { onclose, onadded } = $props()
 
   let name = $state('')
@@ -47,40 +48,40 @@
   // Langkah yang sudah lewat: perintah dijalankan (registered), lalu host online.
   const step = $derived(add?.state === 'online' ? 4 : add?.state === 'registered' ? 3 : 2)
   const text = $derived({
-    waiting: ['warn', 'Menunggu mesin terhubung.', `Perintah berlaku ${left} menit lagi. Biarkan jendela ini terbuka.`],
-    registered: ['warn', 'Mesin terdaftar.', 'Menunggu kabar pertama dari agent.'],
-    online: ['', 'Host online.', 'Tinggal pilih image yang boleh dijalankan di mesin ini. Agent mengunduhnya setelah dipilih.'],
-    expired: ['bad', 'Perintah kedaluwarsa.', 'Tutup jendela ini, lalu tambahkan host lagi.'],
-    revoked: ['bad', 'Host dicabut.', 'Tambahkan host lagi untuk mendapat perintah baru.'],
+    waiting: ['warn', tr('Menunggu mesin terhubung.'), tr('Perintah berlaku {left} menit lagi. Biarkan jendela ini terbuka.', { left })],
+    registered: ['warn', tr('Mesin terdaftar.'), tr('Menunggu kabar pertama dari agent.')],
+    online: ['', tr('Host online.'), tr('Tinggal pilih image yang boleh dijalankan di mesin ini. Agent mengunduhnya setelah dipilih.')],
+    expired: ['bad', tr('Perintah kedaluwarsa.'), tr('Tutup jendela ini, lalu tambahkan host lagi.')],
+    revoked: ['bad', tr('Host dicabut.'), tr('Tambahkan host lagi untuk mendapat perintah baru.')],
   }[add?.state] ?? ['', add?.state, ''])
 </script>
 
 {#if !add}
-  <Modal title="Tambah host" {onclose}>
+  <Modal title={tr('Tambah host')} {onclose}>
     <form class="stack" onsubmit={create}>
-      <label class="field">Nama host
+      <label class="field">{tr('Nama host')}
         <input class="input mono" bind:value={name} required maxlength="63" pattern="[a-z0-9][a-z0-9._\-]*" placeholder="kvm-sg-01" autocomplete="off" />
-        <span class="hint">Nama ini yang tampil di konsol. Pakai huruf kecil, angka, titik, minus, atau garis bawah.</span>
+        <span class="hint">{tr('Nama ini yang tampil di konsol. Pakai huruf kecil, angka, titik, minus, atau garis bawah.')}</span>
       </label>
       {#if err}<p class="error" role="alert">{err}</p>{/if}
-      <div class="acts end"><button type="button" class="btn" onclick={onclose}>Batal</button><button class="btn main" disabled={busy}>{busy ? 'Membuat…' : 'Buat perintah'}</button></div>
+      <div class="acts end"><button type="button" class="btn" onclick={onclose}>{tr('Batal')}</button><button class="btn main" disabled={busy}>{busy ? tr('Membuat…') : tr('Buat perintah')}</button></div>
     </form>
   </Modal>
 {:else}
-  <Modal title="Pasang {name.trim()}" {onclose} width={680}>
-    <div class="chips" role="group" aria-label="Cara pemasangan">
-      <button class="chip" aria-pressed={mode === 'install'} onclick={() => (mode = 'install')}>Mesin baru</button>
-      <button class="chip" aria-pressed={mode === 'register'} onclick={() => (mode = 'register')}>Sudah ada sky-agent</button>
+  <Modal title={tr('Pasang {name}', { name: name.trim() })} {onclose} width={680}>
+    <div class="chips" role="group" aria-label={tr('Cara pemasangan')}>
+      <button class="chip" aria-pressed={mode === 'install'} onclick={() => (mode = 'install')}>{tr('Mesin baru')}</button>
+      <button class="chip" aria-pressed={mode === 'register'} onclick={() => (mode = 'register')}>{tr('Sudah ada sky-agent')}</button>
     </div>
-    <p>{mode === 'install' ? 'Jalankan perintah ini di mesin Linux x86_64 atau ARM64 yang mendukung KVM. Perintah hanya bisa dipakai sekali.' : 'Hanya mendaftarkan mesin ini lalu me-restart layanan sky-agent. Tidak ada yang dipasang ulang.'}</p>
-    <div class="code"><pre>{cmd}</pre><CopyBtn value={cmd} text="Salin perintah" cls="sm" /></div>
-    <ol aria-label="Langkah pemasangan">
-      {#each ['Salin perintah', 'Jalankan di mesin', 'Host online'] as t, i}
+    <p>{mode === 'install' ? tr('Jalankan perintah ini di mesin Linux x86_64 atau ARM64 yang mendukung KVM. Perintah hanya bisa dipakai sekali.') : tr('Hanya mendaftarkan mesin ini lalu me-restart layanan sky-agent. Tidak ada yang dipasang ulang.')}</p>
+    <div class="code"><pre>{cmd}</pre><CopyBtn value={cmd} text={tr('Salin perintah')} cls="sm" /></div>
+    <ol aria-label={tr('Langkah pemasangan')}>
+      {#each [tr('Salin perintah'), tr('Jalankan di mesin'), tr('Host online')] as t, i}
         <li class:done={step > i + 1} class:on={step === i + 1}><span>{#if step > i + 1}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>{t}</li>
       {/each}
     </ol>
     <div class="note {text[0]}" aria-live="polite"><p><b>{text[1]}</b> {text[2]}</p></div>
-    <div class="acts end"><button class="btn" onclick={onclose}>Tutup</button>{#if add.state === 'online' && add.host}<button class="btn main" onclick={() => go('/hosts/' + add.host)}>Pilih image</button>{/if}</div>
+    <div class="acts end"><button class="btn" onclick={onclose}>{tr('Tutup')}</button>{#if add.state === 'online' && add.host}<button class="btn main" onclick={() => go('/hosts/' + add.host)}>{tr('Pilih image')}</button>{/if}</div>
   </Modal>
 {/if}
 

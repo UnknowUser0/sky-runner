@@ -1,53 +1,57 @@
-/* Konsol sky-runner, bahasa desain "Cuaca": keadaan armada dibaca seperti cuaca.
-   Langit dan ikon selalu ditemani kalimat, jadi makna tidak pernah hanya lewat warna.
-   Tiap token ditulis sekali: light-dark(siang, malam). */
+/* Konsol sky-runner, bahasa desain "Jam": satu jam terakhir dibaca di muka jam, sisanya tenang.
+   Kuning adalah dasar kepala halaman, hitam untuk muka jam dan tindakan, putih untuk area kerja.
+   Sudut selalu siku; yang bulat hanya jam dan titik. Tiap token ditulis sekali: light-dark(siang, malam). */
 :root {
   color-scheme: light dark;
-  --ink: light-dark(#10304f, #eaf4fb);
-  --soft: light-dark(#4a6279, #a9c0d1);
-  --bg: light-dark(#ffffff, #0f2338);
-  --side: light-dark(#e4f2fb, #0a1a2b);
-  --sky: light-dark(#a9d8f5, #17395c);
-  --h1: light-dark(#6fb4e3, #1f4f7e);
-  --h2: light-dark(#2f78b7, #2a659c);
-  --line: light-dark(#d5e4ee, #25425d);
-  --fill: light-dark(#eef6fb, #17324c);
-  --pill: light-dark(#ffffff, #21456a);
-  --btn: light-dark(#10304f, #bfe2f8);
-  --btn-t: light-dark(#ffffff, #10304f);
-  --bad: light-dark(#b8321f, #ff9d89);
-  --bad-bg: light-dark(#ffe7e0, #4b2629);
-  --warn: light-dark(#805300, #ffdc85);
-  --warn-bg: light-dark(#fff1c9, #40381f);
-  --sun: light-dark(#ffd257, #ffe7a0);
-  --cloud: light-dark(#ffffff, #5b7f9f);
-  --cloud2: light-dark(#d3e7f5, #47698a);
-  --storm: light-dark(#54627a, #8195ad);
-  --track: light-dark(#dcecf7, #25425d);
-  --edge: #7590a6;
-  --run: light-dark(#2f78b7, #6fb4e3);
+  --ink: light-dark(#17150f, #f6efdc);
+  --soft: light-dark(#5c5646, #bdb49b);
+  --bg: light-dark(#ffffff, #1f1c14);
+  --ground: light-dark(#ffc61a, #17150f);
+  --face: light-dark(#17150f, #2a2619);
+  --dim: light-dark(#4a4535, #5f583f);
+  --line: light-dark(#e3dfd2, #3d3828);
+  --fill: light-dark(#fff4cf, #2e2a1c);
+  --pill: var(--fill);
+  --btn: light-dark(#17150f, #ffc61a);
+  --btn-t: light-dark(#ffffff, #17150f);
+  --bad: light-dark(#b3261e, #ff9a85);
+  --bad-bg: light-dark(#ffe6de, #46231b);
+  --warn: light-dark(#7a4b00, #ffd666);
+  --warn-bg: light-dark(#fff0c2, #413617);
+  --sun: #ffc61a;
+  --mute: light-dark(#8f8872, #9a927a);
+  --track: light-dark(#e9e4d4, #3d3828);
+  --edge: light-dark(#827b67, #8f8872);
+  --run: light-dark(#17150f, #f6efdc);
+  --sans: 'Albert Sans Variable', system-ui, sans-serif;
+  --pad: max(40px, calc((100cqw - 1440px) / 2));
 }
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
 
-/* Warna langit menurut cuaca. Dipakai di hero, keping sidebar, dan halaman masuk. */
-.sky { background: var(--sky); color: var(--ink); }
-.sky.sunny { --sky: light-dark(#86cbf8, #17395c); --h1: light-dark(#4a9fdc, #1f4f7e); --h2: light-dark(#1c6db3, #2a659c); }
-.sky.cloudy { --sky: light-dark(#b4bfcc, #2b3746); --h1: light-dark(#8593a6, #3d4b5e); --h2: light-dark(#5c6b82, #51627a); --soft: var(--ink); }
-.sky.storm { --sky: #33415a; --h1: #28344a; --h2: #1b2536; --ink: #ffffff; --soft: #d5deea; --pill: #4a5b78; --btn: #ffffff; --btn-t: #10304f; --cloud: #ffffff; --storm: #8d9bb3; }
+/* Dasar kuning (malam: hitam) dan blok hitam. Token di dalamnya ikut berganti supaya kontras terjaga. */
+.ground {
+  background: var(--ground); color: var(--ink);
+  --soft: light-dark(#453703, #bdb49b); --fill: light-dark(#ffd75c, #2e2a1c); --line: light-dark(#d29e00, #3d3828);
+  --edge: light-dark(#17150f, #8f8872); --bad: light-dark(#861810, #ff9a85); --track: light-dark(#e0a800, #3d3828);
+}
+.black {
+  background: var(--face); color: #ffffff;
+  --ink: #ffffff; --soft: #e9e2c8; --edge: #ffffff; --fill: #4a4535; --track: #4a4535; --line: #4a4535;
+  --btn: #ffc61a; --btn-t: #17150f; --run: #ffc61a; --bg: var(--face); --bad: #ff9a85;
+}
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #app { min-height: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink);
-  font: 400 17px/1.45 'Bricolage Grotesque Variable', system-ui, sans-serif;
-  font-optical-sizing: auto; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
-h1, .h1 { font-size: 46px; line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; overflow-wrap: anywhere; }
-h2, .h2 { font-size: 27px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
-b { font-weight: 600; }
+h1, .h1 { font-size: 54px; line-height: 0.96; font-weight: 900; letter-spacing: -0.045em; overflow-wrap: anywhere; text-wrap: balance; }
+h2, .h2 { font-size: 23px; line-height: 1.2; font-weight: 800; letter-spacing: -0.02em; }
+b { font-weight: 700; }
 a { color: inherit; text-underline-offset: 3px; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -58,63 +62,70 @@ small { display: block; font-size: 16px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .soft { color: var(--soft); }
 .hint { color: var(--soft); font-size: 16px; font-weight: 400; }
-.error { color: var(--bad); font-weight: 600; }
+.error { color: var(--bad); font-weight: 700; }
 
 /* Halaman */
-.body { padding: 40px 48px 56px; display: flex; flex-direction: column; gap: 36px; }
+.body { padding: 32px var(--pad) 64px; display: flex; flex-direction: column; gap: 24px; }
+/* Tiap bagian halaman dashboard adalah kartu. */
+.body > section:not(.ground, .bare), .body > .cols > :is(section, figure, div), .body > .grid > section { padding: 20px 22px 22px; border: 1px solid var(--line); background: var(--bg); }
+.body > .cols, .body > .grid { gap: 24px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 24px; }
+.split { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); gap: 24px; }
+.split > section:not(.ground) { padding: 20px 22px 22px; border: 1px solid var(--line); }
 .narrow { max-width: 720px; }
 .stack { display: grid; gap: 20px; }
-.sec { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.sec > a { font-weight: 600; }
+.sec { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 3px solid var(--ink); }
+.sec > a:not(.btn) { font-weight: 700; }
+.sec + .tr, .th + .tr { border-top: 0; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .acts.end { justify-content: flex-end; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min, 340px)), 1fr)); gap: 40px 48px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min, 340px)), 1fr)); gap: 40px 56px; }
 .cols > * { min-width: 0; }
 
 /* Tombol dan isian */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px;
-  border: 2px solid var(--edge); border-radius: 99px; background: none; color: var(--ink);
-  font-size: 17px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px;
+  border: 2px solid var(--ink); background: none; color: var(--ink); font-size: 17px; font-weight: 700; text-decoration: none; white-space: nowrap;
 }
-.btn:hover { background: var(--fill); border-color: var(--ink); }
-.btn.main { background: var(--btn); border-color: var(--btn); color: var(--btn-t); }
-.btn.main:hover { background: color-mix(in srgb, var(--btn) 86%, var(--sun)); }
+.btn:hover { background: var(--fill); }
+.btn.main { background: var(--btn); border-color: var(--btn); color: var(--btn-t); font-weight: 800; }
+.btn.main:hover { background: color-mix(in srgb, var(--btn) 82%, var(--btn-t)); }
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 .btn.danger.main { background: var(--bad); color: var(--bg); }
 .btn.text { border-color: transparent; padding: 0 10px; }
 .btn.sm { min-height: 44px; padding: 0 16px; font-size: 16px; }
 .btn.text.sm { padding: 0 10px; }
 .btn:disabled { opacity: 0.55; }
-.field { display: grid; gap: 6px; font-weight: 600; align-content: start; }
+.field { display: grid; gap: 6px; font-weight: 700; align-content: start; }
 .input {
-  width: 100%; min-height: 48px; padding: 0 16px; border: 2px solid var(--edge); border-radius: 14px;
-  background: var(--bg); color: var(--ink); font: 500 17px 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  width: 100%; min-height: 48px; padding: 0 14px; border: 2px solid var(--edge); border-radius: 0;
+  background: var(--bg); color: var(--ink); font: 500 17px var(--sans);
 }
 .input.mono { font: 500 16px 'IBM Plex Mono', monospace; }
-textarea.input { padding: 14px 16px; resize: vertical; }
-.input[type='search'] { border-radius: 99px; padding: 0 20px; font-weight: 400; }
-.input:disabled, .input[readonly] { background: var(--fill); border-color: var(--line); color: var(--soft); }
-.check { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 0; font-weight: 600; cursor: pointer; }
+textarea.input { padding: 14px; resize: vertical; }
+.input[type='search'] { appearance: none; font-weight: 400; }
+.input:disabled, .input[readonly] { background: var(--track); border-color: var(--line); color: var(--soft); }
+.check { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 0; font-weight: 700; cursor: pointer; }
 .check input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--run); }
 .check small { font-weight: 400; color: var(--soft); }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-legend { padding: 0; font-weight: 600; }
+legend { padding: 0; font-weight: 700; }
 
-/* Keping pilihan */
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Pilihan berdempet seperti sakelar jam */
+.chips { display: flex; flex-wrap: wrap; gap: 0 2px; }
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px; border: 2px solid var(--edge); border-radius: 99px;
-  background: none; color: var(--ink); font-size: 16px; font-weight: 600; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border: 0;
+  background: none; color: var(--ink); font-size: 17px; font-weight: 500; text-decoration: none; box-shadow: inset 0 -2px var(--line);
 }
-.chip:hover { border-color: var(--ink); }
-.chip[aria-pressed='true'], .chip[aria-current] { background: var(--btn); border-color: var(--btn); color: var(--btn-t); }
+.chip:hover { box-shadow: inset 0 -4px var(--edge); }
+.chip[aria-pressed='true'], .chip[aria-current] { background: var(--btn); color: var(--btn-t); font-weight: 700; box-shadow: none; }
 
 /* Tabel: baris grid dengan --cols. Saat ruang sempit tinggal isi pokok; .opt disembunyikan, .full turun satu baris. */
-.tr { display: grid; grid-template-columns: var(--cols); gap: 20px; align-items: center; min-height: 64px; padding: 10px 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.tr { display: grid; grid-template-columns: var(--cols); gap: 20px; align-items: center; min-height: 62px; padding: 10px 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
 .tr > * { min-width: 0; overflow-wrap: anywhere; }
-.tr.th { min-height: 0; padding: 0 0 10px; border: 0; color: var(--soft); font-size: 16px; }
-a.tr:hover { background: linear-gradient(90deg, transparent, var(--fill) 24px calc(100% - 24px), transparent); }
+.tr.th { min-height: 0; padding: 0 0 8px; border: 0; border-bottom: 3px solid var(--ink); color: var(--soft); font-size: 16px; }
+.sec + .tr.th { margin-top: 14px; }
+a.tr:hover { background: var(--fill); box-shadow: -10px 0 var(--fill), 10px 0 var(--fill); }
 .tr small { color: var(--soft); }
 .tr .end { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; }
 @container main (max-width: 760px) {
@@ -125,24 +136,27 @@ a.tr:hover { background: linear-gradient(90deg, transparent, var(--fill) 24px ca
   .tr.fold > .full { flex: 1 0 100%; }
 }
 
+@container main (max-width: 1080px) { .split { grid-template-columns: minmax(0, 1fr); } }
+
 /* Rincian, catatan */
 .defs { display: grid; grid-template-columns: minmax(90px, 150px) minmax(0, 1fr); gap: 12px 20px; }
 .defs dt { color: var(--soft); }
 .defs dd { font-weight: 500; overflow-wrap: anywhere; }
-.note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 22px; border-radius: 20px; background: var(--fill); }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 20px; background: var(--fill); }
 .note > p { flex: 1 1 300px; }
 .note.bad { background: var(--bad-bg); } .note.bad b { color: var(--bad); }
 .note.warn { background: var(--warn-bg); } .note.warn b { color: var(--warn); }
-.panel { background: var(--fill); border-radius: 28px; padding: 26px 28px; }
-.code { background: #10304f; color: #ffffff; border-radius: 20px; padding: 18px 20px; }
+.panel { background: var(--fill); padding: 26px 28px; }
+.code { background: #17150f; color: #ffffff; padding: 18px 20px; }
 .code pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 500 16px/1.7 'IBM Plex Mono', monospace; }
-.code .btn { margin-top: 14px; background: #ffffff; border-color: #ffffff; color: #10304f; }
-.code :focus-visible { outline-color: #ffd257; }
+.code .btn { margin-top: 14px; background: #ffc61a; border-color: #ffc61a; color: #17150f; }
+.code :focus-visible { outline-color: #ffffff; }
 
 @container main (max-width: 760px) {
-  .body { padding: 24px 20px 40px; gap: 30px; }
-  h1, .h1 { font-size: 40px; }
-  h2, .h2 { font-size: 24px; }
-  .panel { padding: 20px; border-radius: 24px; }
+  .body { padding: 22px 16px 36px; gap: 18px; }
+  .body > section:not(.ground, .bare), .body > .cols > :is(section, figure, div), .body > .grid > section, .split > section:not(.ground) { padding: 16px 16px 18px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  h1, .h1 { font-size: 42px; }
+  .panel { padding: 20px; }
 }
 .theming, .theming * { transition: background-color 250ms, color 250ms, border-color 250ms, fill 250ms !important; }

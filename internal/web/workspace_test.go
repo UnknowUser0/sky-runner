@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,10 +23,6 @@ var noFollow = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) 
 // githubLink menjalankan alur pengaitan GitHub untuk user yang sudah punya sesi.
 func githubLink(t *testing.T, base string, jar []*http.Cookie) {
 	t.Helper()
-	// Tanpa login, start tidak boleh memulai alur.
-	if r, _ := noFollow.Get(base + "/auth/github/start"); strings.Contains(r.Header.Get("Location"), "/login/oauth") {
-		t.Fatal("start tanpa login harus ditolak")
-	}
 	req, _ := http.NewRequest("GET", base+"/auth/github/start", nil)
 	for _, ck := range jar {
 		req.AddCookie(ck)
@@ -53,7 +50,7 @@ func githubLink(t *testing.T, base string, jar []*http.Cookie) {
 		req2.AddCookie(ck)
 	}
 	r, err := noFollow.Do(req2)
-	if err != nil || r.Header.Get("Location") != "/" {
+	if err != nil || r.Header.Get("Location") != "/dashboard" {
 		t.Fatalf("callback = %v %v", r, err)
 	}
 }
@@ -70,12 +67,12 @@ func TestWorkspaces(t *testing.T) {
 			t.Fatalf("undangan %v = %d, mau 400", bad, code)
 		}
 	}
-	code, inv, _ := admin.do("POST", "/api/v1/users/invite", map[string]any{"email": "Octo@Contoh.com"})
+	code, inv, _ := admin.do("POST", "/api/v1/users/invite", map[string]any{"email": "Octo@Contoh.com", "lang": "en"})
 	link, _ := inv["link"].(string) // SMTP mati di test: tautan dikembalikan
-	if code != 201 || inv["sent"] != false || !strings.Contains(link, "/#/invite/") {
+	if code != 201 || inv["sent"] != false || !strings.Contains(link, "/dashboard#/invite/") {
 		t.Fatalf("undangan = %d %v", code, inv)
 	}
-	tok := link[strings.Index(link, "/#/invite/")+len("/#/invite/"):]
+	tok := link[strings.Index(link, "/dashboard#/invite/")+len("/dashboard#/invite/"):]
 	anon := &client{t: t, srv: srv}
 	if code, out, _ := anon.do("POST", "/api/v1/invite/lookup", map[string]any{"token": tok}); code != 200 || out["email"] != "octo@contoh.com" {
 		t.Fatalf("lookup = %d %v", code, out)
@@ -109,17 +106,24 @@ func TestWorkspaces(t *testing.T) {
 	}
 	code, out, _ := user.do("GET", "/api/v1/me", nil)
 	insts, _ := out["installations"].([]any)
-	if code != 200 || len(insts) != 1 || out["hosts_ready"] != false { // belum ada host
+	if code != 200 || len(insts) != 2 || // octo dan acme; zulu akun pribadi orang lain
+		out["hosts_ready"] != false { // belum ada host
 		t.Fatalf("me = %d %v", code, out)
 	}
 
 	// --- pilih repo: hanya repo yang memang diberikan ke instalasi ---
 	gh.repos = []github.Repo{{FullName: "octo/a"}, {FullName: "octo/b", Private: true}}
-	if code, _, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "selected", "repos": []string{"evil/x"}}); code != 400 {
+	if code, _, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "selected", "add": []string{"evil/x"}}); code != 400 {
 		t.Fatalf("repo asing = %d, mau 400", code)
 	}
-	if code, out, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "selected", "repos": []string{"octo/a", "evil/x"}}); code != 200 || out["count"] != float64(1) {
+	if code, out, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "selected", "add": []string{"octo/a", "evil/x"}}); code != 200 || out["count"] != float64(1) {
 		t.Fatalf("simpan repo = %d %v", code, out)
+	}
+	if _, out, _ := user.do("GET", "/api/v1/me/installations/900/repos?allowed=1", nil); out["total"] != float64(1) || out["all"] != float64(2) || out["selected"] != float64(1) {
+		t.Fatalf("repo yang diizinkan = %v", out)
+	}
+	if code, _, _ := user.do("PUT", "/api/v1/me/installations/900/repos", map[string]any{"mode": "selected", "remove": []string{"octo/a"}}); code != 400 {
+		t.Fatalf("melepas repo terakhir = %d, mau 400", code)
 	}
 	if mode, repos, _ := st.TenantRepos(t.Context(), 900); mode != "selected" || len(repos) != 1 || repos[0] != "octo/a" {
 		t.Fatalf("tersimpan %s %v", mode, repos)
@@ -143,7 +147,8 @@ func TestWorkspaces(t *testing.T) {
 	tenant := func() map[string]any {
 		rows, _ := st.Tenants(t.Context())
 		var m map[string]any
-		raw, _ := json.Marshal(rows[0])
+		i := slices.IndexFunc(rows, func(r store.TenantRow) bool { return r.InstallationID == 900 })
+		raw, _ := json.Marshal(rows[i])
 		_ = json.Unmarshal(raw, &m)
 		return m
 	}
@@ -228,7 +233,7 @@ func userJobs(t *testing.T, st *store.Store, user *client) {
 		total, rows int
 		first       float64
 	}{
-		{"", 12, 10, 12}, {"?page=2", 12, 2, 2}, {"?page=9", 12, 0, 0}, {"?page=-1", 12, 10, 12}, {"?status=running", 1, 1, 12}, {"?status=success", 7, 7, 10},
+		{"", 12, 10, 12}, {"?page=2", 12, 2, 2}, {"?page=9", 12, 2, 2}, {"?page=-1", 12, 10, 12}, {"?status=running", 1, 1, 12}, {"?status=success", 7, 7, 10},
 		{"?status=failed", 3, 3, 3}, {"?status=rejected", 1, 1, 11}, {"?repo=octo/a&status=failed", 1, 1, 2}, {"?repo=lain/x", 0, 0, 0}, {"?status=ngawur", 0, 0, 0},
 	} {
 		code, out, _ := user.do("GET", "/api/v1/me/jobs"+c.q, nil)
@@ -249,7 +254,29 @@ func userJobs(t *testing.T, st *store.Store, user *client) {
 			t.Fatalf("job %s = %d, mau 404", id, code)
 		}
 	}
-	req, _ := http.NewRequest("GET", user.srv.URL+"/api/v1/me/labels", nil)
+	// Job berjalan milik tenant lain (99) hanya terlihat admin.
+	if l, err := st.RunningJobs(t.Context(), 0, store.LiveFilter{}); err != nil || l.All != 2 || len(l.Items) != 2 {
+		t.Fatalf("semua job berjalan = %v %v", l, err)
+	}
+	if code, _, _ := user.do("GET", "/api/v1/running", nil); code != 403 {
+		t.Fatalf("running untuk user biasa = %d, mau 403", code)
+	}
+	var run store.LivePage
+	getList(t, user, "/api/v1/me/running?by=repo", &run)
+	if run.All != 1 || len(run.Items) != 1 || run.Items[0].JobID != 12 || len(run.Groups) != 1 || run.Groups[0].Name != "octo/a" {
+		t.Fatalf("me/running = %+v", run)
+	}
+	var ls []store.LabelRow
+	getList(t, user, "/api/v1/me/labels", &ls)
+	if len(ls) != 1 || ls[0].Name != "sky-runner-on" {
+		t.Fatalf("me/labels = %v", ls)
+	}
+}
+
+// getList membaca jawaban berbentuk array; client.do hanya membaca objek.
+func getList(t *testing.T, user *client, path string, out any) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", user.srv.URL+path, nil)
 	for _, ck := range user.jar {
 		req.AddCookie(ck)
 	}
@@ -258,9 +285,8 @@ func userJobs(t *testing.T, st *store.Store, user *client) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var ls []store.LabelRow
-	if err := json.NewDecoder(resp.Body).Decode(&ls); err != nil || len(ls) != 1 || ls[0].Name != "sky-runner-on" {
-		t.Fatalf("me/labels = %v %v", ls, err)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%s = %d %v", path, resp.StatusCode, err)
 	}
 }
 

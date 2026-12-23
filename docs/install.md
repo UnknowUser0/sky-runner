@@ -111,7 +111,7 @@ Isi dengan nilai dari dashboard (tombol **Salin** di tiap kolom):
 |---|---|
 | GitHub App name | bebas, mis. `SkyXRunner` (muncul di URL publik App) |
 | Homepage URL | disalin dari dashboard (= `SKY_PUBLIC_URL`) |
-| Callback URL / Redirect URI | disalin dari dashboard. Dipakai GitHub untuk login pengguna lewat OAuth; sky-runner memakai akun lokal, jadi biarkan **Request user authorization (OAuth) during installation**, **Enable Device Flow**, dan **Expire user authorization tokens** tidak dicentang |
+| Callback URL / Redirect URI | disalin dari dashboard. Dipakai untuk masuk dengan GitHub dan pengaitan akun. Centang **Request user authorization (OAuth) during installation**; biarkan **Enable Device Flow** dan **Expire user authorization tokens** tidak dicentang |
 | Webhook → Active | dicentang |
 | Webhook URL | disalin dari dashboard (`.../webhook`) |
 | Webhook secret | disalin dari dashboard (dibuat otomatis oleh controller) |
@@ -121,7 +121,7 @@ Isi dengan nilai dari dashboard (tombol **Salin** di tiap kolom):
 
 | Permission | Akses | Kenapa |
 |---|---|---|
-| Repository → Actions | Read-only | Membaca workflow run untuk kebijakan fork |
+| Repository → Actions | Read-only | Membaca workflow run untuk kebijakan fork, dan menampilkan langkah serta log job di konsol |
 | Repository → Administration | Read and write | JIT runner level repo; perlu bila dipasang di akun pribadi |
 | Repository → Metadata | Read-only | Wajib untuk semua App |
 | Organization → Self-hosted runners | Read and write | JIT runner level organisasi |
@@ -130,7 +130,7 @@ Isi dengan nilai dari dashboard (tombol **Salin** di tiap kolom):
 
 > Perlu dicek ulang: izin persis yang membuat kotak **Workflow job** muncul. Kalau kotak itu tidak tampil setelah izin di atas dipilih, pilih izin yang disebut di halaman tersebut, lalu laporkan supaya dokumen ini diperbaiki.
 
-**Where can this GitHub App be installed?** pilih *Any account* bila layanan dipakai akun/organisasi lain, atau *Only on this account* bila hanya untuk dirimu sendiri (bisa diubah kapan saja).
+**Where can this GitHub App be installed?** pilih *Any account* bila layanan dipakai akun/organisasi lain atau pendaftaran dibuka (§4.3), atau *Only on this account* bila hanya untuk dirimu sendiri (bisa diubah kapan saja).
 
 Klik **Create GitHub App**.
 
@@ -152,7 +152,24 @@ Setelah terhubung, dashboard menampilkan tautan instalasi (`https://github.com/a
 
 #### Pengaitan akun GitHub pengguna
 
-Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, lihat bawah), lalu mengaitkan akun GitHub-nya dari workspace mereka. Agar pengguna bisa memilih repo sendiri, GitHub App perlu kredensial OAuth. Di halaman App di GitHub: centang **Request user authorization (OAuth) during installation** dan isi **Callback URL** dengan `<SKY_PUBLIC_URL>/auth/github/callback` (nilainya ditampilkan di dashboard, Pengaturan, GitHub App). Lalu buat **Client secret**, dan isi **Client ID** serta secret-nya di dashboard. Setelah itu pengguna melihat tombol *Kaitkan GitHub* di workspace mereka. Pengguna hanya melihat workspace user (akun/organisasi miliknya, pilihan repo, pemakaian, job); semua pengaturan tetap milik admin. Token GitHub pengguna hanya dipakai saat pengaitan dan tidak disimpan.
+Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, lihat bawah), lalu mengaitkan akun GitHub-nya dari workspace mereka. Agar pengguna bisa memilih repo sendiri, GitHub App perlu kredensial OAuth. Di halaman App di GitHub: centang **Request user authorization (OAuth) during installation** dan isi **Callback URL** dengan `<SKY_PUBLIC_URL>/auth/github/callback` (nilainya ditampilkan di dashboard, Pengaturan, GitHub App). Lalu buat **Client secret**, dan isi **Client ID** serta secret-nya di dashboard. Setelah itu pengguna melihat tombol *Kaitkan GitHub* di workspace mereka. Pengguna hanya melihat workspace user (akun/organisasi miliknya, pilihan repo, pemakaian, job); semua pengaturan tetap milik admin. Token GitHub pengguna hanya dipakai saat masuk atau pengaitan dan tidak disimpan.
+
+#### Pendaftaran terbuka atau lewat undangan
+
+Setelah Client ID dan secret terisi, halaman masuk juga menampilkan **Masuk dengan GitHub**. Admin memilih siapa yang boleh membuat akun baru di **Akses → Pengguna**, bagian Pendaftaran:
+
+- **Tertutup** (bawaan): hanya akun yang sudah ada dan sudah terkait yang bisa masuk dengan GitHub. Akun baru lewat undangan atau dibuat admin.
+- **Terbuka**: siapa saja yang masuk dengan GitHub langsung mendapat akun pengguna dan bisa memakai runner. App harus bisa dipasang di *Any account*. Periksa dulu halaman **Limit**, karena orang yang tidak dikenal ikut memakai host Anda.
+
+Menutup pendaftaran tidak menghapus akun yang sudah dibuat; nonaktifkan akunnya di halaman yang sama. Akun admin selalu masuk dengan email dan password.
+
+#### Yang terlihat tanpa masuk dan oleh semua pengguna
+
+Alamat utama (`/`) adalah halaman publik. Halaman masuk dan dashboard ada di `/dashboard`; tautan lama seperti `/#/jobs/…` dan undangan yang sudah terkirim dialihkan ke sana.
+
+- **Kapasitas** (`/#/capacity`, tanpa masuk): gabungan vCPU, RAM, dan disk semua host yang sedang menerima job, tanpa nama atau jumlah host.
+- **Runner aktif** (halaman utama `/`, tanpa masuk): semua runner yang sedang hidup, termasuk nama repo publik, workflow, dan job-nya. Untuk repo privat hanya nama akun GitHub pemilik, status, dan lamanya.
+- **Log job** (wajib masuk): repo publik untuk semua pengguna; repo privat hanya untuk pemiliknya, atau anggota organisasi yang punya akses ke repo itu di GitHub. Admin konsol tidak dikecualikan. GitHub baru memberi isi log setelah job selesai; sebelum itu hanya langkahnya yang tampil.
 
 #### Email undangan (SMTP, opsional)
 
@@ -188,6 +205,8 @@ sudo ./scripts/install-controller.sh
 4. menarik image controller (versi `SKY_VERSION`, default versi rilis di `docker-compose.yml`) dari GitHub Container Registry (dibangun CI rilis, sudah berisi UI), lalu `docker compose up --wait`, `sky-runner doctor`, dan mengecek `http://127.0.0.1:8080/healthz`.
 
 Password database ada di `.env` (`POSTGRES_PASSWORD`; skrip mengisinya acak bila kosong). Password yang sama menjadi kunci enkripsi kredensial GitHub App di database. Jangan mengganti `POSTGRES_PASSWORD` begitu data ada tanpa mengisi `SKY_MASTER_KEY` dengan nilai lamanya; `.env` perlu di-backup terpisah dari dump database.
+
+Compose juga menjalankan **Redis** sebagai cache konsol (maksimal 128 MB, tanpa volume, tanpa port di host). Untuk memakai Redis sendiri isi `SKY_REDIS_URL=redis://[:password@]host:6379/0` di `.env`; untuk berjalan tanpa Redis isi `SKY_REDIS_URL=` (kosong).
 
 Compose tidak punya `build:`; image controller selalu di-pull dari GHCR. Untuk membangun dari source: `docker build -t sky-runner-controller:dev .`, lalu isi `SKY_IMAGE=sky-runner-controller` dan `SKY_VERSION=dev` di `.env`. Upgrade dari versi yang masih memakai Caddy: skrip menjalankan `docker compose up --remove-orphans`, jadi container caddy lama ikut dihapus; pasang reverse proxy milikmu dulu supaya webhook tidak terputus lama.
 
@@ -280,7 +299,7 @@ Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diu
 
 Catatan:
 
-- **Label runner** diatur di konsol: **Pengaturan → Label runs-on** (tambah, ubah, hapus nama dan ukuran VM). `config/labels.yaml` di image hanya mengisi daftar awal saat database masih kosong.
+- **Label runner** diatur di konsol: **Mesin → Label** (tambah, ubah, hapus nama dan ukuran VM). `config/labels.yaml` di image hanya mengisi daftar awal saat database masih kosong.
 - **Upgrade dari v0.2.0:** isi `POSTGRES_PASSWORD` dengan nilai lama dari file `postgres_password` (`controller_db_password` sama nilainya) supaya Postgres lama tetap bisa dibuka. File secret lama tidak dipakai lagi (termasuk `dashboard_password`); kredensial GitHub App diisi ulang di menu GitHub App.
 - Upgrade: ubah `SKY_VERSION` di Environment (atau tarik `main`/tag baru bila tidak dipin), lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
 - Traefik Dokploy menyambung ke controller dari jaringan Docker (alamat privat), jadi `X-Forwarded-For` darinya dipercaya tanpa pengaturan tambahan.

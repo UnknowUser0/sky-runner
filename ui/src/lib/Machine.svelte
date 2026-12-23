@@ -4,6 +4,7 @@
   import { gibs } from './format.js'
   import { slide } from './motion.js'
   import Num from './Num.svelte'
+  import { tr } from './i18n.js'
   let { label, all } = $props()
   const most = (k) => Math.max(...all.map((l) => l[k]))
   // Diskalakan bila label terbesar lebih dari 16 vCPU.
@@ -26,17 +27,17 @@
 <p class="v"><Num value={label.vcpu} /> vCPU</p>
 <dl>
   <div><dt>RAM</dt><dd>{gibs(label.memory_mib)}</dd><span class="bar"><i use:slide={{ width: (label.memory_mib / most('memory_mib')) * 100 + '%' }}></i></span></div>
-  <div><dt>Disk</dt><dd>{label.disk_gib} GiB</dd><span class="bar"><i use:slide={{ width: (label.disk_gib / most('disk_gib')) * 100 + '%' }}></i></span></div>
+  <div><dt>{tr('Disk')}</dt><dd>{label.disk_gib} GiB</dd><span class="bar"><i use:slide={{ width: (label.disk_gib / most('disk_gib')) * 100 + '%' }}></i></span></div>
 </dl>
 
 <style>
   .cells { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
-  .cells span { aspect-ratio: 1; border-radius: 26%; background: color-mix(in srgb, var(--h1) 45%, transparent); }
-  .cells i { display: block; width: 100%; height: 100%; border-radius: 26%; background: var(--h2); transform: scale(0); }
+  .cells span { aspect-ratio: 1; background: var(--track); }
+  .cells i { display: block; width: 100%; height: 100%; background: var(--run); transform: scale(0); }
   .v { margin-top: 18px; font-size: 46px; line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; }
   dl { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 16px; }
   dl > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
   dd { font-weight: 600; }
-  .bar { grid-column: 1 / -1; height: 12px; border-radius: 99px; background: color-mix(in srgb, var(--h1) 45%, transparent); overflow: hidden; }
-  .bar i { display: block; height: 100%; border-radius: 99px; background: var(--h2); }
+  .bar { grid-column: 1 / -1; height: 12px; background: var(--track); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--run); }
 </style>

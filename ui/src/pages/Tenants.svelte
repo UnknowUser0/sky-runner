@@ -1,48 +1,38 @@
 <script>
-  import { live } from '../lib/live.js'
-  import { get } from '../lib/api.js'
+  import { pageNo, paged, qs } from '../lib/paged.svelte.js'
+  import { href, replaceQuery, route } from '../lib/router.svelte.js'
   import Empty from '../lib/Empty.svelte'
   import Head from '../lib/Head.svelte'
   import Meter from '../lib/Meter.svelte'
+  import Pager from '../lib/Pager.svelte'
+  import Search from '../lib/Search.svelte'
   import Status from '../lib/Status.svelte'
+  import { tr } from '../lib/i18n.js'
 
-  let tenants = $state(null)
-  let q = $state('')
-  let err = $state('')
-  async function load() {
-    try {
-      tenants = await get('/tenants')
-      err = ''
-    } catch (e) {
-      err = e.message
-    }
-  }
-  $effect(() => {
-    load()
-    return live(['tenants', 'jobs'], load, 30000)
-  })
-  const shown = $derived((tenants ?? []).filter((t) => t.login.toLowerCase().includes(q.toLowerCase())))
+  const q = $derived(route.q.q ?? '')
+  const list = paged(() => '/tenants' + qs({ q, page: pageNo() }), ['tenants', 'jobs'])
 </script>
 
 <div class="body">
-  <Head title="Tenant" sub="Akun dan organisasi yang memasang GitHub App. Pemakaian dihitung per hari (UTC).">
-    <input class="input" style="width: 260px; max-width: 100%" type="search" bind:value={q} placeholder="Cari tenant" aria-label="Cari tenant" />
+  <Head title={tr('Tenant')} sub={tr('Akun dan organisasi yang memasang GitHub App. Pemakaian dihitung per hari (UTC).')}>
+    <Search value={q} width="260px" label={tr('Cari tenant')} onsearch={(q) => replaceQuery({ q, page: '' })} />
   </Head>
-  {#if err}<p class="error" role="alert">{err}</p>{/if}
-  {#if tenants && !tenants.length}
-    <Empty kind="dusk" title="Belum ada tenant" text="Tenant muncul saat sebuah akun atau organisasi memasang GitHub App."><a class="btn" href="#/users">Undang pengguna</a></Empty>
-  {:else if tenants}
+  {#if list.err}<p class="error" role="alert">{list.err}</p>{/if}
+  {#if list.d && !list.d.all}
+    <Empty title={tr('Belum ada tenant')} text={tr('Tenant muncul saat sebuah akun atau organisasi memasang GitHub App.')}><a class="btn" href="#/users">{tr('Undang pengguna')}</a></Empty>
+  {:else if list.d}
     <section style="--cols: minmax(130px, 1fr) repeat(3, minmax(110px, 1fr)) 140px">
-      <div class="tr th"><span>Nama</span><span>VM bersamaan</span><span>Job hari ini</span><span>Menit VM hari ini</span><span>Status</span></div>
-      {#each shown as t (t.installation_id)}
+      <div class="tr th"><span>{tr('Nama')}</span><span>{tr('VM bersamaan')}</span><span>{tr('Job hari ini')}</span><span>{tr('Menit VM hari ini')}</span><span>{tr('Status')}</span></div>
+      {#each list.d.items as t (t.installation_id)}
         <a class="tr fold" href={'#/tenants/' + t.installation_id}>
-          <span><b>{t.login}</b><small>{t.type === 'Organization' ? 'Organisasi' : 'Pribadi'}{t.unlimited ? ', milik admin' : ''}</small></span>
+          <span><b>{t.login}</b><small>{t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}{t.unlimited ? ', ' + tr('milik admin') : ''}</small></span>
           <span class="opt"><Meter used={t.active_vms} max={t.max_parallel} /></span>
           <span class="opt"><Meter used={t.jobs_today} max={t.max_jobs} /></span>
           <span class="opt"><Meter used={Math.round(t.minutes_today)} max={t.max_minutes} /></span>
-          {#if t.suspended}<Status kind="rej" label="Ditangguhkan" />{:else}<Status kind="ok" label="Aktif" />{/if}
+          {#if t.suspended}<Status kind="rej" label={tr('Ditangguhkan')} />{:else}<Status kind="ok" label={tr('Aktif')} />{/if}
         </a>
-      {:else}<p class="soft">Tidak ada tenant bernama “{q}”.</p>{/each}
+      {:else}<p class="soft">{tr('Tidak ada tenant bernama “{q}”.', { q })}</p>{/each}
+      <Pager d={list.d} label={tr('Halaman daftar tenant')} link={(page) => href('/tenants', { q, page })} />
     </section>
-  {:else if !err}<p class="soft">Memuat…</p>{/if}
+  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
 </div>

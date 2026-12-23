@@ -54,6 +54,19 @@ func TestComposeControllerExposure(t *testing.T) {
 	}
 }
 
+// Redis tanpa password, jadi harus tetap di jaringan internal dan tanpa port di host.
+func TestComposeRedisIsInternal(t *testing.T) {
+	s := strings.ReplaceAll(readCompose(t), "\r\n", "\n")
+	_, s, ok := strings.Cut(s, "\n  redis:\n")
+	if !ok {
+		t.Fatal("service redis tidak ada")
+	}
+	s, _, _ = strings.Cut(s, "\n\n")
+	if !strings.Contains(s, "networks: [backend]") || strings.Contains(s, "ports:") {
+		t.Errorf("redis harus hanya di jaringan backend tanpa ports:\n%s", s)
+	}
+}
+
 // Dokploy: tidak boleh ada path host. Satu-satunya mount yang boleh adalah volume
 // Docker bernama; konfigurasi ditanam lewat configs.content, bukan configs.file.
 func TestComposeHasNoHostPaths(t *testing.T) {

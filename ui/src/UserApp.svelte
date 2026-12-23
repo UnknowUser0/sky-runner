@@ -4,7 +4,8 @@
   import { live } from './lib/live.js'
   import { route } from './lib/router.svelte.js'
   import { setWs } from './lib/workspace.svelte.js'
-  import { userWeather } from './lib/weather.js'
+  import { userState } from './lib/state.js'
+  import { spaces } from './lib/nav.js'
   import Frame from './lib/Frame.svelte'
   import Head from './lib/Head.svelte'
   import NotFound from './lib/NotFound.svelte'
@@ -16,6 +17,8 @@
   import Labels from './pages/user/Labels.svelte'
   import Repo from './pages/user/Repo.svelte'
   import Repos from './pages/user/Repos.svelte'
+  import Log from './pages/Log.svelte'
+  import { tr } from './lib/i18n.js'
 
   let { st, reload } = $props()
   let me = $state(null)
@@ -41,28 +44,33 @@
   const section = $derived(route.seg[0] ?? '')
   const id = $derived(route.seg[1])
   const running = $derived(me ? me.installations.reduce((n, t) => n + t.active_vms, 0) : 0)
-  const weather = $derived(me && { ...userWeather({ me, running }), short: !me.installations.length ? 'Lanjutkan persiapan' : running ? `${running} job berjalan` : 'Tidak ada job berjalan' })
+  const state = $derived(me && userState({ me, running }))
   const admin = $derived(st.user.role === 'admin')
-  const nav = [
-    { key: '', label: 'Beranda', icon: 'home' },
-    { key: 'jobs', label: 'Job', icon: 'job' },
-    { key: 'labels', label: 'Label runner', short: 'Label', icon: 'tag' },
-    { key: 'repos', label: 'Repo', icon: 'repo' },
-  ]
-  const foot = $derived(admin ? [{ label: 'Workspace admin', icon: 'swap', run: () => setWs('admin') }] : [])
+  const nav = $derived([
+    { key: '', label: tr('Beranda'), icon: 'home' },
+    { key: 'jobs', label: tr('Job'), icon: 'job' },
+    { key: 'labels', label: tr('Label runner'), short: tr('Label'), icon: 'tag' },
+    me?.installations.length
+      ? { label: tr('Repo'), icon: 'repo', items: [{ key: 'repos', label: tr('Semua akun'), short: tr('Repo'), icon: 'repo' }, ...me.installations.map((t) => ({ key: 'repos/' + t.installation_id, label: t.login }))] }
+      : { key: 'repos', label: tr('Repo'), icon: 'repo' },
+  ])
+  const space = $derived({ name: admin ? tr('Workspace pengguna') : tr('Workspace saya'), items: spaces(admin ? 'user' : null, setWs) })
+  // Notifikasi admin menautkan ke halaman workspace admin.
+  const opennote = (e, n) => admin && (e.preventDefault(), setWs('admin', n.link))
 </script>
 
-<Frame {nav} {weather} {foot} tabs={['', 'jobs', 'labels', 'repos', { key: 'account', label: 'Akun', icon: 'users', also: ['settings'] }]}
-  account={{ name: st.user.github_login ? '@' + st.user.github_login : st.user.email, sub: 'Akun saya', href: '#/account', key: 'account', avatar: st.user.avatar }}>
+<Frame {nav} {space} {opennote} tabs={['', 'jobs', 'labels', 'repos']} onlogout={logout}
+  account={{ name: st.user.github_login ? '@' + st.user.github_login : st.user.email, href: '#/account', avatar: st.user.avatar }}>
   {#if err}<div class="body" style="padding-bottom: 0"><p class="error" role="alert">{err}</p></div>{/if}
-  {#if section === '' && me}<Home {st} {me} {labels} {weather} />
+  {#if section === '' && me}<Home {st} {me} {labels} {state} />
   {:else if section === 'jobs' && id}<Job {id} />
   {:else if section === 'jobs'}<Jobs />
   {:else if section === 'labels' && me}<Labels {me} {labels} />
-  {:else if section === 'repos' && me && id}<Repo {id} {me} reload={load} />
+  {:else if section === 'repos' && me && id}{#key id}<Repo {id} {me} reload={load} />{/key}
   {:else if section === 'repos' && me}<Repos {st} {me} />
+  {:else if section === 'logs' && id}<Log {id} />
   {:else if section === 'notifications'}<Notes {admin} />
-  {:else if ['account', 'settings'].includes(section)}<div class="body"><Head title="Akun saya" /><Account {st} onlogout={logout} user /></div>
-  {:else if ['', 'labels', 'repos'].includes(section)}{#if !err}<div class="body soft">Memuat…</div>{/if}
+  {:else if ['account', 'settings'].includes(section)}<div class="body"><Head title={tr('Akun saya')} /><Account {st} onlogout={logout} user /></div>
+  {:else if ['', 'labels', 'repos'].includes(section)}{#if !err}<div class="body soft">{tr('Memuat…')}</div>{/if}
   {:else}<NotFound />{/if}
 </Frame>

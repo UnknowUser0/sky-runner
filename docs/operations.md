@@ -76,7 +76,7 @@ groups:
 
 ## 2. Backup dan restore
 
-Yang perlu di-backup:
+Redis tidak perlu di-backup: isinya hanya cache beberapa detik. Yang perlu di-backup:
 
 1. **Database Postgres** (volume `pgdata`): tenant, kuota, host, riwayat job.
 2. **File `.env`**. Simpan terenkripsi dan **terpisah** dari backup database: `POSTGRES_PASSWORD` (atau `SKY_MASTER_KEY` bila diisi) adalah kunci yang membuka private key GitHub App di database. Tanpa kunci itu dump database tidak bisa dibuka; kehilangannya berarti mengisi ulang App ID dan private key di dashboard (buat key baru di halaman App).
@@ -104,7 +104,7 @@ Data yang hilang di antara backup dan restore tidak fatal: job yang sedang berja
 
 ## 3. Upgrade
 
-Konsol web memberi tahu bila ada rilis baru (widget "Update tersedia" di bilah atas, atau halaman `/updates`), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu **hanya bila konsol menandai host itu "Agent lama"**. Base image berganti sendiri bila versinya naik.
+Konsol web memberi tahu bila ada rilis baru (notifikasi di bilah atas, dan halaman Pengaturan → Pembaruan), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu **hanya bila konsol menandai host itu "Agent lama"**. Base image berganti sendiri bila versinya naik.
 
 Tiga komponen punya versi sendiri, dan controller membawa daftar versi yang cocok dengannya:
 
@@ -161,7 +161,7 @@ Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-do
 | Controller | set `SKY_VERSION` lama di `.env` (Dokploy: tab Environment), lalu `docker compose pull controller && docker compose up -d controller` (Dokploy: Deploy). **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
 | Host agent | `curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh \| sudo bash -s -- --rollback` (memakai binary `.prev` dari install sebelumnya). |
 | Base image | versi base image dibawa controller, jadi turunkan `SKY_VERSION` di `.env` ke versi lama lalu `docker compose up -d controller` (rilis lama harus masih ada di GitHub); agent mengunduh ulang versi itu dalam semenit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images/linux-x64` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
-| Label | Diatur di konsol (Pengaturan → Label runs-on), berlaku untuk job berikutnya tanpa restart. `config/labels.yaml` hanya daftar awal. |
+| Label | Diatur di konsol (Mesin → Label), berlaku untuk job berikutnya tanpa restart. `config/labels.yaml` hanya daftar awal. |
 
 ## 5. Kapasitas
 
@@ -315,7 +315,7 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 1. `go vet ./...`, `go test -race -p 1 ./...` dengan `SKY_TEST_DATABASE_URL` (Postgres versi yang sama dengan `docker-compose.yml`), `shellcheck`, `hadolint`, `docker compose --profile monitoring config -q`.
 2. Uji e2e manual di host KVM nyata ([test/e2e](../test/e2e/README.md)): small, medium, large; job dengan `docker run`; job dibatalkan di tengah; agent di-restart saat job berjalan.
 3. `scripts/verify-isolation.sh` lulus di dalam job, dan `scripts/check-host-clean.sh` bersih setelah semua VM selesai.
-4. Cek ulang versi yang dipin: image Postgres, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
+4. Cek ulang versi yang dipin: image Postgres, Redis (juga di `ci.yml`), Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
 7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `ci` membangun image controller (GHCR) dan `sky-agent`, lalu membuat GitHub Release. Base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation) hanya dibangun bila `image/VERSION` belum punya rilis, dan terbit sebagai rilis `image-vX.Y.Z`; build kernel di runner GitHub butuh waktu.

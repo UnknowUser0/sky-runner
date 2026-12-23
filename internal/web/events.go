@@ -67,6 +67,7 @@ func (h *hub) loop(c *Console) {
 			continue
 		}
 		sort.Strings(changed)
+		c.Cache.Bump(changed...) // sebelum disiarkan, supaya browser tidak memuat ulang data lama
 		h.mu.Lock()
 		for ch := range h.subs {
 			select {

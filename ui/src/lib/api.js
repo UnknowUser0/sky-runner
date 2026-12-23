@@ -1,4 +1,5 @@
 // Pembungkus fetch untuk /api/v1. Cookie sesi (HttpOnly) dikirim otomatis.
+import { tr, trs } from './i18n.js'
 export class ApiError extends Error {
   constructor(status, message) {
     super(message)
@@ -17,7 +18,7 @@ export async function api(method, path, body) {
   try {
     data = await res.json()
   } catch {}
-  if (!res.ok) throw new ApiError(res.status, data?.error || `Permintaan gagal (${res.status})`)
+  if (!res.ok) throw new ApiError(res.status, trs(data?.error) || tr('Permintaan gagal ({status})', { status: res.status }))
   return data
 }
 

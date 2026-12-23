@@ -17,8 +17,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/httpx"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/mailer"
 	"github.com/UnknowUser0/sky-runner/internal/store"
@@ -30,6 +32,13 @@ type Admin interface {
 	Reader
 	JobDetail(ctx context.Context, jobID int64) (*store.JobRow, []store.VMEvent, error)
 	Load(ctx context.Context) ([]store.LoadPoint, error)
+	JobsPage(ctx context.Context, status string, f store.Query) (*store.JobsPage, error)
+	HostsPage(ctx context.Context, f store.Query) (*store.Page[store.HostRow], error)
+	HostDetail(ctx context.Context, id string) (*store.HostDetail, error)
+	Fleet(ctx context.Context, agentVersion string) (*store.Fleet, error)
+	TenantsPage(ctx context.Context, f store.Query) (*store.Page[store.TenantRow], error)
+	Tenant(ctx context.Context, installation int64) (*store.TenantRow, error)
+	TenantAlerts(ctx context.Context) (*store.Page[store.TenantRow], error)
 	CreateJoinToken(ctx context.Context, ttl time.Duration, name string) (string, error)
 	DeleteHost(ctx context.Context, id string) error
 	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
@@ -49,7 +58,7 @@ type Admin interface {
 	Stats(ctx context.Context, rng string) (*store.Stats, error)
 	GlobalLimits(ctx context.Context) (store.LimitSet, error)
 	SetGlobalLimits(ctx context.Context, in store.LimitSet) error
-	ListUsers(ctx context.Context) ([]store.UserRow, error)
+	UsersPage(ctx context.Context, f store.Query) (*store.Page[store.UserRow], error)
 	CreateUser(ctx context.Context, username, hash, role string) (*store.User, error)
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
 	DeleteUser(ctx context.Context, id int64) error
@@ -61,18 +70,26 @@ type Admin interface {
 	DeleteLabel(ctx context.Context, name string) error
 	LinkGitHub(ctx context.Context, userID, ghID int64, login, avatar string) error
 	CreateInvite(ctx context.Context, email, role string, invitedBy int64) (string, error)
-	ListInvites(ctx context.Context) ([]store.Invite, error)
+	InvitesPage(ctx context.Context, f store.Query) (*store.Page[store.Invite], error)
 	RevokeInvite(ctx context.Context, id int64) error
 	InviteEmail(ctx context.Context, tok string) (string, error)
 	AcceptInvite(ctx context.Context, tok, hash string) (*store.User, error)
-	Notifications(ctx context.Context, userID int64, role string) ([]store.Notification, int, error)
+	Notifications(ctx context.Context, userID int64, role string, page int) (*store.NotifPage, error)
 	MarkNotificationsRead(ctx context.Context, userID int64) error
 	SyncUserInstallations(ctx context.Context, userID int64, in []store.Install) error
 	UserTenants(ctx context.Context, userID int64) ([]store.TenantRow, error)
 	UserOwns(ctx context.Context, userID, installation int64) (bool, error)
 	UserJobs(ctx context.Context, userID int64, f store.JobFilter) (*store.JobPage, error)
+	RunningJobs(ctx context.Context, userID int64, f store.LiveFilter) (*store.LivePage, error)
 	TenantRepos(ctx context.Context, installation int64) (string, []string, error)
 	SetTenantRepos(ctx context.Context, installation int64, mode string, repos []string) error
+
+	OpenSignup(ctx context.Context) (bool, error)
+	SetOpenSignup(ctx context.Context, open bool) error
+	GitHubUser(ctx context.Context, ghID int64, login, avatar string, create bool) (*store.User, error)
+	Capacity(ctx context.Context) (*store.PoolCapacity, error)
+	PublicRunners(ctx context.Context, f store.LiveFilter) (*store.LivePage, error)
+	PrivateAccess(ctx context.Context, userID, installation int64) (store.PrivateAccess, error)
 }
 
 // GitHub adalah pengaturan GitHub App (ghconf.Manager, atau fake di test).
@@ -83,6 +100,9 @@ type GitHub interface {
 	ConnectOAuth(ctx context.Context, clientID, secret string) error
 	OAuthCreds() (id, secret string, ok bool)
 	Repos(ctx context.Context, installation int64) ([]github.Repo, error)
+	RepoPrivate(ctx context.Context, installation int64, repo string) (bool, error)
+	CanReadRepo(ctx context.Context, installation int64, repo, login string, userID int64) (bool, error)
+	JobLog(ctx context.Context, installation int64, repo string, jobID int64) (*github.JobLog, error)
 }
 
 //go:embed all:dist
@@ -102,6 +122,8 @@ type Console struct {
 	// AgentVersion: versi sky-agent yang dibawa controller ini; host lain versi perlu di-upgrade.
 	AgentVersion string
 	Log          *slog.Logger
+	// Cache menyimpan jawaban baca sebentar supaya banyak penonton tidak berarti banyak query; nil = tanpa Redis.
+	Cache *cache.Cache
 	// Limit membungkus endpoint login/setup (rate limit per IP); nil = tanpa batas.
 	Limit func(http.Handler) http.Handler
 	// Updates memberi status pemeriksaan rilis terbaru; nil = cek update mati.
@@ -120,12 +142,16 @@ type Console struct {
 	// saat GitHub mengalihkan balik). shortcut: di memori, hilang saat restart; ulangi saja.
 	oauthPending sync.Map
 	hub          hub
+	logLimit     *httpx.Limiter
 	// dist menggantikan UI yang di-embed (test).
 	dist fs.FS
 }
 
 // Register memasang semua route di mux.
 func (c *Console) Register(mux *http.ServeMux) {
+	if c.Cache == nil {
+		c.Cache, _ = cache.New("", c.Log)
+	}
 	limit := c.Limit
 	if limit == nil {
 		limit = func(h http.Handler) http.Handler { return h }
@@ -141,10 +167,12 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/invite/lookup", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteLookup)))))
 	mux.Handle("POST /api/v1/invite/accept", limit(c.api(c.sameOrigin(http.HandlerFunc(c.inviteAccept)))))
 	c.registerWorkspaces(mux)
+	c.registerPublic(mux)
 
 	mux.Handle("GET /api/v1/events", c.authedAny(c.events))
 	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
 	mux.Handle("GET /api/v1/hosts", c.authed(c.hosts))
+	mux.Handle("GET /api/v1/hosts/{id}", c.authed(c.host))
 	mux.Handle("POST /api/v1/hosts", c.authed(c.hostNew))
 	mux.Handle("GET /api/v1/hosts/join/{id}", c.authed(c.joinStatus))
 	mux.Handle("POST /api/v1/hosts/{id}/revoke", c.authed(c.hostRevoke))
@@ -156,7 +184,10 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("PUT /api/v1/hosts/{id}/images", c.authed(c.hostImages))
 	mux.Handle("GET /api/v1/jobs", c.authed(c.jobs))
 	mux.Handle("GET /api/v1/jobs/{id}", c.authed(c.job))
+	mux.Handle("GET /api/v1/running", c.authed(c.running(func(*http.Request) int64 { return 0 })))
 	mux.Handle("GET /api/v1/tenants", c.authed(c.tenants))
+	mux.Handle("GET /api/v1/tenants/{id}", c.authed(c.tenant))
+	mux.Handle("GET /api/v1/tenants/alerts", c.authed(c.tenantAlerts))
 	mux.Handle("PATCH /api/v1/tenants/{id}", c.authed(c.tenantUpdate))
 	mux.Handle("GET /api/v1/github", c.authed(c.githubGet))
 	mux.Handle("PUT /api/v1/github", c.authed(c.githubPut))
@@ -180,7 +211,7 @@ func (c *Console) spa(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := root.Open(name)
 	if err != nil || isDir(f) {
-		// Rute SPA (mis. /hosts) selalu dijawab index.html; file aset yang hilang tetap 404.
+		// Rute SPA (mis. /dashboard) selalu dijawab index.html; file aset yang hilang tetap 404.
 		if path.Ext(name) != "" {
 			http.NotFound(w, r)
 			return
@@ -261,7 +292,14 @@ func (c *Console) token(r *http.Request) string {
 	return ""
 }
 
+type userKey struct{}
+
+// user: pengguna sesi ini. guard menaruhnya di context, jadi satu permintaan hanya sekali membaca sesi.
+// Sesi sengaja tidak disimpan di Cache: logout dan akun yang dinonaktifkan harus berlaku seketika.
 func (c *Console) user(r *http.Request) *store.User {
+	if u, ok := r.Context().Value(userKey{}).(*store.User); ok {
+		return u
+	}
 	tok := c.token(r)
 	if tok == "" {
 		return nil
@@ -293,7 +331,10 @@ func (c *Console) guard(role string, f http.HandlerFunc) http.Handler {
 			jsonErr(w, http.StatusForbidden, "hanya untuk admin")
 			return
 		}
-		f(w, r)
+		if r.Method != http.MethodGet {
+			w = &bumpWriter{w, c.Cache}
+		}
+		f(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	}))
 	safe := c.api(h)
 	unsafe := c.api(c.sameOrigin(h))
@@ -415,8 +456,13 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
+	open, err := c.A.OpenSignup(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
 	st := c.GH.Status()
-	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false,
+	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false, "open_signup": open,
 		"github_link": c.OAuth != nil && st.OAuthConfigured && st.Configured}
 	if u := c.user(r); u != nil {
 		out["authenticated"], out["user"] = true, u
@@ -437,15 +483,21 @@ type creds struct {
 }
 
 func (c *Console) startSession(w http.ResponseWriter, r *http.Request, u *store.User) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	tok, err := c.A.CreateSession(ctx, u.ID, sessionTTL)
-	if err != nil {
+	if err := c.newSession(w, r, u); err != nil {
 		c.fail(w, err)
 		return
 	}
-	c.setCookie(w, r, tok, int(sessionTTL.Seconds()))
 	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+func (c *Console) newSession(w http.ResponseWriter, r *http.Request, u *store.User) error {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	tok, err := c.A.CreateSession(ctx, u.ID, sessionTTL)
+	if err == nil {
+		c.setCookie(w, r, tok, int(sessionTTL.Seconds()))
+	}
+	return err
 }
 
 // setup membuat super admin pertama. Setelah ada satu user, endpoint ini selalu 409.
@@ -523,33 +575,30 @@ func (c *Console) logout(w http.ResponseWriter, r *http.Request) {
 // --- data ---------------------------------------------------------------------------------
 
 func (c *Console) overview(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	o, err := c.A.Overview(ctx)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	load, err := c.A.Load(ctx)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		*store.Overview
-		Load []store.LoadPoint `json:"load"`
-	}{o, load})
+	c.cached(w, r, 0, []string{"hosts", "jobs"}, func(ctx context.Context) (any, error) {
+		o, err := c.A.Overview(ctx)
+		if err != nil {
+			return nil, err
+		}
+		load, err := c.A.Load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		fleet, err := c.A.Fleet(ctx, c.AgentVersion)
+		return struct {
+			*store.Overview
+			Load  []store.LoadPoint `json:"load"`
+			Fleet *store.Fleet      `json:"fleet"`
+		}{o, load, fleet}, err
+	})
 }
 
 func (c *Console) hosts(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	h, err := c.A.Hosts(ctx)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, h)
+	c.cached(w, r, 0, []string{"hosts", "jobs"}, func(ctx context.Context) (any, error) { return c.A.HostsPage(ctx, query(r)) })
+}
+
+func (c *Console) host(w http.ResponseWriter, r *http.Request) {
+	c.cached(w, r, 0, []string{"hosts", "jobs"}, func(ctx context.Context) (any, error) { return c.A.HostDetail(ctx, r.PathValue("id")) })
 }
 
 // hostNew membuat join token dan langsung menampilkannya (sekali; tidak disimpan
@@ -658,19 +707,17 @@ func (c *Console) hostImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Console) jobs(w http.ResponseWriter, r *http.Request) {
-	tenant, _ := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
-	ctx, cancel := timeout(r)
-	defer cancel()
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit < 1 || limit > 500 {
-		limit = 100
+	c.cached(w, r, 0, []string{"jobs"}, func(ctx context.Context) (any, error) {
+		return c.A.JobsPage(ctx, r.URL.Query().Get("status"), query(r))
+	})
+}
+
+// running: job yang berjalan milik user yang dikembalikan who, atau semua job bila 0.
+func (c *Console) running(who func(*http.Request) int64) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := who(r)
+		c.cached(w, r, id, []string{"jobs", "users"}, func(ctx context.Context) (any, error) { return c.A.RunningJobs(ctx, id, liveFilter(r)) })
 	}
-	j, err := c.A.RecentJobs(ctx, limit, tenant)
-	if err != nil {
-		c.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, j)
 }
 
 func (c *Console) job(w http.ResponseWriter, r *http.Request) {
@@ -703,14 +750,21 @@ func (c *Console) jobURL(j *store.JobRow) string {
 }
 
 func (c *Console) tenants(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := timeout(r)
-	defer cancel()
-	t, err := c.A.Tenants(ctx)
+	c.cached(w, r, 0, tenantTopics, func(ctx context.Context) (any, error) { return c.A.TenantsPage(ctx, query(r)) })
+}
+
+func (c *Console) tenantAlerts(w http.ResponseWriter, r *http.Request) {
+	// Tanpa topik jobs: peringatan boleh terlambat setengah menit, dan menghitungnya menyentuh semua tenant.
+	c.cachedFor(w, r, 30*time.Second, 0, []string{"tenants", "settings"}, func(ctx context.Context) (any, error) { return c.A.TenantAlerts(ctx) })
+}
+
+func (c *Console) tenant(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		c.fail(w, err)
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	c.cached(w, r, 0, tenantTopics, func(ctx context.Context) (any, error) { return c.A.Tenant(ctx, id) })
 }
 
 func (c *Console) tenantUpdate(w http.ResponseWriter, r *http.Request) {

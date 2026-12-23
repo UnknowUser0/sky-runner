@@ -1,66 +1,62 @@
 <script>
   import { agentStale, ago, gib } from '../lib/format.js'
   import { route, href, replaceQuery } from '../lib/router.svelte.js'
-  import { hostWeather } from '../lib/weather.js'
+  import { pageNo, paged, qs } from '../lib/paged.svelte.js'
+  import { hostState } from '../lib/state.js'
   import AddHost from '../lib/AddHost.svelte'
   import Empty from '../lib/Empty.svelte'
   import Head from '../lib/Head.svelte'
   import Icon from '../lib/Icon.svelte'
+  import Pager from '../lib/Pager.svelte'
+  import Search from '../lib/Search.svelte'
+  import Mini from '../lib/Mini.svelte'
   import Meter from '../lib/Meter.svelte'
   import Select from '../lib/Select.svelte'
   import { flow } from '../lib/motion.js'
-  import Weather from '../lib/Weather.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let { fleet, want, reload } = $props()
-  let q = $state('')
-  let sort = $state('name')
-  const hosts = $derived(fleet.hosts ?? [])
-  const shown = $derived(
-    hosts
-      .filter((h) => h.name.toLowerCase().includes(q.toLowerCase()))
-      .toSorted((a, b) =>
-        sort === 'load' ? b.used_vcpu / (b.vcpu || 1) - a.used_vcpu / (a.vcpu || 1)
-        : sort === 'beat' ? new Date(b.last_heartbeat ?? 0) - new Date(a.last_heartbeat ?? 0)
-        : a.name.localeCompare(b.name)),
-  )
-  const live = $derived(hosts.filter((h) => ['active', 'draining'].includes(h.status)))
-  const sum = (l, k) => l.reduce((n, h) => n + h[k], 0)
+  const q = $derived(route.q.q ?? '')
+  const sort = $derived(route.q.sort ?? '')
+  const list = paged(() => '/hosts' + qs({ q, sort, page: pageNo() }), ['hosts', 'jobs'])
+  const f = $derived(fleet.o?.fleet)
 </script>
 
 <div class="body">
-  <Head title="Host" sub={hosts.length ? `${hosts.length} host, ${live.length} di antaranya hidup. ${sum(live, 'used_vcpu')} dari ${sum(live, 'vcpu')} vCPU terpakai.` : 'Mesin yang menjalankan VM untuk job.'}>
-    <a class="btn main" href={href('/hosts', { add: 1 })}><Icon name="plus" />Tambah host</a>
+  <Head title={tr('Host')} sub={f?.total ? tr('{n} host, {n2} di antaranya hidup. {live} dari {live2} vCPU terpakai.', { n: f.total, n2: f.up, live: f.used_vcpu, live2: f.vcpu }) : tr('Mesin yang menjalankan VM untuk job.')}>
+    <a class="btn main" href={href('/hosts', { add: 1 })}><Icon name="plus" />{tr('Tambah host')}</a>
   </Head>
-  {#if fleet.err}<p class="error" role="alert">{fleet.err}</p>{/if}
+  {#if list.err}<p class="error" role="alert">{list.err}</p>{/if}
 
-  {#if fleet.hosts && !hosts.length}
-    <Empty kind="sunny" title="Belum ada host" text="Siapkan mesin Linux yang mendukung KVM, lalu jalankan satu perintah di sana." />
-  {:else if fleet.hosts}
+  {#if list.d && !list.d.all}
+    <Empty title={tr('Belum ada host')} text={tr('Siapkan mesin Linux yang mendukung KVM, lalu jalankan satu perintah di sana.')} />
+  {:else if list.d}
     <section>
       <div class="acts" style="margin-bottom: 20px">
-        <input class="input" style="width: 260px; max-width: 100%" type="search" bind:value={q} placeholder="Cari host" aria-label="Cari host" />
-        <div style="width: 220px"><Select bind:value={sort} label="Urutkan" options={[{ value: 'name', label: 'Urut nama' }, { value: 'load', label: 'Urut beban' }, { value: 'beat', label: 'Urut kabar terakhir' }]} /></div>
+        <Search value={q} width="260px" label={tr('Cari host')} onsearch={(q) => replaceQuery({ q, page: '' })} />
+        <div style="width: 220px"><Select value={sort} onchange={(sort) => replaceQuery({ sort, page: '' })} label={tr('Urutkan')} options={[{ value: '', label: tr('Urut nama') }, { value: 'load', label: tr('Urut beban') }, { value: 'beat', label: tr('Urut kabar terakhir') }]} /></div>
       </div>
       <div use:flow style="--cols: 56px minmax(120px, 170px) minmax(150px, 1fr) 60px 130px 120px">
-        <div class="tr th"><span></span><span>Nama</span><span>Beban</span><span>VM</span><span>RAM</span><span>Kabar terakhir</span></div>
-        {#each shown as h (h.id)}
-          {@const w = hostWeather(h)}
+        <div class="tr th"><span></span><span>{tr('Nama')}</span><span>{tr('Beban')}</span><span>{tr('VM')}</span><span>RAM</span><span>{tr('Kabar terakhir')}</span></div>
+        {#each list.d.items as h (h.id)}
+          {@const w = hostState(h)}
           <a class="tr fold" href={'#/hosts/' + h.id}>
-            <span style="flex: none"><Weather kind={w.kind} width={52} /></span>
-            <span class="lead"><b>{h.name}</b><small class:bad={w.kind === 'storm'}>{w.text}</small>{#if agentStale(h, want) && !h.upgrading}<small>Agent lama</small>{/if}</span>
+            <span style="flex: none"><Mini load={h.vcpu ? h.used_vcpu / h.vcpu : 0} off={w.kind === 'bad'} size={44} /></span>
+            <span class="lead"><b>{h.name}</b><small class:bad={w.kind === 'bad'}>{w.text}</small>{#if agentStale(h, want) && !h.upgrading}<small>{tr('Agent lama')}</small>{/if}</span>
             <span class="full"><Meter used={h.used_vcpu} max={h.vcpu} unit="vCPU" /></span>
-            <span class="opt">{h.active_vms} VM</span>
+            <span class="opt">{tr('{n} VM', { n: h.active_vms })}</span>
             <span class="opt">{gib(h.used_memory_mib)} / {gib(h.memory_mib)} GiB</span>
             <span class="soft opt">{ago(h.last_heartbeat)}</span>
           </a>
-        {:else}<p class="soft">Tidak ada host bernama “{q}”.</p>{/each}
+        {:else}<p class="soft">{tr('Tidak ada host bernama “{q}”.', { q })}</p>{/each}
       </div>
+      <Pager d={list.d} label={tr('Halaman daftar host')} link={(page) => href('/hosts', { q, sort, page })} />
     </section>
-  {:else if !fleet.err}<p class="soft">Memuat…</p>{/if}
+  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
 </div>
 
-{#if route.q.add}<AddHost onclose={() => replaceQuery({ add: '' })} onadded={reload} />{/if}
+{#if route.q.add}<AddHost onclose={() => replaceQuery({ add: '' })} onadded={() => (list.reload(), reload())} />{/if}
 
 <style>
-  small.bad { color: var(--bad); font-weight: 600; }
+  small.bad { color: var(--bad); font-weight: 700; }
 </style>

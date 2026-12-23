@@ -47,6 +47,7 @@ func countBy(ctx context.Context, q pgx.Tx, sql string) (map[string]int, error) 
 
 func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 	o := &Overview{}
+	// vms.updated_at tidak pernah lebih lama dari waktu lain di barisnya, jadi menyaringnya dulu memakai index.
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
 		if o.HostsByStatus, err = countBy(ctx, tx, `SELECT `+hostStatusSQL("")+`, count(*) FROM hosts GROUP BY 1`); err != nil {
@@ -62,8 +63,8 @@ func (s *Store) Overview(ctx context.Context) (*Overview, error) {
 			SELECT
 			  (SELECT count(*) FROM vm_requests WHERE status = 'pending'),
 			  (SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM vm_requests WHERE status = 'pending'),
-			  (SELECT coalesce(avg(extract(epoch FROM booted_at - created_at)), 0) FROM vms WHERE booted_at > now() - interval '1 hour'),
-			  (SELECT count(*) FROM vms WHERE failure_reason IS NOT NULL AND coalesce(stopped_at, updated_at) > now() - interval '1 hour'),
+			  (SELECT coalesce(avg(extract(epoch FROM booted_at - created_at)), 0) FROM vms WHERE updated_at > now() - interval '1 hour' AND booted_at > now() - interval '1 hour'),
+			  (SELECT count(*) FROM vms WHERE updated_at > now() - interval '1 hour' AND failure_reason IS NOT NULL AND coalesce(stopped_at, updated_at) > now() - interval '1 hour'),
 			  (SELECT coalesce(sum(vcpu_total), 0) FROM hosts WHERE `+hostStatusSQL("")+` = 'active'),
 			  (SELECT coalesce(sum(vcpu), 0) FROM vms WHERE status NOT IN ('destroyed', 'failed'))`).
 			Scan(&o.PendingRequests, &o.OldestPendingSec, &o.AvgBootSec1h, &o.FailedVMs1h, &o.CapacityVCPU, &o.UsedVCPU)
@@ -95,6 +96,7 @@ type JobRow struct {
 	MemoryMiB      int    `json:"memory_mib"`
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
+	Private        bool   `json:"private"`    // repo privat saat job terakhir dilaporkan GitHub
 	URL            string `json:"url" db:"-"` // log job di GitHub, diisi lapisan web
 }
 
@@ -103,13 +105,14 @@ func (s *Store) RecentJobs(ctx context.Context, limit int, installation int64) (
 	return s.jobs(ctx, `$1 = 0 OR j.installation_id = $1`, limit, 0, installation)
 }
 
+// jobs: where hanya boleh menyebut j. Baris dipilih dulu, supaya VM dan host dicari untuk halaman itu saja.
 func (s *Store) jobs(ctx context.Context, where string, limit, offset int, args ...any) ([]JobRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
 		       coalesce(v.id, j.runner_name, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at,
 		       j.installation_id, t.account_login, j.run_id, j.workflow_name, j.job_name,
-		       coalesce(r.vcpu, 0), coalesce(r.memory_mib, 0), coalesce(r.disk_gib, 0), coalesce(r.timeout_minutes, 0)
-		FROM jobs j
+		       coalesce(r.vcpu, 0), coalesce(r.memory_mib, 0), coalesce(r.disk_gib, 0), coalesce(r.timeout_minutes, 0), j.repo_private
+		FROM (SELECT * FROM jobs j WHERE `+where+` ORDER BY j.queued_at DESC, j.id DESC LIMIT `+strconv.Itoa(limit)+` OFFSET `+strconv.Itoa(offset)+`) j
 		JOIN tenants t ON t.installation_id = j.installation_id
 		LEFT JOIN vm_requests r ON r.job_id = j.id
 		-- VM terbaru yang menjalankan job ini, atau yang dibuat untuk request-nya
@@ -120,8 +123,7 @@ func (s *Store) jobs(ctx context.Context, where string, limit, offset int, args 
 			ORDER BY (v.job_id = j.id) DESC NULLS LAST, v.created_at DESC LIMIT 1
 		) v ON true
 		LEFT JOIN hosts h ON h.id = v.host_id
-		WHERE `+where+`
-		ORDER BY j.queued_at DESC, j.id DESC LIMIT `+strconv.Itoa(limit)+` OFFSET `+strconv.Itoa(offset), args...)
+		ORDER BY j.queued_at DESC, j.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +147,7 @@ func (s *Store) Load(ctx context.Context) ([]LoadPoint, error) {
 		v AS (
 			SELECT vcpu, greatest(created_at, w.lo) AS a,
 			  CASE WHEN status IN ('destroyed', 'failed') THEN coalesce(destroyed_at, stopped_at, updated_at) END AS b
-			FROM vms, w
+			FROM vms, w WHERE status NOT IN ('destroyed', 'failed') OR updated_at > now() - interval '24 hours'
 		),
 		ev AS (
 			SELECT a AS t, vcpu AS d FROM v, w WHERE coalesce(b, now()) > w.lo
@@ -197,13 +199,17 @@ func hostStatusSQL(p string) string {
 }
 
 func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
+	return s.hosts(ctx, `true`, `h.name`)
+}
+
+func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
 		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, h.info,
 		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state
 		FROM hosts h
 		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
-		GROUP BY h.id ORDER BY h.name`)
+		WHERE `+where+` GROUP BY h.id ORDER BY `+order, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -244,17 +250,17 @@ const tenantSelect = `
 	     AND j.queued_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int,
 	  (SELECT coalesce(sum(extract(epoch FROM coalesce(v.stopped_at, now()) - v.started_at)) / 60, 0)::float8 FROM vms v
 	     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
-	     AND coalesce(v.stopped_at, now()) >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+	     AND coalesce(v.stopped_at, 'infinity') >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
 	  t.runner_group_id, t.repo_mode, (SELECT count(*) FROM tenant_repos r WHERE r.installation_id = t.installation_id)::int, t.limits,
 	  EXISTS (SELECT 1 FROM user_installations ui JOIN users u ON u.id = ui.user_id WHERE ui.installation_id = t.installation_id AND u.role = 'admin')
-	FROM tenants t`
+	FROM `
 
-func (s *Store) scanTenants(ctx context.Context, where string, args ...any) ([]TenantRow, error) {
+func (s *Store) scanTenants(ctx context.Context, from string, args ...any) ([]TenantRow, error) {
 	global, err := s.GlobalLimits(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Pool.Query(ctx, tenantSelect+where+` ORDER BY t.account_login`, args...)
+	rows, err := s.Pool.Query(ctx, tenantSelect+from+` ORDER BY t.account_login, t.installation_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +292,9 @@ func (s *Store) scanTenants(ctx context.Context, where string, args ...any) ([]T
 	return out, rows.Err()
 }
 
-func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) { return s.scanTenants(ctx, "") }
+func (s *Store) Tenants(ctx context.Context) ([]TenantRow, error) {
+	return s.scanTenants(ctx, `tenants t`)
+}
 
 // VMEvent adalah riwayat satu VM yang pernah dibuat untuk (atau mengambil) sebuah job.
 type VMEvent struct {
