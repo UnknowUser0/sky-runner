@@ -43,16 +43,16 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | Mesin | **Bare metal**, atau VM dengan **nested virtualization aktif** dan `/dev/kvm` tersedia |
 | **Tidak didukung** | Container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. Tidak ada `/dev/kvm` yang layak dan isolasinya lemah. Preflight akan menolak |
 | OS host | Debian 12 (kernel 6.1, divalidasi Firecracker) atau Ubuntu 24.04 LTS (kernel 6.8, best effort) |
-| Arsitektur | x86_64 |
+| Arsitektur | x86_64 (menjalankan image x64, dan ARM64 lewat emulasi) atau aarch64 (image ARM64 saja) |
 | Software | Control plane: Docker Compose atau Dokploy. Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang skrip, tanpa Docker) |
 | Jaringan | Domain publik dengan reverse proxy ber-TLS milikmu (nginx, Caddy, Traefik, Dokploy) ke controller `:8080` |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
-Non-goals v1: runner arm64, macOS, Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
+Non-goals v1: runner macOS/iOS dan Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
 
 ## Quickstart
 
-Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi.
+Image controller, `sky-agent`, dan base image VM dibangun CI dan diambil dari rilis, jadi tidak ada kompilasi di server. Base image diunduh langsung oleh setiap host agent, sekali per versi, dan hanya image yang dipilih untuk host itu di konsol. Agent dan base image punya nomor versi sendiri, jadi memperbarui control plane saja tidak mengubah host.
 
 Di server hanya `SKY_PUBLIC_URL` (dan `POSTGRES_PASSWORD`) yang diisi. Sisanya dilakukan di browser.
 
@@ -148,7 +148,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `develop`: feature branch → PR → `ci-ok` hijau → squash merge ke `main`; tag `v*` → CI dijalankan ulang → build controller, `sky-agent`, dan base image VM paralel (cache registry GHCR lintas-tag) → rilis GitHub lengkap dengan checksum dan attestation. PR yang hanya mengubah dokumen melewati CI; jadikan `ci-ok` satu-satunya required check. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
+Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `develop`: feature branch → PR → `ci-ok` hijau → squash merge ke `main`; tag `v*` → CI dijalankan ulang → build controller dan `sky-agent`, plus base image VM hanya bila `image/VERSION` baru → rilis GitHub lengkap dengan checksum dan attestation. PR yang hanya mengubah dokumen melewati CI; jadikan `ci-ok` satu-satunya required check. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 

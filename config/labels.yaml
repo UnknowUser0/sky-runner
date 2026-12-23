@@ -1,6 +1,7 @@
 # Label runs-on yang dilayani sky-runner. Ubah, tambah, atau hapus di sini lalu
 # reload controller (docker compose kill -s HUP controller, atau restart).
 # Semua nama wajib diawali "sky-runner". disk_gib = ukuran scratch disk per job.
+# image (opsional): linux-x64 (default) atau linux-arm64.
 labels:
   sky-runner-small:  { vcpu: 2, memory_mib: 4096,  disk_gib: 20 }
   sky-runner-medium: { vcpu: 4, memory_mib: 8192,  disk_gib: 40 }

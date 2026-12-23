@@ -23,6 +23,11 @@ export const gib = (mib) => Math.round(mib / 1024)
 export const time = (t) => (t ? new Date(t).toLocaleTimeString('id-ID') : '-')
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '')
 export const size = (x) => `${x.vcpu} vCPU, ${gibs(x.memory_mib)} RAM, ${x.disk_gib} GiB disk`
+// Nama image VM; id-nya sama dengan internal/images.
+export const IMAGES = { 'linux-x64': 'Linux x64', 'linux-arm64': 'Linux ARM64' }
+export const imageName = (id) => IMAGES[id] ?? id
+// Agent punya versi sendiri; `want` adalah versi yang dibawa control plane.
+export const agentStale = (h, want) => !!want && !!h.agent_version && h.agent_version !== want && h.status !== 'revoked'
 export const gibs = (m) => (m % 1024 ? m + ' MiB' : m / 1024 + ' GiB')
 
 // Keadaan job untuk manusia: [kind, teks] bagi komponen Status.

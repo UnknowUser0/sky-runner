@@ -17,14 +17,15 @@ type LabelRow struct {
 	MemoryMiB int    `json:"memory_mib"`
 	DiskGiB   int    `json:"disk_gib"`
 	Enabled   bool   `json:"enabled"`
+	Image     string `json:"image"`
 }
 
 func (r LabelRow) size() labels.Size {
-	return labels.Size{VCPU: r.VCPU, MemoryMiB: r.MemoryMiB, DiskGiB: r.DiskGiB}
+	return labels.Size{VCPU: r.VCPU, MemoryMiB: r.MemoryMiB, DiskGiB: r.DiskGiB, Image: r.Image}
 }
 
 func (s *Store) Labels(ctx context.Context) ([]LabelRow, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT name, vcpu, memory_mib, disk_gib, enabled FROM labels ORDER BY vcpu, memory_mib, name`)
+	rows, err := s.Pool.Query(ctx, `SELECT name, vcpu, memory_mib, disk_gib, enabled, image FROM labels ORDER BY vcpu, memory_mib, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +63,7 @@ func (s *Store) SeedLabels(ctx context.Context, m map[string]labels.Size) error 
 			return err
 		}
 		for name, sz := range m {
-			if _, err := tx.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib) VALUES ($1, $2, $3, $4)`, name, sz.VCPU, sz.MemoryMiB, sz.DiskGiB); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib, image) VALUES ($1, $2, $3, $4, $5)`, name, sz.VCPU, sz.MemoryMiB, sz.DiskGiB, sz.Image); err != nil {
 				return err
 			}
 		}
@@ -82,11 +83,11 @@ func (s *Store) CreateLabel(ctx context.Context, r LabelRow) error {
 	if err := labels.Validate(r.Name, r.size()); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidValue, err)
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib, enabled) VALUES ($1, $2, $3, $4, $5)`, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO labels (name, vcpu, memory_mib, disk_gib, enabled, image) VALUES ($1, $2, $3, $4, $5, coalesce(nullif($6, ''), 'linux-x64'))`, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled, r.Image)
 	return labelErr(err, r.Name)
 }
 
-// UpdateLabel mengubah ukuran dan/atau nama label old. Job yang sudah antre tetap memakai ukuran lamanya.
+// UpdateLabel mengubah ukuran, image, dan/atau nama label old. Job yang sudah antre tetap memakai ukuran dan image lamanya.
 func (s *Store) UpdateLabel(ctx context.Context, old string, r LabelRow) error {
 	if err := labels.Validate(r.Name, r.size()); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidValue, err)
@@ -100,7 +101,7 @@ func (s *Store) UpdateLabel(ctx context.Context, old string, r LabelRow) error {
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE labels SET name = $2, vcpu = $3, memory_mib = $4, disk_gib = $5, enabled = $6 WHERE name = $1`, old, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled)
+		tag, err := tx.Exec(ctx, `UPDATE labels SET name = $2, vcpu = $3, memory_mib = $4, disk_gib = $5, enabled = $6, image = coalesce(nullif($7, ''), image) WHERE name = $1`, old, r.Name, r.VCPU, r.MemoryMiB, r.DiskGiB, r.Enabled, r.Image)
 		if err != nil {
 			return labelErr(err, r.Name)
 		}

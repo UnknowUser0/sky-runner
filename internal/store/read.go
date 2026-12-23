@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/images"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -174,7 +175,16 @@ type HostRow struct {
 	UsedVCPU      int             `json:"used_vcpu"`
 	UsedMemoryMiB int             `json:"used_memory_mib"`
 	Info          json.RawMessage `json:"info"`
+	Upgrading     bool            `json:"upgrading"`     // upgrade agent diminta, belum selesai
+	UpgradeError  string          `json:"upgrade_error"` // kegagalan upgrade terakhir
+	CanUpgrade    bool            `json:"can_upgrade"`   // agent bisa meng-upgrade dirinya
+	WantedImages  []string        `json:"-"`
+	ImageState    []images.Status `json:"-"`
+	Images        []HostImage     `json:"images" db:"-"` // seluruh katalog, menurut host ini
 }
+
+// canUpgradeSQL: agent sebelum v0.5.0 mengabaikan permintaan upgrade.
+const canUpgradeSQL = `(agent_version <> '' AND agent_version !~ '^v?0\.[0-4]\.')`
 
 // HostLiveWindow: host tanpa heartbeat selama ini ditampilkan sebagai unhealthy
 // walau reconciler belum menandainya (agent mengirim heartbeat tiap 10 detik).
@@ -189,14 +199,19 @@ func hostStatusSQL(p string) string {
 func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
-		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, h.info
+		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, h.info,
+		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state
 		FROM hosts h
 		LEFT JOIN vms v ON v.host_id = h.id AND v.status NOT IN ('destroyed', 'failed')
 		GROUP BY h.id ORDER BY h.name`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
+	for i := range out {
+		out[i].Images = hostImages(out[i].Info, out[i].WantedImages, out[i].ImageState)
+	}
+	return out, err
 }
 
 // TenantRow adalah tenant beserta pemakaian dan limit hari ini (UTC). Field Max*
@@ -323,6 +338,28 @@ func (s *Store) SetHostDraining(ctx context.Context, host string, drain bool) er
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	return err
+}
+
+// SetHostUpgrade meminta (on) atau membatalkan upgrade agent. Host berhenti menerima job
+// baru, dan agent memasang versi dari controller setelah VM-nya selesai.
+func (s *Store) SetHostUpgrade(ctx context.Context, id string, on bool) error {
+	if !on {
+		_, err := s.Pool.Exec(ctx, `UPDATE hosts SET upgrade_requested_at = NULL WHERE id = $1`, id)
+		return err
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE hosts SET upgrade_requested_at = now(), upgrade_error = ''
+		WHERE id = $1 AND `+hostStatusSQL("")+` IN ('active', 'draining') AND `+canUpgradeSQL, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: host harus terhubung dan memakai agent v0.5.0 atau lebih baru", ErrConflict)
+	}
+	return err
+}
+
+// HostUpgradeResult mencatat akhir upgrade dari agent; failure kosong berarti agent sudah terbaru.
+func (s *Store) HostUpgradeResult(ctx context.Context, hostID, failure string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET upgrade_requested_at = NULL, upgrade_error = left($2, 500) WHERE id = $1`, hostID, failure)
 	return err
 }
 

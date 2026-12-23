@@ -66,6 +66,10 @@ func main() {
 		stage2()
 		return
 	}
+	if isEmulator() {
+		emulate()
+		return
+	}
 	stage1()
 }
 
@@ -120,6 +124,11 @@ func stage2() {
 	go r.loop()
 
 	network(r)
+	emulated := cmdlineFlag(emulatedFlag)
+	dockerWait := 20 * time.Second
+	if emulated {
+		dockerWait = 3 * time.Minute
+	}
 	allowFork := cmdlineFlag("sky.allow_fork=1")
 
 	dockerd := exec.Command("/usr/bin/dockerd")
@@ -130,7 +139,7 @@ func stage2() {
 	}
 	if dexit, err := r.start(dockerd); err != nil {
 		logf("dockerd tidak bisa dijalankan: %v (job tanpa Docker tetap jalan)", err)
-	} else if !waitDocker(dexit, 20*time.Second) {
+	} else if !waitDocker(dexit, dockerWait) {
 		// Jangan menahan runner: job tanpa Docker tetap jalan. Log dockerd ke konsol untuk diagnosis.
 		b, _ := os.ReadFile("/var/log/dockerd.log")
 		if len(b) > 1500 {
@@ -140,7 +149,16 @@ func stage2() {
 	}
 	_ = os.Chown("/var/run/docker.sock", 0, dockerGID())
 
-	cfg, err := fetchJIT(60 * time.Second)
+	var cfg string
+	var err error
+	if emulated {
+		// Tidak ada vsock ke host dari dalam emulasi; microVM pembungkus menaruhnya di disk ini.
+		var b []byte
+		b, err = os.ReadFile(jitDisk)
+		cfg = strings.TrimSpace(string(b))
+	} else {
+		cfg, err = fetchJIT(60 * time.Second)
+	}
 	if err != nil {
 		fatal("ambil JIT config: %v", err)
 	}

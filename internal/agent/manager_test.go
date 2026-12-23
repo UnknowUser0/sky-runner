@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,16 +19,25 @@ type fakeCtrl struct {
 	reports  map[string][]string
 	destroy  []string // dikirim sekali pada heartbeat berikutnya
 	jitCalls int
+	upgrade  bool
+	results  []string
 }
 
 func (f *fakeCtrl) Goodbye(context.Context) error { return nil }
 
-func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, _ []string, _ *Report) ([]string, error) {
+func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, _ []string, _ *Report) ([]string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d := f.destroy
 	f.destroy = nil
-	return d, nil
+	return d, f.upgrade, nil
+}
+func (f *fakeCtrl) UpgradeResult(_ context.Context, failure string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.upgrade = false
+	f.results = append(f.results, failure)
+	return nil
 }
 func (f *fakeCtrl) Claim(ctx context.Context, free Capacity, _ int) (*Job, error) {
 	f.mu.Lock()
@@ -229,5 +239,41 @@ func TestManagerLifecycle(t *testing.T) {
 	}
 	if len(m.Running()) != 0 {
 		t.Fatalf("masih ada VM: %v", m.Running())
+	}
+}
+
+// Upgrade menunggu VM selesai, tidak mengambil job baru selama menunggu, lalu melaporkan kegagalan
+// dan kembali menerima job.
+func TestManagerUpgradeWaitsForVMs(t *testing.T) {
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{{ID: "sr-1", VCPU: 2, MemoryMiB: 1024, DiskGiB: 5, TimeoutMinutes: 10}}}
+	rt := newFakeRT()
+	var calls atomic.Int32
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Total: Capacity{VCPU: 8, MemoryMiB: 8192, DiskGiB: 100}, HeartbeatEvery: 5 * time.Millisecond,
+		Upgrade: func(context.Context) error { calls.Add(1); return errors.New("unduhan putus") }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, "VM pertama siap", func() bool { return slices.Contains(ctrl.statuses("sr-1"), "ready") })
+	ctrl.mu.Lock()
+	ctrl.upgrade = true
+	ctrl.mu.Unlock()
+	waitFor(t, "permintaan upgrade sampai", m.upgrade.Load)
+	time.Sleep(30 * time.Millisecond) // claim yang sudah berjalan selesai dulu
+	ctrl.mu.Lock()
+	ctrl.jobs = []Job{{ID: "sr-2", VCPU: 2, MemoryMiB: 1024, DiskGiB: 5, TimeoutMinutes: 10}}
+	ctrl.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	if calls.Load() != 0 || len(ctrl.statuses("sr-2")) != 0 {
+		t.Fatalf("upgrade %d kali dan sr-2 %v selagi VM berjalan", calls.Load(), ctrl.statuses("sr-2"))
+	}
+	rt.exit("sr-1")
+	waitFor(t, "job berikutnya setelah upgrade gagal", func() bool { return slices.Contains(ctrl.statuses("sr-2"), "ready") })
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if calls.Load() < 1 || len(ctrl.results) < 1 || ctrl.results[0] != "unduhan putus" {
+		t.Fatalf("upgrade %d kali, laporan %q", calls.Load(), ctrl.results)
 	}
 }

@@ -10,14 +10,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/images"
 )
 
 // Artifacts menyajikan binary sky-agent ke installer host agent, supaya host
-// agent tidak butuh Docker atau toolchain build, dan versi agent selalu sama
-// dengan controller. Base image VM TIDAK lewat sini: setiap agent mengunduhnya
+// agent tidak butuh Docker atau toolchain build, dan versi agent selalu yang
+// cocok dengan controller. Base image VM TIDAK lewat sini: setiap agent mengunduhnya
 // sendiri dari rilis (lihat BaseImage).
 type Artifacts struct {
-	AgentBinary string // path sky-agent di dalam image controller
+	AgentBinary string // path sky-agent (x86) di dalam image controller; versi ARM di sebelahnya, akhiran -arm64
 
 	mu    sync.Mutex
 	cache map[string]fileSum
@@ -37,11 +39,14 @@ type ArtifactInfo struct {
 }
 
 // Nama yang boleh diunduh; allowlist sekaligus mencegah path traversal.
-var artifactNames = []string{"sky-agent"}
+var artifactNames = []string{"sky-agent", "sky-agent-arm64"}
 
 func (a *Artifacts) path(name string) string {
-	if name == "sky-agent" {
+	switch name {
+	case "sky-agent":
 		return a.AgentBinary
+	case "sky-agent-arm64":
+		return a.AgentBinary + "-arm64"
 	}
 	return ""
 }
@@ -157,4 +162,23 @@ type BaseImage struct {
 // mengunduh sendiri dan menyimpannya; unduhan hanya terjadi bila versi berubah.
 func (a *API) baseImage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.Base)
+}
+
+// images menerima keadaan image di host dan menjawab image mana yang harus ada di sana.
+func (a *API) images(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Images []images.Status `json:"images"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	wanted, err := a.Store.ReportHostImages(r.Context(), hostID(r), req.Images)
+	if err != nil {
+		a.storeError(w, "laporan image", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		BaseImage
+		Wanted []string `json:"wanted"`
+	}{a.Base, wanted})
 }

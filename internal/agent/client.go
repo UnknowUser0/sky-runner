@@ -30,6 +30,7 @@ type Job struct {
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
 	AllowForkJobs  bool   `json:"allow_fork_jobs"`
+	Image          string `json:"image"` // kosong dari controller lama: images.Default
 }
 
 // Report adalah kondisi mesin yang dikirim di setiap heartbeat: kapasitas VM
@@ -42,7 +43,9 @@ type Report struct {
 // Controller adalah API controller yang dipakai Manager (diganti fake di test).
 type Controller interface {
 	// Heartbeat melapor VM yang hidup beserta kapasitas dan detail mesin terkini (rep boleh nil).
-	Heartbeat(ctx context.Context, version string, vms []string, rep *Report) (destroy []string, err error)
+	Heartbeat(ctx context.Context, version string, vms []string, rep *Report) (destroy []string, upgrade bool, err error)
+	// UpgradeResult melaporkan akhir upgrade yang tidak me-restart agent (gagal, atau sudah terbaru).
+	UpgradeResult(ctx context.Context, failure string) error
 	// Goodbye memberi tahu controller bahwa agent berhenti dengan sengaja.
 	Goodbye(ctx context.Context) error
 	Claim(ctx context.Context, free Capacity, waitSeconds int) (*Job, error)
@@ -137,9 +140,10 @@ func (c *HTTPClient) Goodbye(ctx context.Context) error {
 	return err
 }
 
-func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string, rep *Report) ([]string, error) {
+func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string, rep *Report) ([]string, bool, error) {
 	var out struct {
 		Destroy []string `json:"destroy"`
+		Upgrade bool     `json:"upgrade"`
 	}
 	if vms == nil {
 		vms = []string{}
@@ -150,7 +154,12 @@ func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string
 			"disk_gib_total": rep.Total.DiskGiB, "info": rep.Info}
 	}
 	_, err := c.post(ctx, "/agent/v1/heartbeat", body, &out)
-	return out.Destroy, err
+	return out.Destroy, out.Upgrade, err
+}
+
+func (c *HTTPClient) UpgradeResult(ctx context.Context, failure string) error {
+	_, err := c.post(ctx, "/agent/v1/upgrade-result", map[string]string{"error": failure}, nil)
+	return err
 }
 
 func (c *HTTPClient) Claim(ctx context.Context, free Capacity, wait int) (*Job, error) {

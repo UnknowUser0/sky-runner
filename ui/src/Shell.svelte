@@ -66,14 +66,14 @@
 <Frame {nav} {weather} tabs={['', 'hosts', 'jobs', 'notifications', menu]} foot={[swap, settings]} onsearch={() => (palette = true)}
   account={{ name: st.user.email, sub: 'Admin', href: '#/settings/account', key: 'account', avatar: st.user.avatar }}>
   {#if section === ''}<Overview {st} {fleet} {weather} />
-  {:else if section === 'hosts' && id}<Host {id} {fleet} reload={load} />
-  {:else if section === 'hosts'}<Hosts {fleet} reload={load} />
+  {:else if section === 'hosts' && id}<Host {id} {fleet} want={st.agent_version} reload={load} />
+  {:else if section === 'hosts'}<Hosts {fleet} want={st.agent_version} reload={load} />
   {:else if section === 'jobs' && id}<Job {id} admin />
   {:else if section === 'jobs'}<Jobs />
   {:else if section === 'tenants' && id}<Tenant {id} />
   {:else if section === 'tenants'}<Tenants />
   {:else if section === 'limits'}<Limits />
-  {:else if section === 'labels'}<Labels />
+  {:else if section === 'labels'}<Labels {fleet} />
   {:else if section === 'users'}<Users {st} />
   {:else if section === 'notifications'}<Notes admin />
   {:else if section === 'settings'}<Settings {st} {reload} onlogout={logout} />

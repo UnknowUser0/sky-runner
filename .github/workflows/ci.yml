@@ -7,12 +7,17 @@
 # - PR: lint + tes (go), build UI (ui), cek skrip/compose (config). PR yang hanya
 #   mengubah dokumen melewati semuanya; `ci-ok` tetap hijau sehingga bisa dijadikan
 #   satu-satunya required check di branch protection.
-# - Tag v*: CI yang sama dijalankan ulang, lalu tiga build paralel (controller, agent,
-#   base image) dengan cache registry GHCR lintas-tag, dan terakhir publish rilis.
+# - Tag v*: CI yang sama dijalankan ulang, lalu build controller dan agent, dan terakhir
+#   publish rilis.
+# - Agent dan base image punya versi sendiri (cmd/sky-agent/VERSION, image/VERSION). PR yang
+#   mengubah isinya tanpa menaikkan versi ditolak (scripts/check-versions.sh). Base image
+#   hanya dibangun bila rilis untuk versinya belum ada; selain itu rilis lama dipakai lagi.
 #
 # Hasil rilis:
 #   - image controller (berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
-#   - aset rilis: sky-agent, vmlinux, rootfs.ext4.gz, software-list.txt, SHA256SUMS
+#   - rilis v*: sky-agent, sky-agent-arm64, SHA256SUMS
+#   - rilis image-v* (hanya bila image/VERSION baru): kernel dan rootfs x64
+#     serta ARM64 (nama file: internal/images), SHA256SUMS
 #   - attestation asal-usul build (gh attestation verify)
 #
 # Job `go` dan `ui` berjalan di runner sky-runner-medium (dogfooding: bukti bahwa
@@ -82,10 +87,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # merge commit PR + ujung main (HEAD^1) untuk check-versions.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
+      - name: versi agent dan base image
+        if: github.event_name == 'pull_request'
+        run: bash scripts/check-versions.sh HEAD^1
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
@@ -143,7 +152,7 @@ jobs:
 
   # --- Rilis (hanya tag v*, setelah ci-ok) ------------------------------------
   controller:
-    needs: ci-ok
+    needs: [ci-ok, base-image] # image controller tidak boleh terbit sebelum base image-nya ada
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -203,7 +212,10 @@ jobs:
       - name: build sky-agent
         run: |
           mkdir -p out
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" -o out/sky-agent ./cmd/sky-agent
+          for a in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w" -o "out/sky-agent-$a" ./cmd/sky-agent
+          done
+          mv out/sky-agent-amd64 out/sky-agent
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent
@@ -217,16 +229,35 @@ jobs:
     # Tanpa cache (kernel berubah) kompilasi bisa lama; dengan cache hanya beberapa menit.
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write # membuat rilis image-v*
       packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: sudah dirilis?
+        id: v
+        run: |
+          tag=$(tr -d '[:space:]' < image/VERSION)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .html_url); then
+            echo "Base image $tag sudah ada, tidak dibangun ulang: $url"
+          else
+            # Tag v* milik control plane (dan memicu pipeline ini).
+            [[ $tag == image-v* ]] || { echo "::error file=image/VERSION::versi baru harus diawali image-v"; exit 1; }
+            echo "build=1" >> "$GITHUB_OUTPUT"
+          fi
       - name: kosongkan disk runner
+        if: steps.v.outputs.build
         run: sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.v.outputs.build
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.v.outputs.build
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -235,30 +266,52 @@ jobs:
         id: cache
         run: echo "ref=${REGISTRY}/${GITHUB_REPOSITORY,,}/cache:base-image" >> "$GITHUB_OUTPUT"
       - name: build kernel + rootfs
+        if: steps.v.outputs.build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: image/Dockerfile
           target: artifacts
+          # Kernel ARM dikompilasi silang; rootfs ARM lewat emulasi bawaan BuildKit.
+          platforms: linux/amd64,linux/arm64
           outputs: type=local,dest=out
           provenance: false
           sbom: false
           cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
           cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max,image-manifest=true,oci-mediatypes=true
+      # Nama file rilis: internal/images (Files).
       - name: kompres rootfs
+        if: steps.v.outputs.build
         # gzip: agent mengekstraknya dengan standard library Go. Batas aset rilis 2 GiB.
         run: |
-          gzip -9 -n out/rootfs.ext4
-          ls -lh out/
-          test "$(stat -c %s out/rootfs.ext4.gz)" -lt 2147483648
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          mkdir rel
+          x=out/linux_amd64 a=out/linux_arm64
+          gzip -9 -n -c $x/rootfs.ext4 > rel/rootfs.ext4.gz &
+          gzip -9 -n -c $a/rootfs.ext4 > rel/rootfs-arm64.ext4.gz &
+          gzip -9 -n -c $a/emulator.ext4 > rel/emulator-arm64.ext4.gz &
+          wait -n; wait -n; wait -n
+          cp $x/vmlinux $x/software-list.txt rel/
+          cp $a/vmlinux rel/vmlinux-arm64
+          cp $a/software-list.txt rel/software-list-arm64.txt
+          ls -lh rel/
+          for f in rel/*; do test "$(stat -c %s "$f")" -lt 2147483648; done
+          cd rel && sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS . && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.v.outputs.build
         with:
-          name: base-image
-          path: out/
-          retention-days: 1
+          subject-path: rel/*
+      - name: rilis base image
+        if: steps.v.outputs.build
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        # --latest=false: cek pembaruan di konsol membaca releases/latest (milik control plane).
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Base image $TAG" --notes "Kernel dan rootfs microVM (x64 dan ARM64). Diunduh sendiri oleh host agent; tidak perlu dipasang manual." \
+            rel/*
 
   publish:
-    needs: [controller, agent, base-image]
+    needs: [controller, agent]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -277,20 +330,20 @@ jobs:
           merge-multiple: true
       - name: checksum
         working-directory: dist
-        run: sha256sum sky-agent vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS && cat SHA256SUMS
+        run: sha256sum sky-agent sky-agent-arm64 > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/sky-agent
-            dist/vmlinux
-            dist/rootfs.ext4.gz
+          subject-path: dist/sky-agent*
       - name: buat rilis
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Tanpa titik awal eksplisit, GitHub bisa memilih rilis image-v* sebagai pembanding.
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)
           notes=()
+          if [[ $prev == v* ]]; then notes+=(--notes-start-tag "$prev"); fi
           if [[ -f "docs/releases/$GITHUB_REF_NAME.md" ]]; then
-            notes=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")
+            notes+=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")
           fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${notes[@]}" \
-            dist/sky-agent dist/vmlinux dist/rootfs.ext4.gz dist/software-list.txt dist/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes "${notes[@]}" \
+            dist/sky-agent dist/sky-agent-arm64 dist/SHA256SUMS

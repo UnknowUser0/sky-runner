@@ -2,7 +2,7 @@
   import { live } from '../lib/live.js'
   import { get, post, api } from '../lib/api.js'
   import { confirmDialog } from '../lib/confirm.svelte.js'
-  import { ago, clock, duration, gib, jobName, jobState } from '../lib/format.js'
+  import { agentStale, ago, clock, duration, gib, imageName, jobName, jobState } from '../lib/format.js'
   import { go } from '../lib/router.svelte.js'
   import { hostWeather } from '../lib/weather.js'
   import Head from '../lib/Head.svelte'
@@ -10,7 +10,7 @@
   import NotFound from '../lib/NotFound.svelte'
   import Status from '../lib/Status.svelte'
 
-  let { id, fleet, reload } = $props()
+  let { id, fleet, want, reload } = $props()
   let jobs = $state([])
   let err = $state('')
   let revoking = $state(false)
@@ -60,6 +60,23 @@
       err = e.message
     }
   }
+  // Image langsung disimpan saat dicentang; agent menjemputnya dalam belasan detik.
+  let saving = $state(false)
+  async function pickImage(img, el) {
+    const on = el.checked
+    saving = true
+    const ok = await act(() => api('PUT', `/hosts/${id}/images`, { images: h.images.filter((x) => (x.id === img.id ? on : x.selected)).map((x) => x.id) }))
+    saving = false
+    if (!ok) el.checked = !on
+  }
+  const hhmm = (t) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  function imageState(x) {
+    if (x.error && x.selected) return ['bad', x.version ? 'Pembaruan gagal' : 'Unduhan gagal']
+    if (x.downloading) return ['prep', x.version ? 'Memperbarui' : 'Mengunduh']
+    if (x.selected) return x.version ? ['ok', 'Siap'] : ['prep', 'Menunggu agent']
+    if (x.remove_at) return ['off', `Dihapus pukul ${hhmm(x.remove_at)}`]
+    return x.version ? ['off', 'Akan dihapus'] : null
+  }
   async function remove() {
     if (!(await confirmDialog({ title: 'Hapus host?', message: `${h.name} dihapus beserta riwayat VM-nya. Nama ini bisa dipakai host baru.`, action: 'Hapus host', danger: true }))) return
     if (await act(() => api('DELETE', '/hosts/' + id))) go('/hosts')
@@ -84,7 +101,30 @@
     </Head>
     {#if err}<p class="error" role="alert">{err}</p>{/if}
     {#if h.status === 'unhealthy'}<div class="note bad"><p><b>Tidak ada kabar sejak {clock(h.last_heartbeat)}.</b> Periksa daya dan jaringannya, lalu cek layanan <code>sky-agent</code> di mesin itu.</p></div>{/if}
+    {#if h.upgrading}<div class="note"><p><b>Upgrade agent ke {want} {h.active_vms ? `menunggu ${h.active_vms} VM selesai` : 'sedang dipasang'}.</b> Job baru tidak dikirim ke sini. Host terputus sebentar saat agent dijalankan ulang.</p>{#if h.active_vms}<button class="btn sm" onclick={() => act(() => api('DELETE', `/hosts/${id}/upgrade`))}>Batalkan</button>{/if}</div>
+    {:else if agentStale(h, want)}
+      {#if h.upgrade_error}<div class="note bad"><p><b>Upgrade agent gagal.</b> {h.upgrade_error}</p></div>{/if}
+      {#if !h.can_upgrade}<div class="note"><p><b>Agent {h.agent_version} perlu di-upgrade ke {want}.</b> Versi ini belum bisa meng-upgrade dirinya. Kosongkan host, lalu jalankan sekali di mesinnya: <code>curl -fsSL {location.origin}/install/agent.sh | sudo bash</code></p></div>
+      {:else if h.status !== 'unhealthy'}<div class="note"><p><b>Agent {want} tersedia.</b> Host berhenti menerima job baru, menunggu VM yang berjalan selesai, lalu memasang versi itu sendiri.</p><button class="btn main sm" onclick={() => act(() => post(`/hosts/${id}/upgrade`))}>Upgrade agent</button></div>{/if}
+    {/if}
     {#if h.status === 'draining'}<div class="note"><p><b>Host ini sedang dikosongkan.</b> Job baru tidak dikirim ke sini. VM yang berjalan dibiarkan selesai.</p></div>{/if}
+
+    {#if h.status !== 'revoked'}
+      <section>
+        <div class="sec"><h2>Image</h2></div>
+        <p class="soft" style="margin-bottom: 12px">Pilih image yang boleh dijalankan di host ini. Image yang dilepas dihapus dari disk satu jam kemudian; pilih lagi sebelum itu untuk membatalkannya.</p>
+        {#each h.images ?? [] as x (x.id)}
+          {@const st = imageState(x)}
+          <div class="tr fold" style="--cols: minmax(0, 1fr) auto">
+            <label class="check image" class:blocked={x.blocked}>
+              <input type="checkbox" checked={x.selected} disabled={saving || (x.blocked && !x.selected)} onchange={(e) => pickImage(x, e.currentTarget)} />
+              <span>{imageName(x.id)}<small>{x.blocked || (x.emulated ? 'CPU ARM diemulasi, jadi jauh lebih lambat daripada host ARM.' : 'Berjalan langsung di CPU host ini.')}{x.selected && x.error ? ` ${x.error}. Dicoba lagi tiap menit.` : ''}</small></span>
+            </label>
+            {#if st}<Status kind={st[0]} label={st[1]} />{/if}
+          </div>
+        {/each}
+      </section>
+    {/if}
 
     <section>
       <div class="sec"><h2>Isi host</h2></div>
@@ -120,7 +160,7 @@
             <dt>KVM</dt><dd>{i.kvm ? 'Tersedia' : 'Tidak ada, VM tidak bisa berjalan'}</dd>
             {#if i.uptime_sec}<dt>Menyala</dt><dd>{duration(new Date(Date.now() - i.uptime_sec * 1000))}</dd>{/if}
           {/if}
-          <dt>Agent</dt><dd>{h.agent_version || '-'}</dd>
+          <dt>Agent</dt><dd>{h.agent_version || '-'}{agentStale(h, want) ? `, tersedia ${want}` : ''}</dd>
           <dt>ID</dt><dd><code>{h.id}</code></dd>
         </dl>
       </section>
@@ -161,6 +201,10 @@
   .in { display: none; padding: 0 10px; text-align: left; font-size: 15px; line-height: 1.25; white-space: nowrap; }
   .in > * { overflow: hidden; text-overflow: ellipsis; }
   @container (min-width: 84px) { .in { display: grid; } } /* di bawah ini teks pasti terpotong; rinciannya ada di bawah blok */
+  .note code { overflow-wrap: anywhere; }
+  .tr .image { flex-basis: 240px; }
+  .blocked { color: var(--soft); cursor: not-allowed; }
+  .check small { overflow-wrap: anywhere; }
   .detail { margin-top: 12px; }
   .detail small { color: var(--soft); }
 </style>

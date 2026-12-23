@@ -1,6 +1,7 @@
 <script>
   // Tambah host: beri nama, lalu tampilkan perintah sekali pakai dan tunggu mesinnya terhubung.
   import { get, post } from './api.js'
+  import { go } from './router.svelte.js'
   import Modal from './Modal.svelte'
   import CopyBtn from './CopyBtn.svelte'
   import Icon from './Icon.svelte'
@@ -36,7 +37,7 @@
       try {
         const s = await get('/hosts/join/' + id)
         add.state = s.state
-        if (s.state === 'online') onadded()
+        if (s.state === 'online') (add.host = s.host_id, onadded())
       } catch {}
     }, 3000)
     return () => (clearInterval(clock), clearInterval(poll))
@@ -47,8 +48,8 @@
   const step = $derived(add?.state === 'online' ? 4 : add?.state === 'registered' ? 3 : 2)
   const text = $derived({
     waiting: ['warn', 'Menunggu mesin terhubung.', `Perintah berlaku ${left} menit lagi. Biarkan jendela ini terbuka.`],
-    registered: ['warn', 'Mesin terdaftar.', 'Agent sedang mengunduh base image. Ini bisa beberapa menit.'],
-    online: ['', 'Host online.', 'Mesin ini siap menerima job.'],
+    registered: ['warn', 'Mesin terdaftar.', 'Menunggu kabar pertama dari agent.'],
+    online: ['', 'Host online.', 'Tinggal pilih image yang boleh dijalankan di mesin ini. Agent mengunduhnya setelah dipilih.'],
     expired: ['bad', 'Perintah kedaluwarsa.', 'Tutup jendela ini, lalu tambahkan host lagi.'],
     revoked: ['bad', 'Host dicabut.', 'Tambahkan host lagi untuk mendapat perintah baru.'],
   }[add?.state] ?? ['', add?.state, ''])
@@ -71,7 +72,7 @@
       <button class="chip" aria-pressed={mode === 'install'} onclick={() => (mode = 'install')}>Mesin baru</button>
       <button class="chip" aria-pressed={mode === 'register'} onclick={() => (mode = 'register')}>Sudah ada sky-agent</button>
     </div>
-    <p>{mode === 'install' ? 'Jalankan perintah ini di mesin Linux x86_64 yang mendukung KVM. Perintah hanya bisa dipakai sekali.' : 'Hanya mendaftarkan mesin ini lalu me-restart layanan sky-agent. Tidak ada yang dipasang ulang.'}</p>
+    <p>{mode === 'install' ? 'Jalankan perintah ini di mesin Linux x86_64 atau ARM64 yang mendukung KVM. Perintah hanya bisa dipakai sekali.' : 'Hanya mendaftarkan mesin ini lalu me-restart layanan sky-agent. Tidak ada yang dipasang ulang.'}</p>
     <div class="code"><pre>{cmd}</pre><CopyBtn value={cmd} text="Salin perintah" cls="sm" /></div>
     <ol aria-label="Langkah pemasangan">
       {#each ['Salin perintah', 'Jalankan di mesin', 'Host online'] as t, i}
@@ -79,7 +80,7 @@
       {/each}
     </ol>
     <div class="note {text[0]}" aria-live="polite"><p><b>{text[1]}</b> {text[2]}</p></div>
-    <div class="acts end"><button class="btn" class:main={add.state === 'online'} onclick={onclose}>{add.state === 'online' ? 'Selesai' : 'Tutup'}</button></div>
+    <div class="acts end"><button class="btn" onclick={onclose}>Tutup</button>{#if add.state === 'online' && add.host}<button class="btn main" onclick={() => go('/hosts/' + add.host)}>Pilih image</button>{/if}</div>
   </Modal>
 {/if}
 

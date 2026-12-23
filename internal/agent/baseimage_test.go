@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/UnknowUser0/sky-runner/internal/images"
 )
 
 // fakeRelease menyajikan layout aset rilis: SHA256SUMS + file.
@@ -57,7 +59,7 @@ func TestSyncBaseImage(t *testing.T) {
 	ctx := context.Background()
 	read := func(n string) string { b, _ := os.ReadFile(filepath.Join(dir, n)); return string(b) }
 
-	changed, err := SyncBaseImage(ctx, srv.Client(), dir, BaseImage{"v1", srv.URL + "/v1"}, log)
+	changed, err := SyncBaseImage(ctx, srv.Client(), dir, images.Files("amd64", images.LinuxX64), BaseImage{"v1", srv.URL + "/v1"}, log)
 	if err != nil || !changed || read("vmlinux") != "kernel-1" || read("rootfs.ext4") != "rootfs-1" || InstalledBaseImage(dir) != "v1" {
 		t.Fatalf("sinkron pertama: changed=%v err=%v rootfs=%q", changed, err, read("rootfs.ext4"))
 	}
@@ -66,14 +68,14 @@ func TestSyncBaseImage(t *testing.T) {
 	}
 
 	before := rel.gets.Load()
-	if changed, err := SyncBaseImage(ctx, srv.Client(), dir, BaseImage{"v1", srv.URL + "/v1"}, log); err != nil || changed || rel.gets.Load() != before {
+	if changed, err := SyncBaseImage(ctx, srv.Client(), dir, images.Files("amd64", images.LinuxX64), BaseImage{"v1", srv.URL + "/v1"}, log); err != nil || changed || rel.gets.Load() != before {
 		t.Fatalf("versi sama tidak boleh mengunduh ulang: changed=%v err=%v", changed, err)
 	}
 
 	// Rilis rusak: checksum tidak cocok, image lama tetap terpasang.
 	rel.set("kernel-2", "rootfs-2")
 	rel.files["vmlinux"] = []byte("disusupi")
-	if _, err := SyncBaseImage(ctx, srv.Client(), dir, BaseImage{"v2", srv.URL + "/v2"}, log); err == nil {
+	if _, err := SyncBaseImage(ctx, srv.Client(), dir, images.Files("amd64", images.LinuxX64), BaseImage{"v2", srv.URL + "/v2"}, log); err == nil {
 		t.Fatal("checksum salah harus ditolak")
 	}
 	if read("vmlinux") != "kernel-1" || InstalledBaseImage(dir) != "v1" {
@@ -81,7 +83,7 @@ func TestSyncBaseImage(t *testing.T) {
 	}
 
 	rel.set("kernel-2", "rootfs-2")
-	if changed, err := SyncBaseImage(ctx, srv.Client(), dir, BaseImage{"v2", srv.URL + "/v2"}, log); err != nil || !changed {
+	if changed, err := SyncBaseImage(ctx, srv.Client(), dir, images.Files("amd64", images.LinuxX64), BaseImage{"v2", srv.URL + "/v2"}, log); err != nil || !changed {
 		t.Fatalf("versi baru: %v %v", changed, err)
 	}
 	if read("rootfs.ext4") != "rootfs-2" || read("rootfs.ext4.prev") != "rootfs-1" || InstalledBaseImage(dir) != "v2" {
@@ -91,10 +93,10 @@ func TestSyncBaseImage(t *testing.T) {
 		t.Fatalf("direktori sementara tertinggal: %v", m)
 	}
 
-	if _, err := SyncBaseImage(ctx, srv.Client(), dir, BaseImage{"v3", "http://contoh/v3"}, log); err == nil {
+	if _, err := SyncBaseImage(ctx, srv.Client(), dir, images.Files("amd64", images.LinuxX64), BaseImage{"v3", "http://contoh/v3"}, log); err == nil {
 		t.Fatal("URL non-https harus ditolak")
 	}
-	if _, err := SyncBaseImage(ctx, srv.Client(), t.TempDir(), BaseImage{}, log); err == nil {
+	if _, err := SyncBaseImage(ctx, srv.Client(), t.TempDir(), nil, BaseImage{}, log); err == nil {
 		t.Fatal("tanpa versi dan tanpa image lokal harus error")
 	}
 }

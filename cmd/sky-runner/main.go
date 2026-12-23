@@ -205,7 +205,7 @@ func serve() error {
 	hook := &webhook.Handler{SecretFunc: ghc.WebhookSecret, Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
 	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
-	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version)
+	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version, skyrunner.ImageVersion)
 	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
 	(&agentapi.API{Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// Skrip pemasang host agent (publik, tanpa secret) untuk perintah sekali jalan dari konsol.
@@ -220,7 +220,7 @@ func serve() error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
-	(&web.Console{A: st, GH: ghc, Version: version, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+	(&web.Console{A: st, GH: ghc, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
 		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
 		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)
@@ -341,15 +341,12 @@ func hostCmd(args []string) error {
 }
 
 // baseImage menentukan versi base image yang diminta dari agent: SKY_BASE_IMAGE_VERSION
-// bila diisi, selain itu versi rilis controller ini (tag vX.Y.Z). Build dev tanpa
+// bila diisi, selain itu image/VERSION yang ditanam di controller ini. Build dev tanpa
 // versi eksplisit tidak mengatur base image (agent memakai image lokal).
-func baseImage(explicit, urlTmpl, controllerVersion string) agentapi.BaseImage {
+func baseImage(explicit, urlTmpl, controllerVersion, imageVersion string) agentapi.BaseImage {
 	v := explicit
 	if v == "" && controllerVersion != "" && !strings.Contains(controllerVersion, "dev") {
-		v = controllerVersion
-		if c := v[0]; c >= '0' && c <= '9' {
-			v = "v" + v // SKY_VERSION ditulis tanpa "v", tag rilis memakai "v"
-		}
+		v = imageVersion
 	}
 	if v == "" {
 		return agentapi.BaseImage{}

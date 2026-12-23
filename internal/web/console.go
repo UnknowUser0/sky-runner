@@ -35,6 +35,8 @@ type Admin interface {
 	JoinTokenStatus(ctx context.Context, id string) (store.JoinStatus, error)
 	RevokeHost(ctx context.Context, hostID string) error
 	SetHostDraining(ctx context.Context, host string, drain bool) error
+	SetHostUpgrade(ctx context.Context, id string, on bool) error
+	SetHostImages(ctx context.Context, id string, images []string) error
 	UpdateTenant(ctx context.Context, installation int64, u store.TenantUpdate) error
 
 	UserCount(ctx context.Context) (int, error)
@@ -97,7 +99,9 @@ type Console struct {
 	A       Admin
 	GH      GitHub
 	Version string
-	Log     *slog.Logger
+	// AgentVersion: versi sky-agent yang dibawa controller ini; host lain versi perlu di-upgrade.
+	AgentVersion string
+	Log          *slog.Logger
 	// Limit membungkus endpoint login/setup (rate limit per IP); nil = tanpa batas.
 	Limit func(http.Handler) http.Handler
 	// Updates memberi status pemeriksaan rilis terbaru; nil = cek update mati.
@@ -147,6 +151,9 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/v1/hosts/{id}", c.authed(c.hostDelete))
 	mux.Handle("POST /api/v1/hosts/{id}/drain", c.authed(c.hostDrain(true)))
 	mux.Handle("POST /api/v1/hosts/{id}/undrain", c.authed(c.hostDrain(false)))
+	mux.Handle("POST /api/v1/hosts/{id}/upgrade", c.authed(c.hostUpgrade(true)))
+	mux.Handle("DELETE /api/v1/hosts/{id}/upgrade", c.authed(c.hostUpgrade(false)))
+	mux.Handle("PUT /api/v1/hosts/{id}/images", c.authed(c.hostImages))
 	mux.Handle("GET /api/v1/jobs", c.authed(c.jobs))
 	mux.Handle("GET /api/v1/jobs/{id}", c.authed(c.job))
 	mux.Handle("GET /api/v1/tenants", c.authed(c.tenants))
@@ -414,6 +421,9 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	if u := c.user(r); u != nil {
 		out["authenticated"], out["user"] = true, u
 		out["github_configured"] = st.Configured
+		if u.Role == "admin" {
+			out["agent_version"] = c.AgentVersion
+		}
 		if u.Role == "admin" && c.Updates != nil {
 			out["update"] = c.Updates()
 		}
@@ -614,6 +624,37 @@ func (c *Console) hostDrain(drain bool) http.HandlerFunc {
 		c.Log.Info("status drain host diubah lewat konsol", "host", r.PathValue("id"), "drain", drain)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
+}
+
+func (c *Console) hostUpgrade(on bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := timeout(r)
+		defer cancel()
+		if err := c.A.SetHostUpgrade(ctx, r.PathValue("id"), on); err != nil {
+			c.fail(w, err)
+			return
+		}
+		c.Log.Info("permintaan upgrade agent diubah lewat konsol", "host", r.PathValue("id"), "upgrade", on)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
+}
+
+// hostImages mengganti daftar image yang boleh dijalankan host.
+func (c *Console) hostImages(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Images []string `json:"images"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := timeout(r)
+	defer cancel()
+	if err := c.A.SetHostImages(ctx, r.PathValue("id"), in.Images); err != nil {
+		c.fail(w, err)
+		return
+	}
+	c.Log.Info("image host diubah lewat konsol", "host", r.PathValue("id"), "images", in.Images)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (c *Console) jobs(w http.ResponseWriter, r *http.Request) {

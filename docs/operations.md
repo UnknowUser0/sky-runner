@@ -104,7 +104,17 @@ Data yang hilang di antara backup dan restore tidak fatal: job yang sedang berja
 
 ## 3. Upgrade
 
-Konsol web memberi tahu bila ada rilis baru (widget "Update tersedia" di bilah atas, atau halaman `/updates`), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu. Base image ikut berganti dengan sendirinya.
+Konsol web memberi tahu bila ada rilis baru (widget "Update tersedia" di bilah atas, atau halaman `/updates`), lengkap dengan catatan perubahan dan perintah upgrade. Metric `sky_runner_update_available` bernilai 1 saat itu. Baca catatan rilis dulu. Urutannya: backup database, controller, lalu agent satu host per waktu **hanya bila konsol menandai host itu "Agent lama"**. Base image berganti sendiri bila versinya naik.
+
+Tiga komponen punya versi sendiri, dan controller membawa daftar versi yang cocok dengannya:
+
+| Komponen | Sumber versi | Naik saat |
+|---|---|---|
+| Control plane | tag `vX.Y.Z` | setiap rilis |
+| Agent | `cmd/sky-agent/VERSION` | isi `sky-agent` berubah, termasuk versi Go atau dependensinya |
+| Base image | `image/VERSION` (= tag rilis `image-vX.Y.Z`) | `image/` atau `sky-guest` berubah, atau paket Ubuntu perlu diperbarui |
+
+Controller baru harus tetap bisa melayani agent versi sebelumnya. Bila protokolnya terpaksa berubah, catatan rilis wajib menyebut bahwa agent harus di-upgrade.
 
 ### 3.1 Control plane
 
@@ -121,7 +131,13 @@ Migrasi database berjalan otomatis saat controller start dan **hanya maju**. Con
 
 ### 3.2 Host agent
 
-Upgrade agent menghentikan semua VM di host itu (job yang sedang berjalan gagal). Lakukan saat sepi, satu host per waktu:
+Lewati bila versi agent tidak berubah (halaman Host tidak menandainya; installer juga tidak me-restart agent yang sudah sama).
+
+**Dari konsol:** buka host yang bertanda "Agent lama", lalu tekan **Upgrade agent**. Host berhenti menerima job baru, menunggu VM-nya selesai, lalu agent menjalankan installer dari control plane sendiri (unit sementara `sky-agent-upgrade`) dan kembali menerima job. Selama masih menunggu VM, permintaan bisa dibatalkan. Bila gagal, agent lama tetap berjalan dan alasannya tampil di halaman host; log lengkapnya di `journalctl -u sky-agent-upgrade`. Lakukan satu host per waktu. Bila versi baru tidak mau jalan, host tampil terputus dan harus di-rollback di mesinnya (§4); tidak ada rollback otomatis.
+
+**Di mesinnya:** `sudo sky-agent upgrade` memasang versi yang sama, tetapi langsung: VM yang sedang berjalan ikut berhenti (perintah meminta konfirmasi, `--yes` melewatinya).
+
+Agent sebelum v0.5.0 belum mengenal keduanya, jadi perlu satu kali upgrade manual:
 
 ```bash
 # kosongkan host dulu: berhenti menerima job baru, tunggu `sky hosts` menunjukkan 0 VM
@@ -134,7 +150,7 @@ sky hosts undrain <nama-host>        # dari control plane
 
 ### 3.3 Base image (kernel + rootfs)
 
-Versi base image ikut versi rilis controller. Setiap host agent mengecek versi itu tiap 10 menit, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/.version`.
+Versi base image berasal dari `image/VERSION` yang ditanam di controller, jadi rilis controller tanpa perubahan image tidak memicu unduhan. Setiap host agent mengecek versi itu tiap 15 detik, mengunduh versi baru sekali, dan menukarnya tanpa mengganggu VM yang sedang berjalan. Jalankan satu workflow uji ([test/e2e](../test/e2e/README.md)) setelahnya, termasuk `scripts/verify-isolation.sh`. Versi terpasang di host agent: `cat /var/lib/sky-runner/images/linux-x64/.version`.
 
 Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-docker-compose-tanpa-kvm).
 
@@ -144,7 +160,7 @@ Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-do
 |---|---|
 | Controller | set `SKY_VERSION` lama di `.env` (Dokploy: tab Environment), lalu `docker compose pull controller && docker compose up -d controller` (Dokploy: Deploy). **Bila rilis baru membawa migrasi database**, binary lama mungkin tidak cocok dengan skema baru: restore dump pre-upgrade (bagian 2) sebelum menjalankan versi lama. Catatan rilis menyebut bila ada migrasi. |
 | Host agent | `curl -fsSL <SKY_PUBLIC_URL>/install/agent.sh \| sudo bash -s -- --rollback` (memakai binary `.prev` dari install sebelumnya). |
-| Base image | base image mengikuti versi rilis controller, jadi turunkan `SKY_VERSION` di `.env` ke versi lama lalu `docker compose up -d controller` (rilis lama harus masih ada di GitHub); agent mengunduh ulang versi itu dalam 10 menit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
+| Base image | versi base image dibawa controller, jadi turunkan `SKY_VERSION` di `.env` ke versi lama lalu `docker compose up -d controller` (rilis lama harus masih ada di GitHub); agent mengunduh ulang versi itu dalam semenit. Darurat di satu host: `ln -f vmlinux.prev vmlinux && ln -f rootfs.ext4.prev rootfs.ext4` di `/var/lib/sky-runner/images/linux-x64` (hanya satu versi sebelumnya yang disimpan; akan ditimpa lagi bila versi di control plane berbeda). |
 | Label | Diatur di konsol (Pengaturan → Label runs-on), berlaku untuk job berikutnya tanpa restart. `config/labels.yaml` hanya daftar awal. |
 
 ## 5. Kapasitas
@@ -186,8 +202,11 @@ sudo sky-agent status               # kondisi service, hubungan ke controller, V
 sudo sky-agent logs -f              # ikuti log (juga: -n 200, --since 1h)
 sudo sky-agent stats                # kapasitas, VM aktif + job-nya, riwayat 24 jam dan sejak daftar (--json tersedia)
 sudo sky-agent restart              # juga: start, stop, enable, disable
+sudo sky-agent upgrade              # pasang versi agent yang dibawa control plane
 sky-agent version
 ```
+
+Installer memasang autocomplete bash (tombol Tab; berlaku di sesi shell baru). Tanpa installer: `source <(sky-agent completion)`.
 
 `status` dan `stats` membaca kredensial host (hanya root) dan bertanya ke controller; `stats` memakai `POST /agent/v1/stats`.
 
@@ -266,7 +285,7 @@ du -sh /var/lib/sky-runner/{images,jailer,logs}
 
 - `jailer/` besar: ada VM yatim atau VM yang tidak sempat dibersihkan; lihat runbook VM yatim.
 - `logs/` besar: hapus log lama (`find /var/lib/sky-runner/logs -mtime +1 -delete`). Log per VM dibatasi 16 MiB.
-- `images/` menyimpan versi aktif dan satu versi sebelumnya (`*.prev`); hapus `*.prev` bila ruang sangat sempit.
+- `images/<image>/` menyimpan versi aktif dan satu versi sebelumnya (`*.prev`); hapus `*.prev` bila ruang sangat sempit.
 - Naikkan `SKY_RESERVED_DISK_GIB` supaya scheduler menyisakan lebih banyak ruang.
 
 ### Rate limit API GitHub
@@ -299,5 +318,6 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 4. Cek ulang versi yang dipin: image Postgres, Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
-7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `release` membangun image controller (GHCR), `sky-agent`, dan base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation), lalu membuat GitHub Release. Host agent mengunduh base image langsung dari rilis ini. Build kernel di runner GitHub butuh waktu; batas job 120 menit.
+7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `ci` membangun image controller (GHCR) dan `sky-agent`, lalu membuat GitHub Release. Base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation) hanya dibangun bila `image/VERSION` belum punya rilis, dan terbit sebagai rilis `image-vX.Y.Z`; build kernel di runner GitHub butuh waktu.
+   Bila PR mengubah agent atau image, naikkan `cmd/sky-agent/VERSION` atau `image/VERSION` di PR yang sama; CI menolak bila lupa. Paket Ubuntu di image hanya diperbarui saat `image/VERSION` naik, jadi naikkan juga secara berkala untuk patch keamanan.
 8. Setelah rilis jadi, cek `gh attestation verify` pada image dan satu aset, lalu uji `install-controller.sh` di mesin bersih.

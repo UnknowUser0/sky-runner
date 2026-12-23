@@ -43,13 +43,15 @@ func hostID(r *http.Request) string { return r.Context().Value(ctxKey{}).(string
 func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.Handler) {
 	mux.Handle("POST /agent/v1/register", wrapRegister(http.HandlerFunc(a.register)))
 	mux.Handle("POST /agent/v1/heartbeat", a.auth(a.heartbeat))
+	mux.Handle("POST /agent/v1/upgrade-result", a.auth(a.upgradeResult))
 	mux.Handle("POST /agent/v1/goodbye", a.auth(a.goodbye))
 	mux.Handle("POST /agent/v1/deregister", a.auth(a.deregister))
 	mux.Handle("POST /agent/v1/stats", a.auth(a.stats))
 	mux.Handle("POST /agent/v1/claim", a.auth(a.claim))
 	mux.Handle("POST /agent/v1/vms/{id}/status", a.auth(a.status))
 	mux.Handle("POST /agent/v1/vms/{id}/jitconfig", a.auth(a.jitconfig))
-	mux.Handle("POST /agent/v1/base-image", a.auth(a.baseImage))
+	mux.Handle("POST /agent/v1/base-image", a.auth(a.baseImage)) // agent sebelum image bisa dipilih
+	mux.Handle("POST /agent/v1/images", a.auth(a.images))
 	if a.Artifacts != nil {
 		// Dibungkus limiter yang sama dengan register: join token bisa ditebak-tebak.
 		mux.Handle("GET /agent/v1/artifacts", wrapRegister(a.authInstaller(a.artifactManifest)))
@@ -175,7 +177,7 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if req.VMs == nil {
 		req.VMs = []string{}
 	}
-	destroy, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs, req.Host)
+	destroy, upgrade, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs, req.Host)
 	if err != nil {
 		a.storeError(w, "heartbeat", err)
 		return
@@ -183,7 +185,28 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if destroy == nil {
 		destroy = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"destroy": destroy})
+	writeJSON(w, http.StatusOK, struct {
+		Destroy []string `json:"destroy"`
+		Upgrade bool     `json:"upgrade,omitempty"`
+	}{destroy, upgrade})
+}
+
+// upgradeResult: agent selesai mencoba upgrade tanpa berganti versi (gagal, atau sudah terbaru).
+func (a *API) upgradeResult(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Error string `json:"error"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Error != "" {
+		a.Log.Warn("upgrade agent gagal", "host", hostID(r), "err", req.Error)
+	}
+	if err := a.Store.HostUpgradeResult(r.Context(), hostID(r), req.Error); err != nil {
+		a.storeError(w, "upgrade result", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type claimReq struct {

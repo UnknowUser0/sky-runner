@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
+	"github.com/UnknowUser0/sky-runner/internal/images"
 )
 
 // JITPort adalah port vsock tempat guest mengambil JIT config (lihat sky-guest).
@@ -25,7 +26,7 @@ const JITPort = 7000
 
 // Config adalah konfigurasi Runtime Firecracker.
 type Config struct {
-	StateDir       string // /var/lib/sky-runner: images/, jailer/, logs/
+	StateDir       string // /var/lib/sky-runner: images/<image>/, jailer/, logs/
 	FirecrackerBin string // nama file-nya menentukan path chroot jailer
 	JailerBin      string
 	UIDBase        int
@@ -91,11 +92,6 @@ func (f *Firecracker) Prepare(ctx context.Context) error {
 	for _, p := range []string{f.imagesDir(), f.chrootBase(), filepath.Join(f.cfg.StateDir, "logs")} {
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return err
-		}
-	}
-	for _, img := range []string{"vmlinux", "rootfs.ext4"} {
-		if _, err := os.Stat(filepath.Join(f.imagesDir(), img)); err != nil {
-			return fmt.Errorf("base image belum ada (%w)", err)
 		}
 	}
 	f.cleanupOrphans()
@@ -189,8 +185,10 @@ func (f *Firecracker) Start(ctx context.Context, s agent.Spec) (err error) {
 	if err := waitFile(ctx, sock, 5*time.Second); err != nil {
 		return fmt.Errorf("API socket firecracker tidak muncul: %w", err)
 	}
+	_, err = os.Stat(filepath.Join(f.root(s.ID), guestDisk))
 	return newFCAPI(sock).configureAndStart(ctx, bootConfig{
 		BootArgs: f.bootArgs(slot, s.AllowFork), VCPU: s.VCPU, MemoryMiB: s.MemoryMiB, CID: slot.CID, MAC: slot.MAC,
+		GuestDisk: err == nil,
 	})
 }
 
@@ -242,8 +240,12 @@ func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
 	}
 	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM.
 	// Butuh images/ dan jailer/ di filesystem yang sama (keduanya di StateDir).
-	for _, name := range []string{"vmlinux", "rootfs.ext4"} {
-		if err := os.Link(filepath.Join(f.imagesDir(), name), filepath.Join(root, name)); err != nil {
+	if images.Arch(s.Image) == "" { // dari controller; dipakai sebagai path
+		return fmt.Errorf("image tidak dikenal: %q", s.Image)
+	}
+	for _, name := range []string{"vmlinux", "rootfs.ext4", guestDisk} {
+		err := os.Link(filepath.Join(f.imagesDir(), s.Image, name), filepath.Join(root, name))
+		if err != nil && !(name == guestDisk && errors.Is(err, os.ErrNotExist)) {
 			return fmt.Errorf("hard link %s: %w", name, err)
 		}
 	}

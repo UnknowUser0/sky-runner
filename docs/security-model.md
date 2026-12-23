@@ -159,7 +159,7 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |
 | Agent melaporkan kapasitas palsu untuk menyedot job | Controller memakai yang lebih kecil antara laporan agent dan hitungannya sendiri (total terdaftar − VM aktif), dan hanya host `active` yang mendapat pekerjaan (architecture §6) | Host terdaftar yang jahat tetap bisa mengambil job selama kapasitas terdaftarnya muat; mitigasi: cabut host |
 | Host bersama untuk banyak tenant | Setiap job satu microVM baru; tidak ada VM, disk, atau cache yang dipakai ulang antar-tenant; runner JIT hanya terdaftar di scope tenant-nya | Isolasi antar-tenant = hypervisor (lihat Side-channel CPU). Host milik tenant tertentu belum ada |
-| Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant. Ini titik paling sensitif |
+| Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant, dan sejak agent v0.5.0 juga root di setiap host agent: tombol Upgrade agent membuat agent menjalankan installer dari controller sebagai root. Siapa pun yang memegang akun admin konsol hanya bisa memicu versi yang dibawa controller, bukan memilih isinya. Ini titik paling sensitif |
 | Fork PR | §7 | Lihat §7 |
 | Izin App terlalu luas | Hanya izin di architecture §9.1 | **Administration: write** di level repo memang luas (bisa mengubah setting repo). GitHub tidak menyediakan izin lebih sempit untuk JIT level repo. Instalasi di org lebih disarankan (izin "Self-hosted runners" saja) |
 

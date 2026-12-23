@@ -5,22 +5,26 @@
 # Build manual (mis. base image kustom, lihat docs/install.md):
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
 #
+# Tambahkan --platform linux/amd64,linux/arm64 untuk membangun x64 dan ARM sekaligus.
+# Kernel ARM dikompilasi silang; hanya rootfs ARM yang berjalan lewat emulasi BuildKit.
+#
 # Semua langkah berjalan di dalam `docker build` (BuildKit). Tidak ada container
 # yang me-mount Docker socket. Build pertama memakan waktu (kompilasi kernel);
 # berikutnya memakai cache layer.
 
 ARG UBUNTU_IMAGE=ubuntu:noble-20261214
+ARG TARGETARCH
 
 # --- init guest (Go statis) -------------------------------------------------
-FROM golang:1.27.5-bookworm AS guest-init
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS guest-init
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/sky-guest ./cmd/sky-guest
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sky-guest ./cmd/sky-guest
+RUN for a in amd64 arm64; do CGO_ENABLED=0 GOARCH=$a go build -trimpath -ldflags="-s -w" -o /out/sky-guest-$a ./cmd/sky-guest || exit 1; done
 
 # --- kernel guest -----------------------------------------------------------
-FROM ${UBUNTU_IMAGE} AS kernel
+FROM --platform=$BUILDPLATFORM ${UBUNTU_IMAGE} AS kernel
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # LTS 6.1: guest kernel yang divalidasi Firecracker (docs/kernel-policy.md).
 # Perbarui ke rilis 6.1.y terbaru secara berkala (perlu dicek ulang tiap rilis).
@@ -28,7 +32,7 @@ ARG KERNEL_VERSION=6.1.196
 ARG FC_VERSION=v1.18.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential bc bison flex libelf-dev libssl-dev \
-      curl ca-certificates xz-utils python3 \
+      curl ca-certificates xz-utils python3 gcc-aarch64-linux-gnu \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 # Satu RUN: unduh, verifikasi, kompilasi, simpan vmlinux, buang seluruh source tree.
@@ -37,20 +41,26 @@ WORKDIR /build
 # ponytail: checksum diambil dari sha256sums.asc kernel.org lewat TLS tanpa verifikasi
 # tanda tangan GPG -> tambahkan `gpg --verify` dengan kunci Greg KH bila dibutuhkan.
 COPY image/kernel/sky-runner.config /tmp/sky-runner.config
+ARG TARGETARCH
+# Firecracker mem-boot ELF vmlinux di x86 dan Image di ARM; keduanya disimpan sebagai "vmlinux".
 RUN set -e \
+ && case "${TARGETARCH:-amd64}" in \
+      amd64) fc=x86_64; mk=(make ARCH=x86_64); img=vmlinux ;; \
+      arm64) fc=aarch64; mk=(make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-); img=arch/arm64/boot/Image ;; \
+      *) exit 1 ;; esac \
  && curl -fsSLO "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz" \
  && curl -fsSL -o sha256sums.asc "https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc" \
  && grep " linux-${KERNEL_VERSION}.tar.xz\$" sha256sums.asc | sha256sum -c - \
  && tar -xf "linux-${KERNEL_VERSION}.tar.xz" \
  && curl -fsSL -o base.config \
-      "https://raw.githubusercontent.com/firecracker-microvm/firecracker/${FC_VERSION}/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config" \
+      "https://raw.githubusercontent.com/firecracker-microvm/firecracker/${FC_VERSION}/resources/guest_configs/microvm-kernel-ci-${fc}-6.1.config" \
  && cd "linux-${KERNEL_VERSION}" \
  && cp ../base.config .config \
  && scripts/kconfig/merge_config.sh -m .config /tmp/sky-runner.config \
- && make olddefconfig \
- && make -j"$(nproc)" vmlinux \
- && strip --strip-debug vmlinux \
- && cp vmlinux /vmlinux \
+ && "${mk[@]}" olddefconfig \
+ && "${mk[@]}" -j"$(nproc)" "$(basename "$img")" \
+ && { [ "$img" != vmlinux ] || strip --strip-debug vmlinux; } \
+ && cp "$img" /vmlinux \
  && echo "linux ${KERNEL_VERSION} (firecracker ${FC_VERSION} guest config + image/kernel/sky-runner.config)" > /kernel-version.txt \
  && cd / && rm -rf /build /tmp/sky-runner.config
 
@@ -59,7 +69,9 @@ FROM ${UBUNTU_IMAGE} AS rootfs
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG UBUNTU_IMAGE
 ARG RUNNER_VERSION=2.339.1
-ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+ARG RUNNER_SHA256_AMD64=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+ARG RUNNER_SHA256_ARM64=e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0
+ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 # Guest tidak butuh man/dokumentasi/terjemahan: jangan dipasang (rootfs jauh lebih kecil).
 RUN printf '%s\n' 'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*/copyright' \
@@ -78,14 +90,18 @@ RUN useradd -m -u 1001 -s /bin/bash runner \
  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner
 WORKDIR /home/runner/actions-runner
-RUN curl -fsSL -o runner.tgz \
-      "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
- && echo "${RUNNER_SHA256}  runner.tgz" | sha256sum -c - \
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64; sha=$RUNNER_SHA256_AMD64 ;; \
+      arm64) arch=arm64; sha=$RUNNER_SHA256_ARM64 ;; \
+      *) exit 1 ;; esac \
+ && curl -fsSL -o runner.tgz \
+      "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${arch}-${RUNNER_VERSION}.tar.gz" \
+ && echo "${sha}  runner.tgz" | sha256sum -c - \
  && tar -xzf runner.tgz && rm runner.tgz \
  && ./bin/installdependencies.sh \
  && rm -rf /var/lib/apt/lists/* \
  && chown -R runner:runner /home/runner
-COPY --from=guest-init /out/sky-guest /sbin/sky-guest
+COPY --from=guest-init /out/sky-guest-${TARGETARCH:-amd64} /sbin/sky-guest
 COPY image/job-started.sh /opt/sky-runner/job-started.sh
 COPY --from=kernel /kernel-version.txt /etc/sky-runner/kernel-version.txt
 # Titik mount untuk init tahap 1; daftar software untuk pengguna dan audit.
@@ -101,9 +117,11 @@ RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
       dpkg-query -W -f '${Package} ${Version}\n'; } > /etc/sky-runner/software-list.txt
 
 # --- rootfs.ext4 ------------------------------------------------------------
-FROM ${UBUNTU_IMAGE} AS ext4
+FROM --platform=$BUILDPLATFORM ${UBUNTU_IMAGE} AS mkfs
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs && rm -rf /var/lib/apt/lists/*
+
+FROM mkfs AS ext4
 COPY --from=rootfs / /rootfs
 # mkfs.ext4 -d mengisi filesystem dari direktori tanpa mount (tanpa privileged).
 # Rootfs dipasang read-only di VM, jadi tanpa journal.
@@ -113,10 +131,31 @@ RUN size_mb=$(du -sm /rootfs | cut -f1) \
 RUN rc=0; e2fsck -fy /rootfs.ext4 >/dev/null || rc=$?; [ "$rc" -le 1 ]
 RUN resize2fs -M /rootfs.ext4 >/dev/null && chmod 0444 /rootfs.ext4
 
+# --- emulator ARM untuk host x86 ----------------------------------------------
+# Rootfs kecil yang menjalankan image ARM lewat QEMU di dalam microVM x86 biasa
+# (cmd/sky-guest/emulate.go). QEMU tidak pernah berjalan di host.
+FROM --platform=linux/amd64 alpine:3.22 AS emulator
+RUN apk add --no-cache qemu-system-aarch64 \
+ && rm -rf /var/cache/apk /usr/share/qemu/edk2-* /usr/share/qemu/firmware \
+ && mkdir -p /opt/arm64
+COPY --from=guest-init /out/sky-guest-amd64 /sbin/sky-guest
+COPY --from=kernel /vmlinux /opt/arm64/Image
+
+FROM mkfs AS emulator-ext4
+COPY --from=emulator / /rootfs
+RUN size_mb=$(du -sm /rootfs | cut -f1) \
+ && mkfs.ext4 -q -F -L emulator -O ^has_journal -E root_owner=0:0 -d /rootfs /emulator.ext4 "$((size_mb + size_mb / 5 + 32))M" \
+ && chmod 0444 /emulator.ext4
+
 # --- target akhir ------------------------------------------------------------
 # Artefak saja, diekspor CI rilis:
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
-FROM scratch AS artifacts
+FROM scratch AS artifacts-amd64
 COPY --from=kernel /vmlinux /vmlinux
 COPY --from=ext4 /rootfs.ext4 /rootfs.ext4
 COPY --from=rootfs /etc/sky-runner/software-list.txt /software-list.txt
+
+FROM artifacts-amd64 AS artifacts-arm64
+COPY --from=emulator-ext4 /emulator.ext4 /emulator.ext4
+
+FROM artifacts-${TARGETARCH:-amd64} AS artifacts

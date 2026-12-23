@@ -4,12 +4,18 @@ const min = (n) => new Date(Date.now() - n * 60_000).toISOString()
 const sec = (n) => new Date(Date.now() - n * 1000).toISOString()
 
 const hosts = [
-  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22, used_memory_mib: 90112,
+  { id: 'h-q7k2m9x4', name: 'kvm-sg-01', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.1', last_heartbeat: sec(4), active_vms: 7, used_vcpu: 22, used_memory_mib: 90112,
     info: { hostname: 'kvm-sg-01', os: 'Ubuntu 24.04.1 LTS', kernel: '6.8.0-45-generic', arch: 'amd64', cpu_model: 'AMD EPYC 7543 32-Core Processor', cpu_threads: 36, kvm: true, memory_total_mib: 131072, disk_total_gib: 1900, disk_free_gib: 1640, uptime_sec: '1234567' } },
-  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: '0.3.1', last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10, used_memory_mib: 40960 },
-  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: '0.3.0', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4, used_memory_mib: 16384 },
-  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: '0.3.0', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0, used_memory_mib: 0 },
+  { id: 'h-b3n8t1v6', name: 'kvm-sg-02', status: 'active', vcpu: 32, memory_mib: 128000, disk_gib: 1800, agent_version: 'v0.5.0', can_upgrade: true, last_heartbeat: sec(7), active_vms: 3, used_vcpu: 10, used_memory_mib: 40960 },
+  { id: 'h-d5w0j2c8', name: 'kvm-jkt-01', status: 'draining', vcpu: 16, memory_mib: 64000, disk_gib: 900, agent_version: 'v0.4.6', last_heartbeat: sec(9), active_vms: 1, used_vcpu: 4, used_memory_mib: 16384 },
+  { id: 'h-z9p4r7s1', name: 'lab-bandung', status: 'unhealthy', vcpu: 8, memory_mib: 32000, disk_gib: 500, agent_version: 'v0.4.6', last_heartbeat: min(42), active_vms: 0, used_vcpu: 0, used_memory_mib: 0 },
 ]
+// kvm-sg-01 menjalankan keduanya, kvm-sg-02 host ARM, sisanya agent lama yang hanya mengenal x64.
+const image = (id, o = {}) => ({ id, version: '', selected: false, emulated: false, blocked: '', ...o })
+const old = 'Agent di host ini belum mendukung pilihan image. Upgrade agent dulu.'
+hosts[0].images = [image('linux-x64', { selected: true, version: 'image-v0.5.0' }), image('linux-arm64', { selected: true, version: 'image-v0.5.0', emulated: true })]
+hosts[1].images = [image('linux-x64', { blocked: 'Host ini tidak bisa menjalankan image x64.' }), image('linux-arm64', { selected: true, version: 'image-v0.5.0' })]
+for (const h of hosts.slice(2)) h.images = [image('linux-x64', { selected: true, version: 'image-v0.5.0' }), image('linux-arm64', { emulated: true, blocked: old })]
 const labels = ['sky-runner-small', 'sky-runner-medium', 'sky-runner-large']
 const repos = ['acme/api', 'acme/web', 'acme/mobile', 'budi-dev/portfolio', 'nusa-labs/ingest', 'nusa-labs/dashboard']
 const statuses = ['running', 'running', 'running', 'queued', 'completed', 'completed', 'completed', 'completed', 'failed', 'rejected', 'completed']
@@ -46,7 +52,8 @@ const tenants = [
 const L = (en, v) => ({ enabled: en, value: v })
 const glob = { max_parallel: L(true, 4), max_jobs_per_day: L(true, 200), max_minutes_per_day: L(true, 600), max_job_timeout_minutes: L(true, 360), max_vcpu: L(false, 8), max_memory_mib: L(false, 16384), max_disk_gib: L(false, 100) }
 const eff = (t) => ({ ...glob, ...t.overrides })
-const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80, enabled: true }, { name: 'sky-runner-xlarge', vcpu: 16, memory_mib: 32768, disk_gib: 160, enabled: false }]
+const labelRows = [{ name: 'sky-runner-small', vcpu: 2, memory_mib: 4096, disk_gib: 20, enabled: true }, { name: 'sky-runner-medium', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true }, { name: 'sky-runner-large', vcpu: 8, memory_mib: 16384, disk_gib: 80, enabled: true }, { name: 'sky-runner-xlarge', vcpu: 16, memory_mib: 32768, disk_gib: 160, enabled: false }, { name: 'sky-runner-arm', vcpu: 4, memory_mib: 8192, disk_gib: 40, enabled: true, image: 'linux-arm64' }]
+for (const l of labelRows) l.image ??= 'linux-x64'
 const sync = (t) => { t.limits = eff(t); t.max_parallel = t.limits.max_parallel.enabled ? t.limits.max_parallel.value : 0; t.max_jobs = t.limits.max_jobs_per_day.enabled ? t.limits.max_jobs_per_day.value : 0; t.max_minutes = t.limits.max_minutes_per_day.enabled ? t.limits.max_minutes_per_day.value : 0; t.max_timeout = t.limits.max_job_timeout_minutes.enabled ? t.limits.max_job_timeout_minutes.value : 0 }
 tenants[0].overrides = { max_parallel: L(true, 16), max_jobs_per_day: L(true, 500), max_minutes_per_day: L(true, 2400) }
 tenants[1].overrides = { max_minutes_per_day: L(false, 0) }
@@ -112,7 +119,7 @@ export function mockApi(opts = {}) {
         for await (const c of req) body += c
         const m = req.method
         await new Promise((r) => setTimeout(r, 120))
-        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
         if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
@@ -152,10 +159,27 @@ export function mockApi(opts = {}) {
         if (p.startsWith('/users/')) { const u = users.find((x) => String(x.id) === p.slice(7)); if (m === 'DELETE') users.splice(users.indexOf(u), 1); else u.disabled = JSON.parse(body || '{}').disabled; return send(res, 200, { ok: true }) }
         if (p === '/github/oauth') return send(res, 200, { ok: true })
         if (p === '/overview') return send(res, 200, overview())
-        if (p.startsWith('/hosts/') && m === 'DELETE') { const i = hosts.findIndex((h) => h.id === p.slice(7)); if (i >= 0) hosts.splice(i, 1); return send(res, 200, { ok: true }) }
+        if (/^\/hosts\/[^/]+$/.test(p) && m === 'DELETE') { const i = hosts.findIndex((h) => h.id === p.slice(7)); if (i >= 0) hosts.splice(i, 1); return send(res, 200, { ok: true }) }
         if (p === '/hosts' && m === 'GET') return send(res, 200, hosts)
         if (p === '/hosts' && m === 'POST') return send(res, 200, { id: 'jt-demo', command: 'curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_demo0123456789', register_command: 'sudo sky-agent register --controller https://runner.contoh.com --join srj_demo0123456789 && sudo systemctl restart sky-agent', expires_in: 3600 })
         if (p.startsWith('/hosts/join/')) return send(res, 200, { state: 'waiting', host_name: '' })
+        if (/^\/hosts\/[^/]+\/upgrade$/.test(p)) {
+          const h = hosts.find((x) => x.id === p.split('/')[2]); h.upgrading = m === 'POST'
+          // Pura-pura: VM selesai setelah 6 detik, agent terpasang 4 detik kemudian.
+          if (h.upgrading) setTimeout(() => { if (h.upgrading) { Object.assign(h, { active_vms: 0, used_vcpu: 0, used_memory_mib: 0 }); setTimeout(() => Object.assign(h, { upgrading: false, agent_version: 'v0.5.1' }), 4000) } }, 6000)
+          return send(res, 200, { ok: true })
+        }
+        if (/^\/hosts\/[^/]+\/images$/.test(p)) {
+          const want = JSON.parse(body).images
+          for (const x of hosts.find((h) => h.id === p.split('/')[2]).images) {
+            x.selected = want.includes(x.id)
+            if (x.selected) delete x.remove_at
+            else if (x.version) x.remove_at = min(-60)
+            // Pura-pura mengunduh 5 detik.
+            if (x.selected && !x.version) { x.downloading = true; setTimeout(() => Object.assign(x, { downloading: false, version: x.selected ? 'image-v0.5.0' : '' }), 5000) }
+          }
+          return send(res, 200, { ok: true })
+        }
         if (/^\/hosts\/[^/]+\/(revoke|drain|undrain)$/.test(p)) {
           const [, , id, act] = p.split('/'); const h = hosts.find((x) => x.id === id)
           if (h) h.status = act === 'revoke' ? 'revoked' : act === 'drain' ? 'draining' : 'active'

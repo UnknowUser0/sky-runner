@@ -20,6 +20,7 @@ var purgePaths = []string{
 	"/etc/sky-runner",
 	"/etc/systemd/system/sky-agent.service",
 	"/etc/tmpfiles.d/sky-runner.conf",
+	"/usr/local/share/bash-completion/completions/sky-agent",
 }
 
 // unregister melepas host ini: menghentikan service, memberi tahu controller

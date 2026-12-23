@@ -33,8 +33,11 @@ echo "== sky-runner preflight (role: $ROLE)"
 
 # --- Arsitektur dan OS -------------------------------------------------------
 arch=$(uname -m)
-if [[ $arch == x86_64 ]]; then pass "arsitektur x86_64"
-else fail "arsitektur $arch tidak didukung di v1 (hanya x86_64)"; fi
+case "$arch" in
+  x86_64)  pass "arsitektur x86_64 (image x64; image ARM lewat emulasi)" ;;
+  aarch64) pass "arsitektur aarch64 (image ARM saja)" ;;
+  *)       fail "arsitektur $arch tidak didukung (hanya x86_64 dan aarch64)" ;;
+esac
 
 os_id=; os_ver=
 if [[ -r /etc/os-release ]]; then # shellcheck disable=SC1091
@@ -71,7 +74,9 @@ if want_agent; then
   vm=none
   if has systemd-detect-virt; then vm=$(systemd-detect-virt --vm 2>/dev/null) || vm=none; fi
 
-  if grep -qwE 'vmx|svm' /proc/cpuinfo; then
+  if [[ $arch == aarch64 ]]; then
+    : # ARM tidak punya flag CPU untuk ini; /dev/kvm di bawah yang menentukan
+  elif grep -qwE 'vmx|svm' /proc/cpuinfo; then
     pass "CPU flag $(grep -owE 'vmx|svm' /proc/cpuinfo | head -1) tersedia"
   elif [[ $vm != none ]]; then
     fail "terdeteksi VM ($vm) tanpa flag vmx/svm: nested virtualization MATI. Aktifkan di hypervisor (lihat docs/install.md)."
@@ -93,7 +98,7 @@ if want_agent; then
 
   if [[ $vm != none ]]; then
     # Kita di dalam VM: /dev/kvm yang berfungsi di sini berarti nested virt aktif.
-    if [[ -e /dev/kvm ]] && grep -qwE 'vmx|svm' /proc/cpuinfo; then
+    if [[ -e /dev/kvm ]] && { [[ $arch == aarch64 ]] || grep -qwE 'vmx|svm' /proc/cpuinfo; }; then
       warn "berjalan di VM ($vm) dengan nested virtualization aktif. Didukung, tetapi boot VM dan I/O lebih lambat daripada bare metal (lihat docs/install.md)."
     fi
   else

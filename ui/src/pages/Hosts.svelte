@@ -1,5 +1,5 @@
 <script>
-  import { ago, gib } from '../lib/format.js'
+  import { agentStale, ago, gib } from '../lib/format.js'
   import { route, href, replaceQuery } from '../lib/router.svelte.js'
   import { hostWeather } from '../lib/weather.js'
   import AddHost from '../lib/AddHost.svelte'
@@ -11,7 +11,7 @@
   import { flow } from '../lib/motion.js'
   import Weather from '../lib/Weather.svelte'
 
-  let { fleet, reload } = $props()
+  let { fleet, want, reload } = $props()
   let q = $state('')
   let sort = $state('name')
   const hosts = $derived(fleet.hosts ?? [])
@@ -47,7 +47,7 @@
           {@const w = hostWeather(h)}
           <a class="tr fold" href={'#/hosts/' + h.id}>
             <span style="flex: none"><Weather kind={w.kind} width={52} /></span>
-            <span class="lead"><b>{h.name}</b><small class:bad={w.kind === 'storm'}>{w.text}</small></span>
+            <span class="lead"><b>{h.name}</b><small class:bad={w.kind === 'storm'}>{w.text}</small>{#if agentStale(h, want) && !h.upgrading}<small>Agent lama</small>{/if}</span>
             <span class="full"><Meter used={h.used_vcpu} max={h.vcpu} unit="vCPU" /></span>
             <span class="opt">{h.active_vms} VM</span>
             <span class="opt">{gib(h.used_memory_mib)} / {gib(h.memory_mib)} GiB</span>
