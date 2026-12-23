@@ -17,7 +17,7 @@
 #
 # Opsi: --controller URL   alamat control plane (default: dari pendaftaran sebelumnya)
 #       --join TOKEN       join token sekali pakai (hanya untuk host baru)
-#       --name host-1      nama host (default: hostname)
+#       --name host-1      nama host (default: hostname, huruf kecil)
 #       --allow-http       izinkan controller http:// (hanya untuk uji lokal)
 set -euo pipefail
 
@@ -51,7 +51,7 @@ if [[ -n $src && -f $src ]]; then
   [[ -f $d/deploy/sky-agent.service && -f $d/scripts/preflight.sh ]] && REPO=$d
 fi
 
-JOIN=; CONTROLLER=; NAME=$(hostname); ROLLBACK=0; ALLOW_HTTP=${SKY_ALLOW_HTTP:-0}
+JOIN=; CONTROLLER=; NAME=$(hostname); NAME=${NAME,,}; ROLLBACK=0; ALLOW_HTTP=${SKY_ALLOW_HTTP:-0}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --join) JOIN=${2:-}; shift 2 ;;
@@ -74,6 +74,30 @@ install_bin() { # install_bin <sumber> <nama>: simpan versi lama sebagai <nama>.
   if [[ -f "$BIN_DIR/$name" ]]; then cp -p "$BIN_DIR/$name" "$BIN_DIR/$name.prev"; fi
   install -m 0755 -o root -g root "$src" "$BIN_DIR/$name.new"
   mv -f "$BIN_DIR/$name.new" "$BIN_DIR/$name"
+}
+
+# Swap 1/4 RAM supaya proses host tidak langsung dibunuh saat RAM habis. Swap yang sudah
+# diatur (aktif atau di fstab) dibiarkan. Gagal di sini tidak membatalkan pemasangan.
+# microVM tidak memakai swap ini (memory.swap.max=0): RAM tenant tidak ditulis ke disk.
+ensure_swap() {
+  local file=${SWAP_FILE:-/swapfile} fstab=${FSTAB:-/etc/fstab} mib free
+  if [[ -n $(swapon --show --noheadings) ]] || awk '$1 !~ /^#/ && $3 == "swap" {f = 1} END {exit !f}' "$fstab"; then
+    echo "  sudah diatur, tidak diubah"; return 0
+  fi
+  if [[ -e $file ]]; then echo "  $file sudah ada tetapi tidak aktif; dilewati" >&2; return 0; fi
+  mib=$(awk '/^MemTotal:/ {print int(($2 + 4095) / 4096)}' /proc/meminfo) # KiB / 1024 / 4, dibulatkan ke atas
+  free=$(df -Pm "$(dirname "$file")" | awk 'NR == 2 {print $4}')
+  if (( free < mib + 20480 )); then
+    echo "  dilewati: butuh ${mib} MiB dan sisa 20 GiB, disk bebas hanya ${free} MiB" >&2; return 0
+  fi
+  if ( umask 077; fallocate -l "${mib}M" "$file" ) && mkswap "$file" >/dev/null && swapon "$file"; then
+    # Baris baru di depan: baris terakhir fstab belum tentu diakhiri newline.
+    printf '\n%s none swap sw 0 0\n' "$file" >> "$fstab"
+    echo "  $file ${mib} MiB aktif"
+  else
+    rm -f -- "$file"
+    echo "  gagal membuat swap (filesystem mungkin tidak mendukung); pemasangan dilanjutkan tanpa swap" >&2
+  fi
 }
 
 if [[ $ROLLBACK -eq 1 ]]; then
@@ -148,6 +172,9 @@ fi
 
 echo "== preflight (agent)"
 bash "$REPO/scripts/preflight.sh" --role agent
+
+echo "== swap"
+ensure_swap
 
 echo "== Firecracker $FC_VERSION"
 url="https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-$ARCH.tgz"

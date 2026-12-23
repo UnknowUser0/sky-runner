@@ -40,7 +40,7 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 
 | | |
 |---|---|
-| Mesin | **Bare metal**, atau VM dengan **nested virtualization aktif** dan `/dev/kvm` tersedia |
+| Mesin | **Bare metal**, atau VM dengan **nested virtualization aktif** dan `/dev/kvm` tersedia. WSL2 bisa untuk uji coba ([docs/install.md §6.6](docs/install.md#66-wsl2)) |
 | **Tidak didukung** | Container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. Tidak ada `/dev/kvm` yang layak dan isolasinya lemah. Preflight akan menolak |
 | OS host | Debian 12 (kernel 6.1, divalidasi Firecracker) atau Ubuntu 24.04 LTS (kernel 6.8, best effort) |
 | Arsitektur | x86_64 (menjalankan image x64, dan ARM64 lewat emulasi) atau aarch64 (image ARM64 saja) |

@@ -9,6 +9,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - GitLab, Gitea, Forgejo, atau CI lain selain GitHub Actions.
 - GPU dan PCI passthrough.
 - Host di dalam container sistem (LXC, LXD, Proxmox CT, OpenVZ, Docker).
+- Host produksi di WSL2. Bisa untuk uji coba, tetapi agent ikut mati saat Windows tidur atau restart (docs/install.md §6.6).
 - Kubernetes sebagai platform deploy.
 - Cache bersama antar-job di host (sengaja: jalur kebocoran antar-tenant). Gunakan `actions/cache`.
 - Snapshot/restore VM untuk boot lebih cepat.
