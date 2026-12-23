@@ -16,8 +16,9 @@ Tidak ada file secret yang diisi manual, tidak ada skrip secret, dan tidak ada C
 
 ## 1. Prasyarat
 
-- Mesin x86_64 **bare metal**, atau VM dengan **nested virtualization aktif** (§6).
+- Mesin x86_64 atau aarch64 **bare metal**, atau VM dengan **nested virtualization aktif** (§6).
 - **Bukan** container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. `preflight.sh` menolaknya.
+- **WSL2** bisa dipakai untuk uji coba atau kapasitas tambahan, dengan batasan di §6.6.
 - Debian 12 (disarankan, host kernel 6.1 divalidasi Firecracker) atau Ubuntu 24.04 LTS (best effort).
 - Control plane: mesin apa pun dengan Docker Engine + Compose plugin (dipasang otomatis oleh `install-controller.sh` di Debian/Ubuntu), atau server Dokploy (§5c). Tidak butuh KVM.
 - Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang otomatis oleh skrip pemasang agent). Tidak butuh Docker.
@@ -192,9 +193,9 @@ Compose tidak punya `build:`; image controller selalu di-pull dari GHCR. Untuk m
 
 Setelah itu, arahkan reverse proxy (§3) ke `http://127.0.0.1:8080`.
 
-Control plane tidak menyimpan base image VM. Ia hanya memberi tahu setiap host agent versi mana yang dipakai (default: sama dengan versi rilis controller), dan agent mengunduhnya sendiri (§5b).
+Control plane tidak menyimpan base image VM. Ia hanya memberi tahu setiap host agent versi mana yang dipakai (`image/VERSION` yang ditanam di controller; nomornya terpisah dari versi controller), dan agent mengunduhnya sendiri (§5b).
 
-Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci://ghcr.io/unknowuser0/sky-runner/controller:<versi> --repo UnknowUser0/sky-runner`, atau `gh attestation verify <file> --repo UnknowUser0/sky-runner` untuk `sky-agent`, `vmlinux`, dan `rootfs.ext4.gz` yang diunduh dari halaman rilis.
+Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci://ghcr.io/unknowuser0/sky-runner/controller:<versi> --repo UnknowUser0/sky-runner`, atau `gh attestation verify <file> --repo UnknowUser0/sky-runner` untuk `sky-agent`, `vmlinux`, dan `rootfs.ext4.gz` yang diunduh dari halaman rilis (base image ada di rilis `image-v*`).
 
 `doctor` menandai FAIL "host agent" sampai langkah 5b selesai; itu wajar.
 
@@ -204,7 +205,7 @@ Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci
 
 Dari dashboard kamu bisa menghubungkan GitHub App (§4), melihat antrean dan job, menambah, mengosongkan, dan mencabut host, serta mengubah kuota tenant. Lupa password? Lihat [operations.md](operations.md) (reset akun).
 
-Base image kustom (misalnya setelah mengubah `image/packages.txt`; base image normal dibangun CI rilis, tidak ada service Compose untuk itu): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` (opsi lanjutan, dikomentari di `.env.example`) dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam 10 menit.
+Base image kustom (misalnya setelah mengubah `image/packages.txt`; base image normal dibangun CI rilis, tidak ada service Compose untuk itu): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, (x64 saja; untuk ARM lihat langkah "kompres rootfs" di `.github/workflows/ci.yml`), lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` (opsi lanjutan, dikomentari di `.env.example`) dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam semenit.
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
@@ -214,7 +215,7 @@ Di konsol web buka **Host → Tambah host**. Isi **nama host** (nama inilah yang
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
 ```
 
-Salin, jalankan di mesin ber-KVM, dan biarkan modal terbuka. Modal memeriksa statusnya tiap 3 detik: **menunggu perintah dijalankan** → **host terdaftar, agent mengunduh base image VM** → **agent online**. Token di perintah itu sekali pakai, berlaku 1 jam, dan tidak bisa ditampilkan lagi setelah modal ditutup. Tanpa JavaScript, tombol yang sama membuka halaman berisi perintah yang sama; status host lalu terlihat di halaman Host.
+Salin, jalankan di mesin ber-KVM, dan biarkan modal terbuka. Modal memeriksa statusnya tiap 3 detik: **menunggu perintah dijalankan** → **host terdaftar** → **agent online**. Setelah online, tekan **Pilih image** dan centang image yang boleh dijalankan di mesin itu; host belum menerima job sebelum image-nya selesai diunduh. Token di perintah itu sekali pakai, berlaku 1 jam, dan tidak bisa ditampilkan lagi setelah modal ditutup. Tanpa JavaScript, tombol yang sama membuka halaman berisi perintah yang sama; status host lalu terlihat di halaman Host.
 
 Token juga bisa dibuat dari CLI di mesin control plane, lalu dipakai dengan perintah di atas:
 
@@ -226,21 +227,26 @@ Skrip pemasang (`/install/agent.sh` disajikan controller, isinya sama dengan `sc
 
 1. memasang paket yang dibutuhkan bila belum ada: `nftables`, `iproute2`, `e2fsprogs`, `curl`, `ca-certificates` (Debian/Ubuntu). `nftables.service` sengaja tidak diaktifkan, karena konfigurasi bawaannya menghapus semua aturan saat boot;
 2. mengunduh file pendampingnya (preflight, unit systemd, contoh `agent.env`) dari control plane, lalu menjalankan preflight `--role agent`;
-3. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
-4. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Versi agent selalu sama dengan controller. Docker tidak dibutuhkan di mesin ini;
-5. memasang unit systemd, mendaftarkan host, dan menjalankan agent.
+3. membuat `/swapfile` sebesar 1/4 RAM dan mencatatnya di `/etc/fstab`, **hanya bila** belum ada swap (aktif atau di `fstab`) dan disk masih menyisakan 20 GiB. Ini juga berlaku saat upgrade. Swap melindungi proses host; microVM tidak memakainya (`memory.swap.max=0`), jadi RAM job tidak pernah ditulis ke disk;
+4. mengunduh Firecracker + jailer dari GitHub (versi dipin, checksum diverifikasi);
+5. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Yang terpasang selalu versi yang dibawa controller itu. Docker tidak dibutuhkan di mesin ini;
+6. memasang unit systemd, mendaftarkan host, dan menjalankan agent. Bila dijalankan ulang dan tidak ada yang berubah, agent tidak di-restart.
 
-Saat start, `sky-agent` menanyakan versi base image ke control plane lalu mengunduh `vmlinux` dan `rootfs.ext4.gz` (sekitar 480 MB untuk v0.1.0, 2,2 GB setelah diekstrak) dari rilis GitHub (atau `SKY_BASE_IMAGE_URL`), memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images`. Unduhan hanya terjadi sekali per versi. Agent baru mengirim heartbeat dan mengambil job setelah image siap; itulah kapan modal menampilkan **online**. Setiap 10 menit agent mengecek apakah versinya berubah; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
+**Pilihan image** ada di halaman host pada konsol. Agent menjemputnya dalam belasan detik, lalu mengunduh image itu (x64 sekitar 480 MB, ARM64 sekitar 410 MB, plus 33 MB untuk emulator di host x86; masing-masing sekitar 2,2 GB setelah diekstrak) dari rilis GitHub (atau `SKY_BASE_IMAGE_URL`), memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images/<image>`. Unduhan hanya terjadi sekali per versi; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
+
+- Host x86_64 bisa menjalankan `Linux x64` dan `Linux ARM64` (lewat emulasi, jauh lebih lambat; [limitations.md](limitations.md#image-arm64)). Host aarch64 hanya `Linux ARM64`.
+- Image yang dilepas dihapus dari disk **satu jam** kemudian. Jam hapusnya tampil di halaman host; centang lagi sebelum itu untuk membatalkannya.
+- Image sebuah label dipilih di halaman **Label**. Job menunggu di antrean sampai ada host yang dipilih untuk image itu.
 
 Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 20) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
 
-Upgrade agent (tanpa `--join`; alamat control plane dan token host dibaca dari pendaftaran sebelumnya):
+Upgrade agent: tekan **Upgrade agent** di halaman host pada konsol, atau jalankan `sudo sky-agent upgrade` di mesinnya ([operations.md §3.2](operations.md#32-host-agent)). Untuk agent sebelum v0.5.0 (tanpa `--join`; alamat control plane dan token host dibaca dari pendaftaran sebelumnya):
 
 ```bash
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash
 ```
 
-Base image diperbarui agent sendiri saat versi di control plane berubah. Rollback binary: `curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart. Dari clone repo, `sudo ./scripts/install-agent.sh` dengan opsi yang sama juga bisa dipakai.
+Base image diperbarui agent sendiri saat versi di control plane berubah. Rollback binary: `curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart; bila binary dan unit systemd tidak berubah, agent tidak di-restart. Dari clone repo, `sudo ./scripts/install-agent.sh` dengan opsi yang sama juga bisa dipakai.
 
 Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 
@@ -334,6 +340,36 @@ Di nested virtualization, setiap VM exit dari guest Firecracker ditangani dua la
 
 Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata sebelum produksi. Isolasinya juga bergantung pada hypervisor lapis luar, yang di luar kendali sky-runner.
 
+### 6.6 WSL2
+
+WSL2 adalah VM Hyper-V dengan kernel Linux sendiri, jadi `/dev/kvm` bisa tersedia (WSL1 tidak bisa). Preflight, jaringan VM, dan cgroup sudah diuji di Ubuntu 26.04 dengan `networkingMode=Mirrored`; job nyata di WSL2 **belum diuji**.
+
+1. Di WSL, `/etc/wsl.conf` harus berisi:
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+2. Di Windows 11, `%UserProfile%\.wslconfig`. Tanpa ini WSL dimatikan sekitar 15 detik setelah terminal terakhir ditutup, karena service systemd tidak dihitung sebagai pemakaian:
+
+   ```ini
+   [general]
+   instanceIdleTimeout=-1
+
+   [wsl2]
+   nestedVirtualization=true
+   vmIdleTimeout=-1
+   ```
+
+3. Jalankan `wsl --shutdown` di PowerShell, buka WSL lagi, lalu pasang agent seperti di §5b.
+
+Batasannya:
+
+- Agent mati saat Windows tidur atau restart, dan WSL tidak menyala sendiri setelah Windows restart. Buat tugas di Task Scheduler (*At log on*) yang menjalankan `wsl.exe -d Ubuntu --exec sleep infinity`; proses ini juga menjaga WSL tetap hidup bila pengaturan di atas diabaikan.
+- RAM WSL secara default hanya separuh RAM Windows (`memory=` di bagian `[wsl2]`).
+- WSL biasanya sudah punya swap sendiri (`swap=` di `.wslconfig`), jadi installer tidak menambahkannya.
+
 ## 7. Troubleshooting
 
 | Gejala | Penyebab umum | Langkah |
@@ -343,7 +379,8 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Recent Deliveries `502`/`504`, atau konsol tidak terbuka | Reverse proxy tidak menjangkau controller | `curl http://127.0.0.1:8080/healthz` di host control plane; cek alamat upstream proxy (§3) |
 | Login konsol ditolak `origin ditolak` | Proxy mengganti header Host dan `SKY_PUBLIC_URL` tidak cocok dengan alamat di browser | Samakan `SKY_PUBLIC_URL` dengan alamat yang dibuka, atau teruskan header Host di proxy |
 | Perintah di modal Tambah host memakai alamat yang salah | `SKY_PUBLIC_URL` kosong atau salah | Isi `SKY_PUBLIC_URL`, lalu `docker compose up -d controller` |
-| Modal tetap di "Host terdaftar" lebih dari 15 menit | Agent belum selesai mengunduh base image, atau gagal | `journalctl -u sky-agent -f` di mesin agent |
+| Modal tetap di "Host terdaftar" lebih dari semenit | Agent tidak berjalan atau tidak menjangkau control plane | `journalctl -u sky-agent -f` di mesin agent |
+| Host di WSL2 terputus setelah terminal ditutup | WSL dimatikan karena dianggap menganggur | Atur `.wslconfig` (§6.6) |
 | Recent Deliveries `401` | Webhook secret berbeda | Salin ulang Webhook secret dari halaman GitHub App di dashboard ke pengaturan App di GitHub |
 | Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
 | Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
@@ -351,7 +388,8 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
-| Log agent: `base image belum siap, coba lagi 30 detik` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION`/`SKY_BASE_IMAGE_*` di control plane dan koneksi keluar mesin agent |
+| Host online tetapi tidak menerima job, tulisannya "Belum ada image" atau "Menunggu image" | Image belum dipilih, atau masih diunduh | Pilih image di halaman host dan lihat keadaannya di sana |
+| Halaman host: `Unduhan gagal`, log agent: `unduh image gagal` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION`/`SKY_BASE_IMAGE_*` di control plane dan koneksi keluar mesin agent |
 | Skrip pemasang agent: `401` saat mengunduh artefak | join token salah, kedaluwarsa (1 jam), atau sudah dipakai | buat token baru dari konsol |
 | Skrip pemasang agent: `--controller harus https://` | `SKY_PUBLIC_URL` berisi http:// | Pakai alamat https dari reverse proxy. Untuk uji lokal saja: tambahkan `--allow-http` |
 | `sky-agent`: `pindah ke cgroup leaf` | Unit tanpa `Delegate=yes` atau cgroup v1 | Pasang ulang unit dari `deploy/`; host harus cgroup v2 |

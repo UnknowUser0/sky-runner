@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/images"
 )
 
 // Spec adalah ukuran satu microVM.
@@ -16,6 +20,7 @@ type Spec struct {
 	MemoryMiB int
 	DiskGiB   int
 	AllowFork bool // diteruskan ke guest lewat boot args
+	Image     string
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -42,6 +47,9 @@ type Manager struct {
 	// Probe membaca kapasitas dan detail mesin saat ini (nil = tidak dilaporkan).
 	// Dipanggil tiap heartbeat, jadi perubahan CPU/RAM host ikut terdeteksi tanpa restart.
 	Probe func() (Capacity, json.RawMessage, error)
+	// Upgrade memasang versi agent dari controller; dipanggil saat diminta dan host kosong.
+	// Biasanya tidak pernah kembali, karena service ini di-restart (nil = tidak didukung).
+	Upgrade func(context.Context) error
 	// MaxVMs membatasi jumlah VM bersamaan (0 = hanya dibatasi kapasitas). Harus sama
 	// dengan jumlah slot runtime; tanpa ini claim bisa melebihi slot, Start gagal, dan
 	// request kehilangan jatah percobaannya.
@@ -55,6 +63,8 @@ type Manager struct {
 	mu  sync.Mutex
 	vms map[string]*vmState
 	wg  sync.WaitGroup
+
+	upgrade atomic.Bool // diminta controller lewat heartbeat
 }
 
 type vmState struct {
@@ -130,6 +140,15 @@ func (m *Manager) Running() []string {
 func (m *Manager) claimLoop(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
+		// Di loop ini, supaya tidak ada claim yang sedang berjalan saat agent diganti.
+		if m.Upgrade != nil && m.upgrade.Load() {
+			if len(m.Running()) > 0 {
+				sleep(ctx, 2*time.Second)
+				continue
+			}
+			m.runUpgrade(ctx)
+			continue
+		}
 		free := m.Free()
 		if free.VCPU < 1 || free.MemoryMiB < 512 || (m.MaxVMs > 0 && len(m.Running()) >= m.MaxVMs) {
 			sleep(ctx, 2*time.Second) // penuh: tunggu VM selesai
@@ -157,10 +176,30 @@ func (m *Manager) claimLoop(ctx context.Context) {
 	}
 }
 
+func (m *Manager) runUpgrade(ctx context.Context) {
+	m.Log.Info("upgrade agent dimulai", "versi_sekarang", m.Version)
+	err := m.Upgrade(ctx)
+	if err != nil {
+		sleep(ctx, time.Second) // saat service di-restart, systemd-run bisa mati sesaat sebelum ctx selesai
+	}
+	if ctx.Err() != nil {
+		return // sedang di-restart oleh installer
+	}
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+		m.Log.Error("upgrade agent gagal", "err", err)
+	}
+	m.upgrade.Store(false)
+	if err := m.Ctrl.UpgradeResult(ctx, failure); err != nil {
+		m.Log.Warn("laporan upgrade gagal", "err", err)
+	}
+}
+
 func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs}
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default)}
 	m.mu.Lock()
 	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
 	m.mu.Unlock()
@@ -213,7 +252,7 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		destroy()
 	}
 
-	log.Info("membuat VM", "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB)
+	log.Info("membuat VM", "image", s.Image, "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB)
 	if err := m.RT.Start(ctx, s); err != nil {
 		fail("start", err)
 		return
@@ -279,8 +318,10 @@ func (m *Manager) heartbeatLoop(ctx context.Context) {
 	t := time.NewTicker(m.HeartbeatEvery)
 	defer t.Stop()
 	for {
-		destroy, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running(), m.report())
-		if err != nil && ctx.Err() == nil {
+		destroy, upgrade, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running(), m.report())
+		if err == nil {
+			m.upgrade.Store(upgrade)
+		} else if ctx.Err() == nil {
 			m.Log.Warn("heartbeat gagal", "err", err)
 		}
 		for _, id := range destroy {

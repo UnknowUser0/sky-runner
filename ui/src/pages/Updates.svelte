@@ -24,7 +24,7 @@
       <ol>
         <li>Ubah <code>SKY_VERSION</code> di <code>.env</code> menjadi <code>{v}</code>. Di Dokploy, ubah lewat tab Environment.</li>
         <li>Deploy ulang control plane.</li>
-        <li>Jalankan ulang perintah pemasangan di tiap host.</li>
+        <li>Buka halaman <a href="#/hosts">Host</a>. Hanya host bertanda “Agent lama” yang perlu di-upgrade: buka host-nya, lalu tekan Upgrade agent.</li>
       </ol>
       <div class="acts"><a class="btn" href={s.latest.url} target="_blank" rel="noreferrer noopener">Buka catatan rilis di GitHub</a></div>
     {/if}

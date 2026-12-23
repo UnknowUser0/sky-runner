@@ -117,6 +117,7 @@ func setup(t *testing.T) *env {
 	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
 		"host": map[string]any{"name": "host-1", "vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 500}}, 201, &reg)
 	e.token = reg.HostToken
+	e.pickImage()
 	// Join token sekali pakai.
 	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
 		"host": map[string]any{"name": "host-2", "vcpu_total": 1, "memory_mib_total": 1, "disk_gib_total": 1}}, 401, nil)
@@ -659,7 +660,16 @@ func (e *env) addHost(name string) string {
 	}
 	e.call("POST", "/agent/v1/register", "", map[string]any{"join_token": join,
 		"host": map[string]any{"name": name, "vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 500}}, 201, &reg)
+	e.pickImage()
 	return reg.HostToken
+}
+
+// pickImage: host baru tidak menerima job sampai admin memilih image untuknya.
+func (e *env) pickImage() {
+	e.t.Helper()
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE hosts SET images = '{linux-x64}'`); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *env) openQuota() {
@@ -1024,5 +1034,153 @@ func TestAdminTenantUnlimited(t *testing.T) {
 	rows, err := e.st.Tenants(ctx)
 	if err != nil || len(rows) == 0 || !rows[0].Unlimited || rows[0].MaxJobs != 0 {
 		t.Fatalf("tenant admin: %+v %v", rows, err)
+	}
+}
+
+// Upgrade dari konsol: job baru ditahan, agent diberi tahu lewat heartbeat, dan permintaan
+// selesai saat versinya berubah atau agent melaporkan hasil.
+func TestHostUpgrade(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	beat := func(version string) bool {
+		t.Helper()
+		var out struct{ Upgrade bool }
+		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"agent_version": version, "vms": []string{}}, 200, &out)
+		return out.Upgrade
+	}
+	host := func() store.HostRow {
+		t.Helper()
+		hs, err := e.st.Hosts(ctx)
+		if err != nil || len(hs) != 1 {
+			t.Fatalf("hosts = %+v, %v", hs, err)
+		}
+		return hs[0]
+	}
+	id := host().ID
+
+	beat("v0.4.6")
+	if err := e.st.SetHostUpgrade(ctx, id, true); !errors.Is(err, store.ErrConflict) || host().CanUpgrade {
+		t.Fatalf("agent lama harus ditolak: %v", err)
+	}
+	if beat("v0.5.0") {
+		t.Fatal("upgrade diminta tanpa permintaan")
+	}
+	if err := e.st.SetHostUpgrade(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 4000, 1, true, "")
+	if h := host(); !h.Upgrading || !h.CanUpgrade || e.claim() != nil || !beat("v0.5.0") {
+		t.Fatalf("host yang menunggu upgrade: %+v", h)
+	}
+	e.call("POST", "/agent/v1/upgrade-result", e.token, map[string]string{"error": "unduhan putus"}, 204, nil)
+	if h := host(); h.Upgrading || h.UpgradeError != "unduhan putus" || beat("v0.5.0") || e.claim() == nil {
+		t.Fatalf("setelah gagal: %+v", h)
+	}
+	if err := e.st.SetHostUpgrade(ctx, id, true); err != nil || !beat("v0.5.0") || beat("v0.5.1") {
+		t.Fatalf("versi baru harus menyelesaikan permintaan: %v", err)
+	}
+	if h := host(); h.Upgrading || h.UpgradeError != "" {
+		t.Fatalf("setelah berhasil: %+v", h)
+	}
+	if err := e.st.SetHostUpgrade(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetHostUpgrade(ctx, id, false); err != nil || beat("v0.5.1") {
+		t.Fatalf("batal: %v", err)
+	}
+	if err := e.st.HostGoodbye(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetHostUpgrade(ctx, id, true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("host terputus harus ditolak: %v", err)
+	}
+}
+
+// Job hanya dikirim ke host yang dipilih untuk image-nya dan sudah mengunduhnya.
+func TestHostImages(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	id := e.scalar(`SELECT id FROM hosts`)
+	row := func() map[string]store.HostImage {
+		t.Helper()
+		hs, err := e.st.Hosts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]store.HostImage{}
+		for _, i := range hs[0].Images {
+			out[i.ID] = i
+		}
+		return out
+	}
+	info := func(version, arch string) {
+		t.Helper()
+		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"agent_version": version, "vms": []string{},
+			"host": map[string]any{"vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 500, "info": map[string]any{"arch": arch}}}, 200, nil)
+	}
+	// report mengirim laporan agent dan mengembalikan image yang diminta controller.
+	report := func(have ...map[string]any) string {
+		t.Helper()
+		if have == nil {
+			have = []map[string]any{}
+		}
+		var out struct{ Wanted []string }
+		e.call("POST", "/agent/v1/images", e.token, map[string]any{"images": have}, 200, &out)
+		return strings.Join(out.Wanted, ",")
+	}
+	img := func(id, version string) map[string]any { return map[string]any{"id": id, "version": version} }
+
+	// Agent lama tidak melapor: hanya x64 yang bisa dipilih.
+	info("v0.4.6", "amd64")
+	if err := e.st.SetHostImages(ctx, id, []string{"linux-arm64"}); !errors.Is(err, store.ErrConflict) || row()["linux-arm64"].Blocked == "" {
+		t.Fatalf("agent lama harus ditolak: %v", err)
+	}
+	info("v0.5.0", "amd64")
+	if w := report(); w != "linux-x64" {
+		t.Fatalf("wanted = %q", w)
+	}
+	if err := e.st.SetHostImages(ctx, id, []string{"windows"}); !errors.Is(err, store.ErrInvalidValue) {
+		t.Fatalf("image tak dikenal: %v", err)
+	}
+	if err := e.st.SetHostImages(ctx, id, []string{"linux-arm64"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := row(); !r["linux-arm64"].Emulated || !r["linux-arm64"].Selected || r["linux-x64"].Selected {
+		t.Fatalf("host x86 = %+v", r)
+	}
+	if w := report(img("linux-x64", "v1")); w != "linux-arm64" {
+		t.Fatalf("wanted = %q", w)
+	}
+
+	e.hook("", "queued", 5001, 1, true, "")
+	if vm := e.claim(); vm != nil {
+		t.Fatal("job x64 tidak boleh ke host yang hanya dipilih untuk arm")
+	}
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE vm_requests SET image = 'linux-arm64'`); err != nil {
+		t.Fatal(err)
+	}
+	if vm := e.claim(); vm != nil {
+		t.Fatal("image belum terunduh: job harus menunggu")
+	}
+	// Host lain yang lebih lengang tetapi tidak bisa menjalankan image ini tidak membuat host ini mengalah.
+	other := e.addHost("host-x64")
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE hosts SET images = '{linux-arm64}' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	report(img("linux-arm64", "v1"))
+	if vm := e.claimAs(other); vm != nil {
+		t.Fatal("host x64 mengambil job arm")
+	}
+	if vm := e.claim(); vm == nil || vm.Image != "linux-arm64" {
+		t.Fatalf("claim = %+v", vm)
+	}
+
+	// Host ARM: x64 tidak bisa dipilih.
+	info("v0.5.0", "arm64")
+	if err := e.st.SetHostImages(ctx, id, []string{"linux-x64"}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("x64 di host ARM: %v", err)
+	}
+	if r := row()["linux-arm64"]; r.Emulated || r.Blocked != "" {
+		t.Fatalf("host ARM = %+v", r)
 	}
 }

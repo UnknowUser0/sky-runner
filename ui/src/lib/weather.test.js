@@ -15,6 +15,10 @@ test('cuaca armada', () => {
   expect(fleet([h('active', 32, 4)], 0, false)).toBe('storm')
   expect(fleet([])).toBe('dusk')
   expect(hostWeather(h('active', 0, 0)).kind).toBe('sunny')
+  const img = (i) => ({ ...h('active', 8, 0), images: [i] })
+  expect(fleet([img({ selected: true, version: 'v1' })])).toBe('sunny')
+  expect(fleet([img({ selected: false, version: 'v1' })])).toBe('dusk') // host baru, atau image-nya dilepas
+  expect(hostWeather(img({ selected: true, version: '' })).text).toBe('Menunggu image')
 })
 
 test('cuaca pengguna', () => {

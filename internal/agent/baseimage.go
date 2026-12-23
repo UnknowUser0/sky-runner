@@ -14,12 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/UnknowUser0/sky-runner/internal/images"
 )
 
 // BaseImage adalah versi base image VM yang diminta controller. URL adalah
-// direktori berisi SHA256SUMS, vmlinux, rootfs.ext4.gz, dan software-list.txt
-// (layout aset GitHub Release sky-runner). Version kosong = controller tidak
+// direktori berisi SHA256SUMS dan file di images.Files (layout aset GitHub Release
+// sky-runner). Version kosong = controller tidak
 // mengatur base image (build dev); agent memakai yang sudah ada di disk.
 type BaseImage struct {
 	Version string `json:"version"`
@@ -34,14 +35,6 @@ func (c *HTTPClient) BaseImage(ctx context.Context) (BaseImage, error) {
 }
 
 const versionFile = ".version"
-
-// imageFiles: nama di rilis -> nama terpasang. rootfs dikompres gzip di rilis
-// (aset rilis GitHub maksimal 2 GiB per file) dan diekstrak saat diunduh.
-var imageFiles = []struct{ remote, local string }{
-	{"vmlinux", "vmlinux"},
-	{"rootfs.ext4.gz", "rootfs.ext4"},
-	{"software-list.txt", "software-list.txt"},
-}
 
 // InstalledBaseImage membaca versi base image yang terpasang ("" bila belum ada).
 func InstalledBaseImage(dir string) string {
@@ -67,7 +60,7 @@ func HasBaseImage(dir string) bool {
 // diverifikasi sha256 terhadap SHA256SUMS rilis sebelum dipasang; versi lama
 // disimpan sebagai *.prev (hard link). VM yang sedang berjalan memegang hard
 // link ke inode lama, jadi penukaran aman di tengah jalan.
-func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, want BaseImage, log *slog.Logger) (bool, error) {
+func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, files []images.File, want BaseImage, log *slog.Logger) (bool, error) {
 	if want.Version == "" {
 		if !HasBaseImage(dir) {
 			return false, errors.New("controller tidak menetapkan versi base image dan belum ada base image lokal")
@@ -81,7 +74,7 @@ func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, want BaseIm
 		return false, fmt.Errorf("URL base image harus https: %q", want.URL)
 	}
 	base := strings.TrimRight(want.URL, "/")
-	log.Info("mengunduh base image", "version", want.Version, "url", base)
+	log.Info("mengunduh base image", "image", filepath.Base(dir), "version", want.Version, "url", base)
 
 	sums, err := fetchSums(ctx, hc, base+"/SHA256SUMS")
 	if err != nil {
@@ -98,13 +91,13 @@ func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, want BaseIm
 	}
 	defer os.RemoveAll(tmp)
 
-	for _, f := range imageFiles {
-		want, ok := sums[f.remote]
+	for _, f := range files {
+		want, ok := sums[f.Remote]
 		if !ok {
-			return false, fmt.Errorf("SHA256SUMS tidak memuat %s", f.remote)
+			return false, fmt.Errorf("SHA256SUMS tidak memuat %s", f.Remote)
 		}
-		if err := download(ctx, hc, base+"/"+f.remote, filepath.Join(tmp, f.local), want, strings.HasSuffix(f.remote, ".gz")); err != nil {
-			return false, fmt.Errorf("%s: %w", f.remote, err)
+		if err := download(ctx, hc, base+"/"+f.Remote, filepath.Join(tmp, f.Local), want, strings.HasSuffix(f.Remote, ".gz")); err != nil {
+			return false, fmt.Errorf("%s: %w", f.Remote, err)
 		}
 	}
 	// Versi dihapus dulu: bila proses mati di tengah penukaran, sinkron
@@ -112,22 +105,22 @@ func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, want BaseIm
 	if err := os.Remove(filepath.Join(dir, versionFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	for _, f := range imageFiles {
-		dst := filepath.Join(dir, f.local)
+	for _, f := range files {
+		dst := filepath.Join(dir, f.Local)
 		if _, err := os.Stat(dst); err == nil {
 			_ = os.Remove(dst + ".prev")
 			if err := os.Link(dst, dst+".prev"); err != nil {
 				return false, err
 			}
 		}
-		if err := os.Rename(filepath.Join(tmp, f.local), dst); err != nil {
+		if err := os.Rename(filepath.Join(tmp, f.Local), dst); err != nil {
 			return false, err
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, versionFile), []byte(want.Version+"\n"), 0o644); err != nil {
 		return false, err
 	}
-	log.Info("base image terpasang", "version", want.Version)
+	log.Info("base image terpasang", "image", filepath.Base(dir), "version", want.Version)
 	return true, nil
 }
 
@@ -204,57 +197,4 @@ func download(ctx context.Context, hc *http.Client, url, dst, want string, gz bo
 		return fmt.Errorf("checksum tidak cocok (rilis %s, unduhan %s)", want, got)
 	}
 	return nil
-}
-
-// KeepBaseImage menyinkronkan base image saat start (memblokir sampai ada
-// image yang bisa dipakai) lalu memeriksa ulang setiap interval.
-type KeepBaseImage struct {
-	Ctrl interface {
-		BaseImage(context.Context) (BaseImage, error)
-	}
-	HTTP     *http.Client
-	Dir      string
-	Interval time.Duration
-	Log      *slog.Logger
-}
-
-func (k *KeepBaseImage) once(ctx context.Context) error {
-	want, err := k.Ctrl.BaseImage(ctx)
-	if err != nil {
-		return fmt.Errorf("tanya versi base image: %w", err)
-	}
-	_, err = SyncBaseImage(ctx, k.HTTP, k.Dir, want, k.Log)
-	return err
-}
-
-// Ready memblokir sampai base image terpasang, mencoba ulang tiap 30 detik.
-func (k *KeepBaseImage) Ready(ctx context.Context) error {
-	for {
-		err := k.once(ctx)
-		if err == nil {
-			return nil
-		}
-		k.Log.Error("base image belum siap, coba lagi 30 detik", "err", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(30 * time.Second):
-		}
-	}
-}
-
-// Loop memeriksa pembaruan versi di latar belakang sampai ctx selesai.
-func (k *KeepBaseImage) Loop(ctx context.Context) {
-	t := time.NewTicker(k.Interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := k.once(ctx); err != nil {
-				k.Log.Error("pembaruan base image gagal; tetap memakai versi terpasang", "err", err)
-			}
-		}
-	}
 }

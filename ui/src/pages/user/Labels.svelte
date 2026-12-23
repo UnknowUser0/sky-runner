@@ -1,6 +1,6 @@
 <script>
   import { animate } from 'motion'
-  import { size } from '../../lib/format.js'
+  import { imageName, size } from '../../lib/format.js'
   import { labelBlock } from '../../lib/weather.js'
   import CopyBtn from '../../lib/CopyBtn.svelte'
   import Empty from '../../lib/Empty.svelte'
@@ -38,7 +38,7 @@
         {#each sorted as r (r.name)}
           <label data-on={r.name === pick ? '' : undefined}>
             <input class="sr" type="radio" name="label" value={r.name} checked={r.name === pick} onchange={() => (chosen = r.name)} />
-            <span><code>{r.name}</code><small>{size(r)}</small></span>
+            <span><code>{r.name}</code><small>{imageName(r.image)}, {size(r)}</small></span>
             {#if accounts.length && !r.yes.length}<span class="no"><Icon name="x" />Terlalu besar</span>{/if}
           </label>
         {/each}

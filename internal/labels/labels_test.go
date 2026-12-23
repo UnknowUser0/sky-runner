@@ -23,6 +23,7 @@ func TestParseRejects(t *testing.T) {
 		"vcpu nol":         "labels: {sky-runner-x: {vcpu: 0, memory_mib: 4096, disk_gib: 20}}",
 		"field typo":       "labels: {sky-runner-x: {vcpu: 2, memory_gib: 4, disk_gib: 20}}",
 		"yaml rusak":       "labels: [",
+		"image salah":      "labels: {sky-runner-x: {vcpu: 2, memory_mib: 4096, disk_gib: 20, image: windows}}",
 		"memori kekecilan": "labels: {sky-runner-x: {vcpu: 2, memory_mib: 128, disk_gib: 20}}",
 	} {
 		if _, err := Parse([]byte(body)); err == nil {
@@ -33,7 +34,7 @@ func TestParseRejects(t *testing.T) {
 
 func TestMatch(t *testing.T) {
 	b, _ := os.ReadFile("../../config/labels.yaml")
-	s, err := Parse(b)
+	s, err := Parse(append(b, "\n  sky-runner-arm: { vcpu: 2, memory_mib: 4096, disk_gib: 20, image: linux-arm64 }\n"...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +51,9 @@ func TestMatch(t *testing.T) {
 		{[]string{"sky-runner-xl"}, true, "sky-runner-xl", 0, "tidak dikenal"},
 		{[]string{"sky-runner-small", "gpu"}, true, "sky-runner-small", 0, "tidak didukung"},
 		{[]string{"sky-runner-small", "sky-runner-large"}, true, "sky-runner-small", 0, "lebih dari satu"},
+		{[]string{"self-hosted", "ARM64", "sky-runner-arm"}, true, "sky-runner-arm", 2, ""},
+		{[]string{"x64", "sky-runner-arm"}, true, "sky-runner-arm", 2, "image arm64, bukan x64"},
+		{[]string{"arm64", "sky-runner-small"}, true, "sky-runner-small", 2, "image x64, bukan arm64"},
 	}
 	for _, tc := range cases {
 		d := s.Match(tc.labels)

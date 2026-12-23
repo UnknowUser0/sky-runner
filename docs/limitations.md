@@ -4,10 +4,12 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 
 ## Non-goals v1
 
-- Runner arm64, macOS, dan Windows.
+- **Runner macOS/iOS.** Build iOS butuh Xcode di macOS, dan lisensi macOS hanya mengizinkan virtualisasi di perangkat Apple. Tidak bisa di VPS Linux; perlu agent terpisah untuk mesin Mac.
+- **Runner Windows.** Firecracker hanya mendukung guest Linux dan OSv, jadi perlu hypervisor kedua (misalnya QEMU/KVM) beserta sandbox dan agent guest sendiri. Image Windows juga tidak boleh kami sebarkan; operator harus membangunnya dari ISO dan lisensinya sendiri.
 - GitLab, Gitea, Forgejo, atau CI lain selain GitHub Actions.
 - GPU dan PCI passthrough.
 - Host di dalam container sistem (LXC, LXD, Proxmox CT, OpenVZ, Docker).
+- Host produksi di WSL2. Bisa untuk uji coba, tetapi agent ikut mati saat Windows tidur atau restart (docs/install.md §6.6).
 - Kubernetes sebagai platform deploy.
 - Cache bersama antar-job di host (sengaja: jalur kebocoran antar-tenant). Gunakan `actions/cache`.
 - Snapshot/restore VM untuk boot lebih cepat.
@@ -24,6 +26,12 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 | IPv6 | Ada | **Mati** |
 | Label | `ubuntu-latest` | `sky-runner-*` sesuai daftar di Pengaturan → Label runs-on |
 | Service containers (`services:`) | Didukung | Seharusnya berjalan karena Docker ada di VM; **belum diuji** |
+
+## Image ARM64
+
+- **Di host ARM** (aarch64 dengan KVM) image ini berjalan langsung di CPU host. Kode dan artefaknya ada, tetapi **belum diuji di mesin ARM sungguhan**.
+- **Di host x86** CPU ARM diterjemahkan QEMU di dalam microVM (docs/architecture.md §11). Diukur pada VM 4 vCPU dan 3 GiB: loop Python 13 kali lebih lambat (2,5 detik, x64 0,19 detik) dan runner siap sekitar 6 detik setelah boot (x64 1,6 detik). Cocok untuk build ringan dan uji kecocokan, bukan kompilasi besar. Label ARM di host x86 sebaiknya minimal 4 vCPU dan 4 GiB RAM: 512 MiB dipakai emulator. ICMP (`ping`) keluar tidak berfungsi.
+- **Host ARM tidak bisa menjalankan image x64.** Opsinya terkunci di konsol.
 
 ## Perilaku GitHub yang perlu diketahui
 
@@ -46,7 +54,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 ## Operasional
 
 - **Restart agent menghentikan semua VM di host itu.** VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
-- **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru. Host agent butuh akses keluar ke lokasi base image (default github.com).
+- **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru. Image yang dilepas dari sebuah host dihapus dari disk setelah satu jam; bila control plane tidak terjangkau, penghapusan ditunda sampai tersambung lagi. Host agent butuh akses keluar ke lokasi base image (default github.com).
 - **Satu controller.** Rate limit dan long-poll berada di memori satu proses (ditandai `ponytail:` di kode). Multi-replika controller belum didukung.
 - **Log konsol VM** dibatasi 16 MiB per VM dan dihapus setelah 7 hari; output job yang sebenarnya ada di GitHub.
 - **Ubuntu 24.04 (kernel 6.8)** bukan host kernel yang divalidasi Firecracker. Debian 12 (6.1) disarankan untuk produksi.

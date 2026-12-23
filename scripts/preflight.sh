@@ -33,8 +33,11 @@ echo "== sky-runner preflight (role: $ROLE)"
 
 # --- Arsitektur dan OS -------------------------------------------------------
 arch=$(uname -m)
-if [[ $arch == x86_64 ]]; then pass "arsitektur x86_64"
-else fail "arsitektur $arch tidak didukung di v1 (hanya x86_64)"; fi
+case "$arch" in
+  x86_64)  pass "arsitektur x86_64 (image x64; image ARM lewat emulasi)" ;;
+  aarch64) pass "arsitektur aarch64 (image ARM saja)" ;;
+  *)       fail "arsitektur $arch tidak didukung (hanya x86_64 dan aarch64)" ;;
+esac
 
 os_id=; os_ver=
 if [[ -r /etc/os-release ]]; then # shellcheck disable=SC1091
@@ -52,6 +55,13 @@ if has systemd-detect-virt; then
   c=$(systemd-detect-virt --container 2>/dev/null) || true
   [[ -n $c && $c != none ]] && container=$c
 fi
+# systemd menyebut WSL "container", padahal WSL2 adalah VM Hyper-V dengan kernel sendiri.
+# Dikosongkan supaya pemeriksaan di bawah tetap menangkap Docker/LXC di dalam WSL.
+wsl=0
+if [[ $(uname -r) == *[Mm]icrosoft* ]]; then
+  wsl=1
+  [[ $container == wsl ]] && container=
+fi
 if [[ -z $container ]]; then
   # Fallback bila systemd-detect-virt tidak ada.
   if [[ -f /.dockerenv ]]; then container=docker
@@ -59,11 +69,12 @@ if [[ -z $container ]]; then
   elif [[ -d /proc/vz && ! -d /proc/bc ]]; then container=openvz
   elif grep -qa 'container=' /proc/1/environ 2>/dev/null; then container=$(tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p')
   fi
+  [[ $wsl == 1 && $container == wsl ]] && container= # init WSL sendiri memakai container=wsl
 fi
 if [[ -n $container ]]; then
   fail "berjalan di dalam container ($container). sky-runner TIDAK bisa berjalan di LXC/LXD/Proxmox CT/OpenVZ/Docker. Gunakan bare metal, atau VM dengan nested virtualization."
 else
-  pass "bukan container sistem"
+  if [[ $wsl == 1 ]]; then pass "WSL2 (VM Hyper-V), bukan container sistem"; else pass "bukan container sistem"; fi
 fi
 
 # --- Virtualisasi ------------------------------------------------------------
@@ -71,7 +82,9 @@ if want_agent; then
   vm=none
   if has systemd-detect-virt; then vm=$(systemd-detect-virt --vm 2>/dev/null) || vm=none; fi
 
-  if grep -qwE 'vmx|svm' /proc/cpuinfo; then
+  if [[ $arch == aarch64 ]]; then
+    : # ARM tidak punya flag CPU untuk ini; /dev/kvm di bawah yang menentukan
+  elif grep -qwE 'vmx|svm' /proc/cpuinfo; then
     pass "CPU flag $(grep -owE 'vmx|svm' /proc/cpuinfo | head -1) tersedia"
   elif [[ $vm != none ]]; then
     fail "terdeteksi VM ($vm) tanpa flag vmx/svm: nested virtualization MATI. Aktifkan di hypervisor (lihat docs/install.md)."
@@ -91,9 +104,11 @@ if want_agent; then
     fail "/dev/kvm ada tetapi tidak bisa dibuka (jalankan dengan sudo, atau cek izin grup kvm)"
   fi
 
-  if [[ $vm != none ]]; then
+  if [[ $wsl == 1 ]]; then
+    warn "berjalan di WSL2: cocok untuk uji coba atau kapasitas tambahan. Agent mati bila Windows tidur, restart, atau menghentikan WSL (lihat docs/install.md §6.6)."
+  elif [[ $vm != none ]]; then
     # Kita di dalam VM: /dev/kvm yang berfungsi di sini berarti nested virt aktif.
-    if [[ -e /dev/kvm ]] && grep -qwE 'vmx|svm' /proc/cpuinfo; then
+    if [[ -e /dev/kvm ]] && { [[ $arch == aarch64 ]] || grep -qwE 'vmx|svm' /proc/cpuinfo; }; then
       warn "berjalan di VM ($vm) dengan nested virtualization aktif. Didukung, tetapi boot VM dan I/O lebih lambat daripada bare metal (lihat docs/install.md)."
     fi
   else
@@ -104,7 +119,10 @@ if want_agent; then
   if has nft; then pass "nftables (nft) terpasang"; else fail "nft tidak ada: apt install nftables"; fi
   if has ip; then pass "iproute2 (ip) terpasang"; else fail "ip tidak ada: apt install iproute2"; fi
   if has mkfs.ext4; then pass "mkfs.ext4 terpasang"; else fail "mkfs.ext4 tidak ada: apt install e2fsprogs"; fi
-  if has systemctl; then pass "systemd tersedia (agent berjalan sebagai systemd service)"; else fail "systemd tidak ada: agent butuh systemd (ADR-0003)"; fi
+  # systemctl bisa terpasang tanpa systemd berjalan (WSL tanpa systemd=true).
+  if [[ -d /run/systemd/system ]]; then pass "systemd berjalan (agent adalah systemd service)"
+  elif [[ $wsl == 1 ]]; then fail "systemd belum aktif di WSL: isi [boot] systemd=true di /etc/wsl.conf, lalu jalankan 'wsl --shutdown' di Windows"
+  else fail "systemd tidak berjalan: agent butuh systemd (ADR-0003)"; fi
 fi
 
 # --- Kernel ------------------------------------------------------------------

@@ -1,7 +1,7 @@
 <script>
   import { live as watch } from '../lib/live.js'
   import { get } from '../lib/api.js'
-  import { duration, jobState, time } from '../lib/format.js'
+  import { agentStale, duration, jobState, time } from '../lib/format.js'
   import { href } from '../lib/router.svelte.js'
   import { flow } from '../lib/motion.js'
   import Hero from '../lib/Hero.svelte'
@@ -66,12 +66,14 @@
     return prev && d.getHours() % 6 === 0 && prev.getHours() !== d.getHours() ? [{ x: (i / (load24.length - 1)) * 100, h: String(d.getHours()).padStart(2, '0') + '.00' }] : []
   }).filter((t) => t.x > 3 && t.x < 96))
 
+  const stale = $derived(hosts.filter((h) => agentStale(h, st.agent_version)))
   const later = $derived([
     ...tenants.flatMap((t) => {
       if (t.suspended) return [{ to: '/tenants/' + t.installation_id, text: `${t.login} sedang ditangguhkan`, act: 'Buka tenant' }]
       const hit = [['job', t.jobs_today, t.max_jobs], ['menit VM', t.minutes_today, t.max_minutes]].find(([, u, m]) => m && u / m >= 0.9)
       return hit ? [{ to: '/tenants/' + t.installation_id, text: `${t.login} memakai ${Math.round(hit[1])} dari ${hit[2]} ${hit[0]} hari ini`, act: 'Atur limit' }] : []
     }),
+    ...(stale.length ? [{ to: stale.length > 1 ? '/hosts' : '/hosts/' + stale[0].id, text: stale.length > 1 ? `${stale.length} host memakai agent lama` : `${stale[0].name} memakai agent lama`, act: 'Lihat host' }] : []),
     ...(st.update?.available ? [{ to: '/settings/updates', text: `Versi ${st.update.latest?.version} tersedia`, act: 'Baca catatan' }] : []),
   ])
   const top = (l, k) => l.slice(0, 5).map((x) => [x[k], x.jobs])

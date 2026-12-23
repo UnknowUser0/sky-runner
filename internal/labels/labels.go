@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/UnknowUser0/sky-runner/internal/images"
 	"gopkg.in/yaml.v3"
 )
 
@@ -19,6 +20,8 @@ type Size struct {
 	VCPU      int `yaml:"vcpu"`
 	MemoryMiB int `yaml:"memory_mib"`
 	DiskGiB   int `yaml:"disk_gib"`
+	// Image VM (lihat internal/images); kosong = images.Default.
+	Image string `yaml:"image"`
 }
 
 type file struct {
@@ -52,6 +55,9 @@ func Validate(name string, s Size) error {
 	if s.VCPU < 1 || s.VCPU > 64 || s.MemoryMiB < 512 || s.DiskGiB < 5 {
 		return fmt.Errorf("ukuran %q tidak valid (vcpu 1-64, memory_mib >= 512, disk_gib >= 5)", name)
 	}
+	if s.Image != "" && images.Arch(s.Image) == "" {
+		return fmt.Errorf("image %q untuk label %q tidak dikenal (pilihan: %s)", s.Image, name, strings.Join(images.All, ", "))
+	}
 	return nil
 }
 
@@ -63,6 +69,10 @@ func New(m map[string]Size) (*Set, error) {
 	for name, s := range m {
 		if err := Validate(name, s); err != nil {
 			return nil, fmt.Errorf("labels: %w", err)
+		}
+		if s.Image == "" {
+			s.Image = images.Default
+			m[name] = s
 		}
 	}
 	return &Set{m: m}, nil
@@ -96,8 +106,10 @@ func (s *Set) Names() []string {
 	return out
 }
 
-// Label generik yang boleh menyertai label sky-runner di runs-on.
-var generic = map[string]bool{"self-hosted": true, "linux": true, "x64": true}
+// Label generik yang boleh menyertai label sky-runner di runs-on. Label arsitektur
+// harus cocok dengan image label itu (diperiksa di Match).
+var generic = map[string]bool{"self-hosted": true, "linux": true}
+var arch = map[string]bool{"x64": true, "arm64": true}
 
 // Decision adalah hasil pencocokan label job.
 type Decision struct {
@@ -109,13 +121,15 @@ type Decision struct {
 
 // Match memutuskan apakah job dengan label ini dilayani (architecture §8).
 func (s *Set) Match(jobLabels []string) Decision {
-	var ours, other []string
+	var ours, arches, other []string
 	for _, l := range jobLabels {
 		ll := strings.ToLower(l) // GitHub mencocokkan label case-insensitive
 		switch {
 		case strings.HasPrefix(ll, Prefix):
 			ours = append(ours, ll)
 		case generic[ll]:
+		case arch[ll]:
+			arches = append(arches, ll)
 		default:
 			other = append(other, l)
 		}
@@ -135,6 +149,11 @@ func (s *Set) Match(jobLabels []string) Decision {
 			d.Reject = "label tidak dikenal: " + d.Label
 		} else {
 			d.Size = size
+			for _, a := range arches {
+				if a != images.Label(size.Image) {
+					d.Reject = fmt.Sprintf("%s memakai image %s, bukan %s", d.Label, images.Label(size.Image), a)
+				}
+			}
 		}
 	}
 	return d

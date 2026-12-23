@@ -232,7 +232,7 @@ labels:
 Aturan validasi:
 
 - Hanya label dengan prefix `sky-runner` yang diproses. Job lain diabaikan (200, tidak dicatat sebagai job).
-- Job dengan beberapa label (`runs-on: [self-hosted, sky-runner-medium]`) diterima selama tepat satu label `sky-runner*` dan sisanya hanya `self-hosted`, `linux`, `x64`. Label lain → `rejected: unsupported label`.
+- Job dengan beberapa label (`runs-on: [self-hosted, sky-runner-medium]`) diterima selama tepat satu label `sky-runner*` dan sisanya hanya `self-hosted`, `linux`, dan arsitektur image label itu (`x64` atau `arm64`). Label lain → `rejected: unsupported label`.
 - Label `sky-runner*` yang tidak ada di konfigurasi → `rejected: unknown label`.
 - Runner JIT didaftarkan dengan label itu saja. **(perlu dicek ulang)**: apakah runner JIT otomatis mendapat label default `self-hosted`, `linux`, `x64` atau hanya label yang dikirim. Ini menentukan apakah `runs-on: [self-hosted, sky-runner-medium]` tetap cocok.
 - Reload konfigurasi: kirim `SIGHUP` ke controller atau restart container. Request yang sudah `pending` memakai ukuran saat dibuat.
@@ -326,21 +326,31 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 
 ## 11. Base image (dibangun CI, tanpa Docker socket)
 
-`image/Dockerfile` dibangun oleh pipeline rilis (`.github/workflows/ci.yml`, job `base-image`, hanya untuk tag) untuk setiap tag `v*`. Tidak ada service Compose untuk ini dan control plane tidak menyimpan image. Hasilnya aset GitHub Release (`vmlinux`, `rootfs.ext4.gz`, `software-list.txt`, `SHA256SUMS`) yang diunduh langsung oleh setiap host agent, sekali per versi. Build manual untuk base image kustom:
+`image/Dockerfile` dibangun oleh pipeline rilis (`.github/workflows/ci.yml`, job `base-image`, hanya untuk tag `v*`) bila rilis untuk versi di `image/VERSION` belum ada; hasilnya menjadi rilis tersendiri `image-vX.Y.Z` (rilis `v0.4.6` dan sebelumnya masih memuatnya langsung). Tidak ada service Compose untuk ini dan control plane tidak menyimpan image. Hasilnya aset GitHub Release (nama file per image: `internal/images`) yang diunduh langsung oleh setiap host agent, sekali per versi. Build manual untuk base image kustom:
 
 ```bash
-docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
+docker buildx build -f image/Dockerfile --target artifacts --platform linux/amd64,linux/arm64 --output type=local,dest=out .
 ```
 
 | Stage | Isi |
 |---|---|
 | `guest-init` | build `sky-guest` statis |
-| `kernel` | unduh Linux 6.1.y + checksum, config Firecracker + fragment, `make vmlinux` |
+| `kernel` | unduh Linux 6.1.y + checksum, config Firecracker + fragment, `make vmlinux` (x64) atau `Image` (ARM, kompilasi silang) |
 | `rootfs` | Ubuntu 24.04 + paket + runner + `sky-guest` + hook + software-list |
 | `ext4` | `mkfs.ext4 -d` (tanpa mount, tanpa privileged), `e2fsck`, `resize2fs -M`, mode 0444 |
+| `emulator` | hanya untuk ARM: rootfs x64 kecil berisi QEMU, kernel ARM, dan `sky-guest` |
 | `artifacts` | `scratch` berisi `vmlinux`, `rootfs.ext4`, `software-list.txt` untuk diekspor |
 
-Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container yang me-mount `docker.sock`. Di host, `sky-agent` yang memasang artefak: ia memverifikasi `SHA256SUMS`, menulis ke `images/` secara atomik, dan menyimpan versi sebelumnya sebagai `*.prev` (`internal/agent/baseimage.go`). Versi yang diminta datang dari controller (`/agent/v1/base-image`, default sama dengan versi rilis controller).
+Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container yang me-mount `docker.sock`. Di host, `sky-agent` yang memasang artefak: ia memverifikasi `SHA256SUMS`, menulis ke `images/` secara atomik, dan menyimpan versi sebelumnya sebagai `*.prev` (`internal/agent/baseimage.go`). Versi yang diminta datang dari controller (default `image/VERSION` yang ditanam di controller).
+
+**Image per host.** Tiap image punya direktori sendiri (`images/linux-x64/`, `images/linux-arm64/`). Admin memilih image untuk tiap host di konsol (`hosts.images`; host baru mulai tanpa image). Tiap 15 detik agent melapor lewat `POST /agent/v1/images` dan menerima daftar pilihan itu (`internal/agent/imagekeeper.go`): yang dipilih diunduh, yang dilepas diberi berkas `.remove-at` dan dihapus satu jam kemudian. Memilihnya lagi menghapus berkas itu. Label menentukan image job (`labels.image`), dan claim hanya memberi job ke host yang dipilih untuk image itu **dan** sudah melaporkannya terpasang.
+
+| Host | `linux-x64` | `linux-arm64` |
+|---|---|---|
+| x86_64 | langsung (KVM) | emulasi |
+| aarch64 | tidak bisa | langsung (KVM) |
+
+**ARM di host x86.** Firecracker tidak bisa menjalankan guest beda arsitektur. Karena itu microVM x86 biasa dipakai sebagai pembungkus: rootfs-nya hanya berisi QEMU, yang menerjemahkan CPU ARM dan menjalankan rootfs ARM (`guest.ext4`) yang sama dengan di host ARM (`cmd/sky-guest/emulate.go`). QEMU tidak pernah berjalan di host, jadi batas isolasi job tetap KVM + jailer.
 
 ## 12. Reconciler
 
@@ -424,4 +434,4 @@ Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), 
 
 - **Debian 12** (kernel 6.1): host kernel yang **divalidasi resmi** oleh Firecracker.
 - **Ubuntu 24.04 LTS** (kernel GA 6.8): **tidak termasuk** daftar host kernel yang divalidasi Firecracker (5.10, 6.1, 6.18 menurut [kernel-policy](https://github.com/firecracker-microvm/firecracker/blob/main/docs/kernel-policy.md)). Firecracker menyebut versi lain "might work". Rencana: Ubuntu 24.04 didukung dengan status "best effort", preflight memberi WARN (bukan FAIL) untuk kernel di luar daftar.
-- x86_64 saja. arm64, runner macOS/Windows, GitLab/Gitea: non-goal v1 (`docs/limitations.md`).
+- Image Linux x64 dan ARM64. Runner macOS/iOS dan Windows, GitLab/Gitea: non-goal v1 (`docs/limitations.md`).

@@ -178,9 +178,9 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	// Repo publik dengan fork dilarang: tahan sampai admission worker mengecek run.
 	admitted := ev.RepoPrivate || t.allowFork
 	_, err = tx.Exec(ctx, `
-		INSERT INTO vm_requests (installation_id, job_id, label, vcpu, memory_mib, disk_gib, timeout_minutes, admitted)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		ev.InstallationID, ev.JobID, d.Label, d.Size.VCPU, d.Size.MemoryMiB, d.Size.DiskGiB, timeout, admitted)
+		INSERT INTO vm_requests (installation_id, job_id, label, vcpu, memory_mib, disk_gib, timeout_minutes, admitted, image)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(nullif($9, ''), 'linux-x64'))`,
+		ev.InstallationID, ev.JobID, d.Label, d.Size.VCPU, d.Size.MemoryMiB, d.Size.DiskGiB, timeout, admitted, d.Size.Image)
 	return OutQueued, "", err
 }
 
@@ -346,7 +346,7 @@ type JoinStatus struct {
 }
 
 // JoinTokenStatus: "online" berarti agent sudah mengirim heartbeat setelah
-// mendaftar (heartbeat dimulai setelah base image siap) dalam 60 detik terakhir.
+// mendaftar dalam 60 detik terakhir.
 func (s *Store) JoinTokenStatus(ctx context.Context, id string) (JoinStatus, error) {
 	h, err := hex.DecodeString(id)
 	if err != nil || len(h) != sha256.Size {
@@ -508,6 +508,8 @@ type ClaimedVM struct {
 	// AllowForkJobs diteruskan ke guest: hook job-started menolak job dari fork
 	// bila false (lapis kedua kebijakan fork, security-model §7).
 	AllowForkJobs bool `json:"allow_fork_jobs"`
+	// Image yang dijalankan VM ini (internal/images); agent lama mengabaikannya.
+	Image string `json:"image"`
 }
 
 // LeaseDuration: agent wajib melaporkan "booting" sebelum lease habis.
@@ -528,7 +530,7 @@ const (
 // dikurangi semua VM yang belum destroyed (termasuk failed/stopping, karena agent
 // baru melepas sumber dayanya saat melaporkan destroyed).
 const hostFreeSQL = `
-	SELECT h.status, h.vcpu_total,
+	SELECT CASE WHEN h.upgrade_requested_at IS NULL THEN h.status ELSE 'draining' END, h.vcpu_total,
 	       h.vcpu_total - coalesce(u.vcpu, 0) AS vcpu_free,
 	       h.memory_mib_total - coalesce(u.mem, 0) AS mem_free,
 	       h.disk_gib_total - coalesce(u.disk, 0) AS disk_free
@@ -543,7 +545,7 @@ const hostFreeSQL = `
 //   - kapasitas = yang lebih kecil antara laporan agent dan hitungan controller
 //     (total host - VM aktif), jadi host tidak pernah kelebihan beban walau agent
 //     salah hitung;
-//   - host "draining" tidak mendapat pekerjaan baru;
+//   - host "draining" atau yang menunggu upgrade tidak mendapat pekerjaan baru;
 //   - request muda ditahan untuk host lain yang lebih lengang (placementGrace);
 //   - max_parallel dan status tenant dihormati.
 //
@@ -574,14 +576,14 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 		// ponytail: FIFO global + kandidat maksimal 10 per claim -> bila tenant besar
 		// memonopoli antrean, ganti ORDER BY dengan round-robin per tenant.
 		rows, err := tx.Query(ctx, `
-			SELECT r.id, r.installation_id, r.label, r.vcpu, r.memory_mib, r.disk_gib, r.timeout_minutes,
+			SELECT r.id, r.installation_id, r.label, r.vcpu, r.memory_mib, r.disk_gib, r.timeout_minutes, r.image,
 			       r.created_at > now() - $4::interval
-			FROM vm_requests r
-			WHERE r.status = 'pending' AND r.admitted
+			FROM vm_requests r JOIN hosts h ON h.id = $5
+			WHERE r.status = 'pending' AND r.admitted AND `+canRunSQL("r.image")+`
 			  AND r.vcpu <= $1 AND r.memory_mib <= $2 AND r.disk_gib <= $3
 			ORDER BY r.created_at
 			LIMIT 10
-			FOR UPDATE SKIP LOCKED`, free.VCPU, free.MemoryMiB, free.DiskGiB, interval(placementGrace))
+			FOR UPDATE OF r SKIP LOCKED`, free.VCPU, free.MemoryMiB, free.DiskGiB, interval(placementGrace), hostID)
 		if err != nil {
 			return err
 		}
@@ -593,7 +595,7 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 		var cands []cand
 		for rows.Next() {
 			var c cand
-			if err := rows.Scan(&c.id, &c.inst, &c.vm.Label, &c.vm.VCPU, &c.vm.MemoryMiB, &c.vm.DiskGiB, &c.vm.TimeoutMinutes, &c.fresh); err != nil {
+			if err := rows.Scan(&c.id, &c.inst, &c.vm.Label, &c.vm.VCPU, &c.vm.MemoryMiB, &c.vm.DiskGiB, &c.vm.TimeoutMinutes, &c.vm.Image, &c.fresh); err != nil {
 				return err
 			}
 			cands = append(cands, c)
@@ -605,9 +607,9 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			if c.fresh {
 				var better bool
 				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (`+hostFreeSQL+`
-					WHERE h.id <> $1 AND h.status = 'active' AND h.last_heartbeat_at > now() - $2::interval) o
+					WHERE h.id <> $1 AND h.status = 'active' AND h.upgrade_requested_at IS NULL AND h.last_heartbeat_at > now() - $2::interval AND `+canRunSQL("$7::text")+`) o
 					WHERE o.vcpu_free >= $3 AND o.mem_free >= $4 AND o.disk_free >= $5 AND o.vcpu_free::float8 / o.vcpu_total > $6)`,
-					hostID, interval(liveWindow), c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB, ratio).Scan(&better); err != nil {
+					hostID, interval(liveWindow), c.vm.VCPU, c.vm.MemoryMiB, c.vm.DiskGiB, ratio, c.vm.Image).Scan(&better); err != nil {
 					return err
 				}
 				if better {
@@ -792,10 +794,10 @@ func (s *Store) SetRunnerID(ctx context.Context, vmID string, runnerID int64) er
 
 // Heartbeat memperbarui host dan mengembalikan VM yang harus dihancurkan agent:
 // VM yang controller minta berhenti, dan VM yang tidak (lagi) dikenal controller.
-// running = id VM yang masih hidup di host menurut agent.
-func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string, rep *HostInfo) ([]string, error) {
-	var destroy []string
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+// running = id VM yang masih hidup di host menurut agent. upgrade = konsol meminta agent
+// meng-upgrade dirinya; permintaan selesai begitu agent melaporkan versi lain.
+func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string, rep *HostInfo) (destroy []string, upgrade bool, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// Spesifikasi dari agent selalu mengikuti kenyataan di mesin (CPU/RAM bisa berubah);
 		// laporan tanpa angka valid hanya memperbarui heartbeat.
 		var vcpu, mem, disk int
@@ -803,14 +805,18 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		if rep != nil && rep.VCPUTotal > 0 && rep.MemoryMiBTotal > 0 && rep.DiskGiBTotal > 0 {
 			vcpu, mem, disk, info = rep.VCPUTotal, rep.MemoryMiBTotal, rep.DiskGiBTotal, cleanInfo(rep.Info)
 		}
-		if _, err := tx.Exec(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE hosts SET last_heartbeat_at = now(), agent_version = $2,
+			  upgrade_requested_at = CASE WHEN agent_version = $2 THEN upgrade_requested_at END,
+			  upgrade_error = CASE WHEN agent_version = $2 THEN upgrade_error ELSE '' END,
+			  -- Agent berganti versi: tunggu laporan image darinya; agent lama tidak pernah melapor.
+			  image_state = CASE WHEN agent_version = $2 THEN image_state END,
 			  vcpu_total = coalesce(nullif($3, 0), vcpu_total),
 			  memory_mib_total = coalesce(nullif($4, 0), memory_mib_total),
 			  disk_gib_total = coalesce(nullif($5, 0), disk_gib_total),
 			  info = coalesce($6::jsonb, info),
 			  status = CASE WHEN status = 'unhealthy' THEN 'active' ELSE status END
-			WHERE id = $1`, hostID, agentVersion, vcpu, mem, disk, nullableJSON(info)); err != nil {
+			WHERE id = $1 RETURNING upgrade_requested_at IS NOT NULL`, hostID, agentVersion, vcpu, mem, disk, nullableJSON(info)).Scan(&upgrade); err != nil {
 			return err
 		}
 		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.
@@ -838,5 +844,5 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 			hostID, running, fmt.Sprintf("%d seconds", int(LeaseDuration.Seconds())))
 		return err
 	})
-	return destroy, err
+	return destroy, upgrade, err
 }

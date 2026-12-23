@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,7 +26,15 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/vm"
 )
 
-var version = "dev"
+// Versi agent sendiri, terpisah dari control plane. Naikkan setiap kali isi agent berubah.
+//
+//go:embed VERSION
+var versionRaw string
+
+var version = strings.TrimSpace(versionRaw)
+
+//go:embed completion.bash
+var completion string
 
 const usage = `sky-agent: host agent sky-runner
 
@@ -41,6 +50,8 @@ Mengelola service (tanpa systemctl):
   sky-agent status                     kondisi service dan hubungan ke controller
   sky-agent logs [-f] [-n 100] [--since 1h]
   sky-agent stats [--json]             kapasitas, VM aktif, dan riwayat host ini
+  sky-agent upgrade [--yes]            pasang versi agent yang dibawa controller
+  sky-agent completion                 cetak autocomplete bash
   sky-agent version
 
 Konfigurasi lewat environment (lihat deploy/agent.env.example).
@@ -65,6 +76,10 @@ func main() {
 		err = stats(os.Args[2:])
 	case "unregister":
 		err = unregister(os.Args[2:])
+	case "upgrade":
+		err = upgrade(os.Args[2:])
+	case "completion":
+		fmt.Print(completion)
 	case "run":
 		err = runAgent()
 	case "version":
@@ -251,14 +266,11 @@ func runAgent() error {
 	log.Info("agent berjalan", "host", cred.HostID, "controller", cred.ControllerURL, "uplink", uplink,
 		"vcpu", total.VCPU, "memory_mib", total.MemoryMiB, "disk_gib", total.DiskGiB, "cgroup", cgParent)
 	ctrl := agent.NewHTTPClient(cred.ControllerURL, cred.HostToken)
-	// Base image diunduh agent sendiri dari rilis, sekali per versi; claim job
-	// baru dimulai setelah image siap.
-	keep := &agent.KeepBaseImage{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
-		Dir: filepath.Join(stateDir(), "images"), Interval: 10 * time.Minute, Log: log}
-	if err := keep.Ready(ctx); err != nil {
-		return err
-	}
-	go keep.Loop(ctx)
+	// Image diunduh agent sendiri dari rilis, hanya yang dipilih admin di konsol.
+	// Controller baru mengirim job untuk image yang sudah dilaporkan terpasang.
+	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
+		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log}
+	go keep.Run(ctx, 15*time.Second)
 	m := &agent.Manager{
 		Ctrl:    ctrl,
 		RT:      rt,
@@ -266,6 +278,7 @@ func runAgent() error {
 		Total:   total,
 		Version: version,
 		Probe:   probe,
+		Upgrade: selfUpgrade(cred.ControllerURL),
 		MaxVMs:  envInt("SKY_MAX_VMS", 64),
 	}
 	return m.Run(ctx)

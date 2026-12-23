@@ -4,10 +4,26 @@
 // dan versinya selalu sama dengan controller.
 package skyrunner
 
-import "embed"
+import (
+	"embed"
+	"strings"
+)
 
 //go:embed scripts/install-agent.sh scripts/preflight.sh deploy/sky-agent.service deploy/agent.env.example
 var InstallFiles embed.FS
+
+//go:embed cmd/sky-agent/VERSION
+var agentVersion string
+
+//go:embed image/VERSION
+var imageVersion string
+
+// Versi agent dan base image yang dibawa controller ini. Keduanya punya nomor sendiri
+// dan hanya naik saat isinya berubah.
+var (
+	AgentVersion = strings.TrimSpace(agentVersion)
+	ImageVersion = strings.TrimSpace(imageVersion) // sama dengan tag rilis GitHub-nya
+)
 
 // InstallNames memetakan nama di URL /install/{name} ke path di InstallFiles.
 var InstallNames = map[string]string{

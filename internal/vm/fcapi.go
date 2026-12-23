@@ -48,6 +48,9 @@ func (a *fcAPI) put(ctx context.Context, path string, body any) error {
 	return nil
 }
 
+// guestDisk hanya ada pada image yang diemulasi (images.Files): rootfs yang dijalankan emulator.
+const guestDisk = "guest.ext4"
+
 // bootConfig adalah semua yang dikirim ke Firecracker sebelum InstanceStart.
 type bootConfig struct {
 	BootArgs  string
@@ -55,16 +58,18 @@ type bootConfig struct {
 	MemoryMiB int
 	CID       uint32
 	MAC       string
+	GuestDisk bool // pasang guest.ext4 (read-only) sebagai /dev/vdc
 }
 
 // configureAndStart mengirim konfigurasi lalu InstanceStart.
 // Endpoint dan field sesuai API Firecracker (docs/api_requests); perlu dicek ulang
 // tiap upgrade versi Firecracker.
 func (a *fcAPI) configureAndStart(ctx context.Context, c bootConfig) error {
-	steps := []struct {
+	type step struct {
 		path string
 		body any
-	}{
+	}
+	steps := []step{
 		{"/machine-config", map[string]any{"vcpu_count": c.VCPU, "mem_size_mib": c.MemoryMiB, "smt": false}},
 		{"/boot-source", map[string]any{"kernel_image_path": "/vmlinux", "boot_args": c.BootArgs}},
 		// Rootfs base read-only di level hypervisor: guest tidak bisa mengubah image bersama.
@@ -72,8 +77,11 @@ func (a *fcAPI) configureAndStart(ctx context.Context, c bootConfig) error {
 		{"/drives/scratch", map[string]any{"drive_id": "scratch", "path_on_host": "/scratch.ext4", "is_root_device": false, "is_read_only": false}},
 		{"/network-interfaces/eth0", map[string]any{"iface_id": "eth0", "guest_mac": c.MAC, "host_dev_name": "tap0"}},
 		{"/vsock", map[string]any{"guest_cid": c.CID, "uds_path": "/v.sock"}},
-		{"/actions", map[string]any{"action_type": "InstanceStart"}},
 	}
+	if c.GuestDisk {
+		steps = append(steps, step{"/drives/guest", map[string]any{"drive_id": "guest", "path_on_host": "/" + guestDisk, "is_root_device": false, "is_read_only": true}})
+	}
+	steps = append(steps, step{"/actions", map[string]any{"action_type": "InstanceStart"}})
 	for _, s := range steps {
 		if err := a.put(ctx, s.path, s.body); err != nil {
 			return err

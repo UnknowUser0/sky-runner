@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Memasang, memperbarui, atau me-rollback host agent sky-runner sebagai systemd service.
-# Mesin ini butuh KVM, tetapi TIDAK butuh Docker: sky-agent diunduh dari control
-# plane (diverifikasi sha256). Base image VM diunduh sky-agent sendiri saat start,
-# dari rilis yang versinya ditentukan control plane, dan hanya sekali per versi.
+# Mesin ini (x86_64 atau aarch64) butuh KVM, tetapi TIDAK butuh Docker: sky-agent
+# diunduh dari control plane (diverifikasi sha256). Image VM diunduh sky-agent sendiri
+# setelah dipilih untuk host ini di konsol, hanya sekali per versi.
 #
 # Pemasangan baru: salin perintah dari konsol web (Host > Tambah host), bentuknya
 #   curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- \
@@ -11,15 +11,17 @@
 #   sudo ./scripts/install-agent.sh --controller https://runner.contoh.com --join srj_...
 # Upgrade agent (host sudah terdaftar; controller diambil dari pendaftaran):
 #   curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash
+# atau tombol Upgrade agent di konsol, atau: sudo sky-agent upgrade
 # Kembali ke binary sebelumnya:
 #   sudo bash install-agent.sh --rollback
 #
 # Opsi: --controller URL   alamat control plane (default: dari pendaftaran sebelumnya)
 #       --join TOKEN       join token sekali pakai (hanya untuk host baru)
-#       --name host-1      nama host (default: hostname)
+#       --name host-1      nama host (default: hostname, huruf kecil)
 #       --allow-http       izinkan controller http:// (hanya untuk uji lokal)
 set -euo pipefail
 
+ARCH=$(uname -m)     # x86_64 atau aarch64; yang lain ditolak preflight
 FC_VERSION=v1.18.0   # dipin; ganti bersama pengujian e2e (docs/operations.md)
 BIN_DIR=/usr/local/bin
 ETC_DIR=/etc/sky-runner
@@ -49,7 +51,7 @@ if [[ -n $src && -f $src ]]; then
   [[ -f $d/deploy/sky-agent.service && -f $d/scripts/preflight.sh ]] && REPO=$d
 fi
 
-JOIN=; CONTROLLER=; NAME=$(hostname); ROLLBACK=0; ALLOW_HTTP=${SKY_ALLOW_HTTP:-0}
+JOIN=; CONTROLLER=; NAME=$(hostname); NAME=${NAME,,}; ROLLBACK=0; ALLOW_HTTP=${SKY_ALLOW_HTTP:-0}
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --join) JOIN=${2:-}; shift 2 ;;
@@ -64,11 +66,38 @@ done
 
 if [[ $EUID -ne 0 ]]; then echo "Jalankan dengan sudo." >&2; exit 1; fi
 
+CHANGED=0 # 1 bila ada yang diganti; agent hanya di-restart (VM berjalan ikut mati) bila perlu
 install_bin() { # install_bin <sumber> <nama>: simpan versi lama sebagai <nama>.prev
   local src=$1 name=$2
+  if cmp -s "$src" "$BIN_DIR/$name"; then return 0; fi # sama: .prev tetap versi sebelumnya
+  CHANGED=1
   if [[ -f "$BIN_DIR/$name" ]]; then cp -p "$BIN_DIR/$name" "$BIN_DIR/$name.prev"; fi
   install -m 0755 -o root -g root "$src" "$BIN_DIR/$name.new"
   mv -f "$BIN_DIR/$name.new" "$BIN_DIR/$name"
+}
+
+# Swap 1/4 RAM supaya proses host tidak langsung dibunuh saat RAM habis. Swap yang sudah
+# diatur (aktif atau di fstab) dibiarkan. Gagal di sini tidak membatalkan pemasangan.
+# microVM tidak memakai swap ini (memory.swap.max=0): RAM tenant tidak ditulis ke disk.
+ensure_swap() {
+  local file=${SWAP_FILE:-/swapfile} fstab=${FSTAB:-/etc/fstab} mib free
+  if [[ -n $(swapon --show --noheadings) ]] || awk '$1 !~ /^#/ && $3 == "swap" {f = 1} END {exit !f}' "$fstab"; then
+    echo "  sudah diatur, tidak diubah"; return 0
+  fi
+  if [[ -e $file ]]; then echo "  $file sudah ada tetapi tidak aktif; dilewati" >&2; return 0; fi
+  mib=$(awk '/^MemTotal:/ {print int(($2 + 4095) / 4096)}' /proc/meminfo) # KiB / 1024 / 4, dibulatkan ke atas
+  free=$(df -Pm "$(dirname "$file")" | awk 'NR == 2 {print $4}')
+  if (( free < mib + 20480 )); then
+    echo "  dilewati: butuh ${mib} MiB dan sisa 20 GiB, disk bebas hanya ${free} MiB" >&2; return 0
+  fi
+  if ( umask 077; fallocate -l "${mib}M" "$file" ) && mkswap "$file" >/dev/null && swapon "$file"; then
+    # Baris baru di depan: baris terakhir fstab belum tentu diakhiri newline.
+    printf '\n%s none swap sw 0 0\n' "$file" >> "$fstab"
+    echo "  $file ${mib} MiB aktif"
+  else
+    rm -f -- "$file"
+    echo "  gagal membuat swap (filesystem mungkin tidak mendukung); pemasangan dilanjutkan tanpa swap" >&2
+  fi
 }
 
 if [[ $ROLLBACK -eq 1 ]]; then
@@ -144,8 +173,11 @@ fi
 echo "== preflight (agent)"
 bash "$REPO/scripts/preflight.sh" --role agent
 
+echo "== swap"
+ensure_swap
+
 echo "== Firecracker $FC_VERSION"
-url="https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-x86_64.tgz"
+url="https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-$ARCH.tgz"
 curl -fsSL -o "$WORK/fc.tgz" "$url"
 curl -fsSL -o "$WORK/fc.tgz.sha256.txt" "$url.sha256.txt"
 expected=$(awk '{print $1}' "$WORK/fc.tgz.sha256.txt")
@@ -156,9 +188,9 @@ if [[ -z $expected || $expected != "$actual" ]]; then
 fi
 mkdir "$WORK/fc"
 tar -xzf "$WORK/fc.tgz" -C "$WORK/fc"
-# Layout tarball: release-<ver>-x86_64/{firecracker,jailer}-<ver>-x86_64 (perlu dicek ulang tiap versi)
-fc_bin=$(find "$WORK/fc" -type f -name "firecracker-$FC_VERSION-x86_64" | head -1)
-jl_bin=$(find "$WORK/fc" -type f -name "jailer-$FC_VERSION-x86_64" | head -1)
+# Layout tarball: release-<ver>-<arch>/{firecracker,jailer}-<ver>-<arch> (perlu dicek ulang tiap versi)
+fc_bin=$(find "$WORK/fc" -type f -name "firecracker-$FC_VERSION-$ARCH" | head -1)
+jl_bin=$(find "$WORK/fc" -type f -name "jailer-$FC_VERSION-$ARCH" | head -1)
 if [[ -z $fc_bin || -z $jl_bin ]]; then echo "binary firecracker/jailer tidak ditemukan di tarball" >&2; exit 1; fi
 install_bin "$fc_bin" firecracker
 install_bin "$jl_bin" jailer
@@ -187,12 +219,21 @@ fetch() {
   return 0
 }
 
-rc=0; fetch sky-agent "$BIN_DIR/sky-agent" || rc=$?
+agent_file=sky-agent
+if [[ $ARCH == aarch64 ]]; then agent_file=sky-agent-arm64; fi
+rc=0; fetch "$agent_file" "$BIN_DIR/sky-agent" || rc=$?
 case $rc in
   0) mv -f "$BIN_DIR/sky-agent.new" "$WORK/sky-agent"; install_bin "$WORK/sky-agent" sky-agent ;;
   1) ;;
   *) exit 1 ;;
 esac
+
+# Autocomplete bash; bukan syarat agent, jadi kegagalannya tidak menghentikan pemasangan.
+comp=/usr/local/share/bash-completion/completions
+[[ -f /usr/share/bash-completion/bash_completion ]] || ! command -v apt-get >/dev/null ||
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends bash-completion ||
+  echo "autocomplete butuh paket bash-completion; pasang manual bila perlu" >&2
+{ mkdir -p "$comp" && "$BIN_DIR/sky-agent" completion > "$comp/sky-agent"; } || true
 
 echo "== konfigurasi"
 install -d -m 0750 "$ETC_DIR" "$STATE_DIR" "$STATE_DIR/images" "$STATE_DIR/jailer" "$STATE_DIR/logs"
@@ -200,7 +241,10 @@ install -d -m 0700 "$STATE_DIR/agent"
 if [[ ! -f "$ETC_DIR/agent.env" ]]; then
   install -m 0640 "$REPO/deploy/agent.env.example" "$ETC_DIR/agent.env"
 fi
-install -m 0644 "$REPO/deploy/sky-agent.service" "$UNIT"
+if ! cmp -s "$REPO/deploy/sky-agent.service" "$UNIT"; then
+  install -m 0644 "$REPO/deploy/sky-agent.service" "$UNIT"
+  CHANGED=1
+fi
 # Log konsol VM dihapus otomatis setelah 7 hari (systemd-tmpfiles-clean.timer).
 # /run/netns dibuat tiap boot supaya unit systemd (ReadWritePaths) selalu menemukannya.
 printf 'd %s/logs 0750 root root 7d\nd /run/netns 0755 root root -\n' "$STATE_DIR" > /etc/tmpfiles.d/sky-runner.conf
@@ -216,12 +260,17 @@ if [[ ! -f $CRED ]]; then
 fi
 
 systemctl enable sky-agent >/dev/null
+if [[ $CHANGED -eq 0 ]] && systemctl is-active -q sky-agent; then
+  echo "Selesai. Agent sudah versi terbaru ($("$BIN_DIR/sky-agent" version)); tidak di-restart, VM yang berjalan tidak terganggu."
+  echo "Bila baru mengubah $ETC_DIR/agent.env: sudo systemctl restart sky-agent"
+  return 0
+fi
 systemctl restart sky-agent
 sleep 2
 systemctl --no-pager --lines=5 status sky-agent || true
-echo "Selesai. Saat start pertama agent mengunduh base image VM (beberapa ratus MB sampai GB);"
-echo "job baru diambil setelah unduhan selesai. Log: journalctl -u sky-agent -f"
-echo "Status agent juga terlihat di konsol web control plane, halaman Host."
+echo "Selesai. Log: journalctl -u sky-agent -f"
+echo "Host baru: buka konsol web control plane, halaman Host, lalu pilih image yang boleh dijalankan"
+echo "di mesin ini. Agent baru mengunduh image (beberapa ratus MB sampai GB) setelah itu."
 }
 
 main "$@"
