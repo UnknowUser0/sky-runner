@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
+	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/vm"
 )
@@ -51,6 +52,8 @@ Mengelola service (tanpa systemctl):
   sky-agent status                     kondisi service dan hubungan ke controller
   sky-agent logs [-f] [-n 100] [--since 1h]
   sky-agent stats [--json]             kapasitas, VM aktif, dan riwayat host ini
+  sky-agent disk list                  disk di host ini yang bisa dipakai VM
+  sky-agent disk add /dev/sdX          format disk KOSONG dan siapkan untuk VM
   sky-agent upgrade [--yes]            pasang versi agent yang dibawa controller
   sky-agent completion                 cetak autocomplete bash
   sky-agent version
@@ -79,6 +82,8 @@ func main() {
 		err = unregister(os.Args[2:])
 	case "upgrade":
 		err = upgrade(os.Args[2:])
+	case "disk":
+		err = disk(os.Args[2:])
 	case "completion":
 		fmt.Print(completion)
 	case "run":
@@ -130,23 +135,27 @@ type credentials struct {
 func credPath() string { return filepath.Join(stateDir(), "agent", "credentials.json") }
 
 // capacity menghitung sumber daya yang boleh dipakai VM: total host dikurangi cadangan.
-func capacity() (agent.Capacity, error) {
+// DiskGiB hanya disk utama; disk lain dilaporkan terpisah.
+func capacity(disks []hoststats.Disk) (agent.Capacity, error) {
 	memMiB, err := memTotalMiB()
 	if err != nil {
 		return agent.Capacity{}, err
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(stateDir(), &st); err != nil {
-		return agent.Capacity{}, fmt.Errorf("statfs %s: %w", stateDir(), err)
-	}
-	// Disk VM dibaca sesudah statfs: VM yang baru terhapus di antaranya tidak terhitung dua kali.
-	disk := st.Bavail*uint64(st.Bsize) + scratchBytes(stateDir())
 	c := agent.Capacity{
 		VCPU:      runtime.NumCPU() - envInt("SKY_RESERVED_VCPU", 2),
 		MemoryMiB: nominalMiB(memMiB) - envInt("SKY_RESERVED_MEMORY_MIB", 2048),
-		DiskGiB:   int(disk>>30) - envInt("SKY_RESERVED_DISK_GIB", 10),
+		DiskGiB:   1, // disk utama boleh penuh asal ada disk lain yang cukup
 	}
-	if c.VCPU < 1 || c.MemoryMiB < 1024 || c.DiskGiB < 5 {
+	best := 0
+	for _, d := range disks {
+		if d.Path == "" {
+			c.DiskGiB = max(1, d.VMGiB)
+		}
+		if d.Path == "" || d.Problem == "" {
+			best = max(best, d.VMGiB)
+		}
+	}
+	if c.VCPU < 1 || c.MemoryMiB < 1024 || best < 5 {
 		return c, fmt.Errorf("kapasitas host terlalu kecil setelah cadangan: %+v", c)
 	}
 	return c, nil
@@ -217,11 +226,12 @@ func register(args []string) error {
 	if !strings.HasPrefix(*ctrl, "https://") && os.Getenv("SKY_ALLOW_HTTP") != "1" {
 		return errors.New("controller harus https:// (token host dikirim lewat koneksi ini)")
 	}
-	total, err := capacity()
+	disks := hostDisks()
+	total, err := capacity(disks)
 	if err != nil {
 		return err
 	}
-	id, tok, err := agent.NewHTTPClient(*ctrl, "").Register(context.Background(), *join, *name, total, version, sysInfo())
+	id, tok, err := agent.NewHTTPClient(*ctrl, "").Register(context.Background(), *join, *name, total, version, sysInfo(disks))
 	if err != nil {
 		return err
 	}
@@ -246,7 +256,7 @@ func runAgent() error {
 	if err := json.Unmarshal(raw, &cred); err != nil {
 		return err
 	}
-	total, err := capacity()
+	total, err := capacity(hostDisks())
 	if err != nil {
 		return err
 	}
@@ -266,6 +276,7 @@ func runAgent() error {
 	}
 	rt, err := vm.New(vm.Config{
 		StateDir:       stateDir(),
+		Mounts:         mounts,
 		FirecrackerBin: env("SKY_FIRECRACKER_BIN", "/usr/local/bin/firecracker"),
 		JailerBin:      env("SKY_JAILER_BIN", "/usr/local/bin/jailer"),
 		UIDBase:        envInt("SKY_UID_BASE", 60000),
@@ -288,7 +299,12 @@ func runAgent() error {
 	// Image diunduh agent sendiri dari rilis, hanya yang dipilih admin di konsol.
 	// Controller baru mengirim job untuk image yang sudah dilaporkan terpasang.
 	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
-		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log}
+		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log,
+		OnDisks: func(ctx context.Context, selected []string) {
+			dirs, want := prepareDisks(selected)
+			mirror.Sync(ctx, dirs, want)
+		}}
+	mirror.Log = log
 	go keep.Run(ctx, 15*time.Second)
 	go relay.Serve(ctx, ctrl.Dial, rt.Dial, log)
 	m := &agent.Manager{

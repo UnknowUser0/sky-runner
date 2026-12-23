@@ -80,7 +80,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /login/poll":
 		reply(map[string]string{"token": "izin"})
 	case "GET /sandboxes":
-		reply(map[string]any{"items": []sandbox{{ID: "sb-uji", Name: "uji", Status: "running", ExpiresAt: time.Now().Add(time.Hour)}}})
+		reply(map[string]any{"items": []sandbox{{ID: "sb-uji", Name: "uji", Status: "running", ExpiresAt: new(time.Now().Add(time.Hour))}}})
 	case "POST /sandboxes/sb-uji/ssh":
 		b, _ := os.ReadFile(s.dir + "/host_key.pub")
 		if s.badHost.Load() {

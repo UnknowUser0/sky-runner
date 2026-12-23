@@ -18,6 +18,18 @@ type HostStats struct {
 	Total        HostTotals `json:"total"`
 }
 
+// Disk adalah satu disk (filesystem) host yang bisa menampung VM, dilaporkan agent di info.
+type Disk struct {
+	Path    string `json:"path"`   // "" = disk utama agent; selain itu titik mount, sekaligus pengenalnya
+	Mount   string `json:"mount"`  // untuk ditampilkan
+	Device  string `json:"device"` // misal /dev/sdb1
+	SizeGiB int    `json:"size_gib"`
+	FreeGiB int    `json:"free_gib"`
+	VMGiB   int    `json:"vm_gib"`            // kapasitas untuk VM, sudah dikurangi cadangan
+	Ready   bool   `json:"ready"`             // image sudah tersalin
+	Problem string `json:"problem,omitempty"` // alasan disk ini tidak bisa dipakai
+}
+
 // HostVM adalah VM yang sedang hidup di host ini.
 type HostVM struct {
 	ID        string    `json:"id"`

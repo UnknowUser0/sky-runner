@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/agent"
+	"github.com/UnknowUser0/sky-runner/internal/vm"
 )
 
 // Jalur yang dibuat installer (scripts/install-agent.sh).
@@ -89,6 +90,11 @@ func unregister(args []string) error {
 		return nil
 	}
 	paths := append([]string{stateDir()}, purgePaths...)
+	for _, m := range mounts() {
+		if dir := vm.StateDirOn(stateDir(), m.Path); m.Path != "" && exists(dir) {
+			paths = append(paths, dir) // hanya folder milik agent; disknya tetap ter-mount
+		}
+	}
 	paths = append(paths, "/usr/local/bin/firecracker", "/usr/local/bin/jailer")
 	if exe, err := os.Executable(); err == nil {
 		paths = append(paths, exe) // biner sendiri; di Linux aman dihapus saat berjalan

@@ -4,7 +4,7 @@
   import { live } from '../../lib/live.js'
   import { gibs, imageName, size } from '../../lib/format.js'
   import { clock } from '../../lib/clock.svelte.js'
-  import { boxState, hoursFor, hoursLeft, left, SIZES } from '../../lib/sandbox.js'
+  import { boxState, FOREVER, hoursFor, hoursLeft, left, sizeLabel } from '../../lib/sandbox.js'
   import { confirmDialog } from '../../lib/confirm.svelte.js'
   import CopyField from '../../lib/CopyField.svelte'
   import Empty from '../../lib/Empty.svelte'
@@ -36,16 +36,16 @@
   })
   const box = $derived(id && d?.items.find((b) => b.id === id))
   const full = $derived(!!d && d.items.filter((b) => b.status !== 'stopping').length >= d.per_user)
-  const hours = $derived(f ? hoursFor(f.box ? hoursLeft(f.box, d.max_hours) : d.max_hours) : [])
+  const hours = $derived(f ? hoursFor(d.hours, f.box ? hoursLeft(f.box, d.max_hours) : d.max_hours) : [])
 
   function create() {
     ferr = ''
     const names = d.items.map((b) => b.name)
     let n = 1
     while (names.includes('coba-' + n)) n++
-    f = { name: 'coba-' + n, size: 'medium', hours: Math.min(4, d.max_hours) }
+    f = { name: 'coba-' + n, size: (d.sizes.find((s) => s.name === 'medium' && !s.off) ?? d.sizes.find((s) => !s.off) ?? d.sizes[0]).name, hours: d.hours.findLast((h) => h <= 4) ?? d.hours[0] }
   }
-  const extend = (b) => ((ferr = ''), (f = { box: b, hours: 1 }))
+  const extend = (b) => ((ferr = ''), (f = { box: b, hours: hoursFor(d.hours, hoursLeft(b, d.max_hours))[0] }))
   async function submit(e) {
     e.preventDefault()
     ferr = ''
@@ -104,7 +104,7 @@
     {#if err}<p class="error" role="alert">{err}</p>{/if}
     {#if d && !d.items.length}
       {#if d.enabled}<Empty title={tr('Belum ada sandbox')} text={tr('Siap dalam beberapa detik, lengkap dengan Docker, Git, dan sudo.')}><button class="btn main" onclick={create}><Icon name="plus" />{tr('Buat sandbox')}</button></Empty>
-      {:else}<Empty title={tr('Sandbox belum diaktifkan')} text={tr('Admin belum memberi jatah untuk sandbox. Hubungi admin Anda.')} />{/if}
+      {:else}<Empty title={tr('Sandbox belum diaktifkan')} text={tr('Sandbox belum dibuka untuk pengguna. Hubungi admin Anda.')} />{/if}
     {/if}
     {#each d?.items ?? [] as b (b.id)}
       {@const on = b.status === 'running'}
@@ -115,7 +115,7 @@
           <Status kind={boxState(b)[0]} label={boxState(b)[1]} />
         </div>
         {#if b.status !== 'stopping'}
-          <p class="time"><b>{left(b, clock.t)}</b><span class="bar" aria-hidden="true"><i style="width: {Math.max(0, Math.min(100, ((new Date(b.expires_at) - clock.t) / span) * 100))}%"></i></span></p>
+          <p class="time"><b>{left(b, clock.t)}</b>{#if b.expires_at}<span class="bar" aria-hidden="true"><i style="width: {Math.max(0, Math.min(100, ((new Date(b.expires_at) - clock.t) / span) * 100))}%"></i></span>{/if}</p>
           {#if b.ports.length}<ul>{#each b.ports as p (p.port)}<li><b>{p.port}</b> <a href={p.url} target="_blank" rel="noreferrer noopener">{p.url.replace('https://', '')}</a></li>{/each}</ul>{/if}
           <div class="acts">{#if on}<a class="btn main" href="#/sandboxes/{b.id}">{tr('Buka terminal')}</a>{/if}{@render actions(b)}</div>
         {/if}
@@ -133,16 +133,15 @@
         <label class="field">{tr('Nama')}<input class="input mono" bind:value={f.name} required pattern="[a-z0-9][a-z0-9\-]*" maxlength="32" autocomplete="off" /><span class="hint">{tr('Huruf kecil, angka, dan tanda minus.')}</span></label>
         <fieldset>
           <legend>{tr('Ukuran')}</legend>
-          {#each SIZES as [key, label] (key)}
-            {@const s = d.sizes[key]}
-            <label class="check"><input type="radio" bind:group={f.size} value={key} /><span>{label}<small>{s.vcpu} vCPU, {gibs(s.memory_mib)} RAM, {s.disk_gib} GiB disk</small></span></label>
+          {#each d.sizes as s (s.name)}
+            <label class="check"><input type="radio" bind:group={f.size} value={s.name} /><span>{sizeLabel(s.name)}<small>{s.vcpu} vCPU, {gibs(s.memory_mib)} RAM, {s.disk_gib} GiB disk{#if s.off}. {tr('Hanya admin')}{/if}</small></span></label>
           {/each}
         </fieldset>
       {/if}
       <fieldset>
         <legend>{f.box ? tr('Tambah waktu') : tr('Lama')}</legend>
-        <div class="chips">{#each hours as h (h)}<button type="button" class="chip" aria-pressed={f.hours === h} onclick={() => (f.hours = h)}>{tr('{n} jam', { n: h })}</button>{/each}</div>
-        <p class="hint" style="margin-top: 10px">{tr('Paling lama {n} jam sejak dibuat, lalu dihapus otomatis.', { n: d.max_hours })}</p>
+        <div class="chips">{#each hours as h (h)}<button type="button" class="chip" aria-pressed={f.hours === h} onclick={() => (f.hours = h)}>{tr('{n} jam', { n: h })}</button>{/each}{#if d.forever && !f.box}<button type="button" class="chip" aria-pressed={f.hours === FOREVER} onclick={() => (f.hours = FOREVER)}>{tr('Tanpa batas')}</button>{/if}</div>
+        <p class="hint" style="margin-top: 10px">{f.hours === FOREVER ? tr('Menyala sampai Anda menghapusnya, dan memakai jatah selama itu. Isinya tetap hilang bila agent atau host-nya di-restart. Upgrade agent menunggu sandbox ini dihapus.') : tr('Paling lama {n} jam sejak dibuat, lalu dihapus otomatis.', { n: d.max_hours })}</p>
       </fieldset>
       {#if ferr}<p class="error" role="alert">{ferr}</p>{/if}
       <div class="acts end"><button type="button" class="btn" onclick={() => (f = null)}>{tr('Batal')}</button><button class="btn main" disabled={busy}>{busy ? tr('Memproses…') : f.box ? tr('Perpanjang') : tr('Buat sandbox')}</button></div>

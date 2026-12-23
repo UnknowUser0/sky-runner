@@ -23,7 +23,25 @@ ls -l /dev/kvm
 
 ## Kapasitas
 
-Host menyisihkan 2 vCPU, 2 GiB RAM, dan 20 GiB disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.
+Host menyisihkan 2 vCPU, 2 GiB RAM, dan 10 GiB di tiap disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.
+
+## Lebih dari satu disk
+
+Di halaman host, bagian **Disk**, centang disk yang boleh dipakai VM. Awalnya hanya disk utama. Host butuh agent v0.7.0 atau lebih baru.
+
+- Satu VM berada utuh di satu disk, yaitu yang paling lega. Sisa dua disk tidak digabung: VM 80 GiB butuh satu disk dengan 80 GiB kosong.
+- Image disalin dulu ke disk yang baru dicentang, sekitar 2,2 GB per image. VM masuk ke sana setelah statusnya **Dipakai VM**.
+- Disk yang dilepas tidak menerima VM baru. VM di sana berjalan sampai selesai.
+- Disk harus ext4, XFS, atau btrfs, dan berukuran sedikitnya 10 GiB.
+
+Disk yang sudah di-mount muncul sendiri. Untuk disk yang masih kosong, jalankan ini di mesinnya. Perintahnya meminta konfirmasi, memformat disk, dan me-mount-nya. Disk yang sudah berisi ditolak.
+
+```bash
+sudo sky-agent disk list
+sudo sky-agent disk add /dev/sdb
+```
+
+Di WSL, disk baru sering baru muncul setelah `sudo sky-agent restart`. Restart menghentikan VM yang berjalan.
 
 ## Pemeliharaan
 

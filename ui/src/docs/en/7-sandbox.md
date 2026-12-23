@@ -8,9 +8,11 @@ A sandbox is a disposable Linux VM with a terminal in your browser. Any account 
 | Medium | 2 | 4 GiB | 20 GiB |
 | Large | 4 | 8 GiB | 40 GiB |
 
+Those are the defaults. An admin can add, change, or delete sizes, so go by the **Create sandbox** form.
+
 It has the same contents as a job VM: Ubuntu, Docker, Git, and `sudo` without a password. `systemctl` doesn't work.
 
-**Everything in a sandbox is deleted for good when its time runs out.** You can extend it, up to 24 hours after creation. Keep your work outside the sandbox, for example with `git push`.
+**Everything in a sandbox is deleted for good when its time runs out.** You can extend it, up to the limit the admin set (24 hours after creation by default). Keep your work outside the sandbox, for example with `git push`.
 
 ## Terminal
 

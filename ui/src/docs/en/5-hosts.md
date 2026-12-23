@@ -23,7 +23,25 @@ ls -l /dev/kvm
 
 ## Capacity
 
-A host keeps 2 vCPUs, 2 GiB of RAM, and 20 GiB of disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there's really enough vCPU, RAM, and disk.
+A host keeps 2 vCPUs, 2 GiB of RAM, and 10 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there's really enough vCPU, RAM, and disk.
+
+## More than one disk
+
+On the host page, under **Disks**, tick the disks VMs may use. At first that's only the main disk. The host needs agent v0.7.0 or newer.
+
+- Each VM lives entirely on one disk, the one with the most room. Free space isn't pooled: an 80 GiB VM needs a single disk with 80 GiB free.
+- Images are copied to a newly ticked disk first, about 2.2 GB per image. VMs go there once its status is **Used for VMs**.
+- A disk you untick takes no new VMs. VMs already on it run until they finish.
+- Disks must be ext4, XFS, or btrfs, and at least 10 GiB.
+
+Mounted disks show up on their own. For a disk that is still empty, run this on the machine. It asks for confirmation, formats the disk, and mounts it. Disks that already hold data are refused.
+
+```bash
+sudo sky-agent disk list
+sudo sky-agent disk add /dev/sdb
+```
+
+On WSL, a new disk often shows up only after `sudo sky-agent restart`. Restarting stops running VMs.
 
 ## Maintenance
 

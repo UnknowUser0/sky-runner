@@ -43,7 +43,7 @@ func sandboxRefusal(err error) bool {
 		return true
 	}
 	return slices.ContainsFunc([]error{store.ErrSandboxOff, store.ErrSandboxQuota, store.ErrSandboxBusy, store.ErrSandboxLimit,
-		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxTime, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
+		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxTime, store.ErrSandboxSize, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
 		func(e error) bool { return errors.Is(err, e) })
 }
 
@@ -84,13 +84,17 @@ func (c *Console) sandboxes(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	l, err := c.A.UserSandboxes(ctx, c.user(r).ID)
+	u := c.user(r)
+	admin := u.Role == "admin"
+	sizes := cfg.SizesFor(admin)
+	l, err := c.A.UserSandboxes(ctx, u.ID)
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...), "enabled": cfg.Enabled(),
-		"per_user": cfg.PerUser, "max_hours": cfg.MaxHours, "max_ports": store.MaxSandboxPorts, "sizes": store.SandboxSizes})
+	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...), "enabled": cfg.Enabled() && len(sizes) > 0,
+		"per_user": cfg.PerUser, "max_hours": cfg.MaxHours, "max_ports": store.MaxSandboxPorts,
+		"sizes": sizes, "hours": cfg.Hours, "forever": admin})
 }
 
 func (c *Console) sandboxCreate(w http.ResponseWriter, r *http.Request) {

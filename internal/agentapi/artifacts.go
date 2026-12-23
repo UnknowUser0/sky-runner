@@ -177,8 +177,14 @@ func (a *API) images(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, "laporan image", err)
 		return
 	}
+	disks, err := a.Store.HostDisks(r.Context(), hostID(r))
+	if err != nil {
+		a.storeError(w, "disk host", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		BaseImage
 		Wanted []string `json:"wanted"`
-	}{a.Base, wanted})
+		Disks  []string `json:"disks"` // disk yang harus punya salinan image itu
+	}{a.Base, wanted, disks})
 }

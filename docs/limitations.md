@@ -69,6 +69,10 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - **Log konsol VM** dibatasi 16 MiB per VM dan dihapus setelah 7 hari; output job yang sebenarnya ada di GitHub.
 - **Ubuntu 24.04 (kernel 6.8)** bukan host kernel yang divalidasi Firecracker. Debian 12 (6.1) disarankan untuk produksi.
 
+- **Satu VM tidak bisa membentang di dua disk.** Label 80 GiB tidak muat di dua disk yang masing-masing tersisa 50 GiB. Hanya ext4, XFS, dan btrfs yang dikenali; ZFS belum.
+- **`sky-agent disk add` belum punya kebalikan.** Untuk melepas disk: hapus centangnya di konsol, tunggu VM-nya selesai, lalu `umount` dan hapus barisnya dari `/etc/fstab`.
+- **Di WSL, disk yang baru di-mount bisa tidak terlihat** sampai `sudo sky-agent restart`, karena root WSL tidak meneruskan mount ke layanan.
+
 ## Risiko keamanan tersisa
 
 Ringkasan; detail di [security-model.md](security-model.md).
@@ -82,6 +86,7 @@ Ringkasan; detail di [security-model.md](security-model.md).
 
 ## Belum teruji (per tahap 7)
 
+- `sky-agent disk add` di disk fisik: pemeriksaan isinya hanya diuji lewat unit test. VM di dua disk, melepas disk, dan disk yang tercabut sudah diuji dengan microVM sungguhan.
 - Sandbox: host ARM64 dan reverse proxy sungguhan. Terminal, SSH, penerusan port, port HTTP lewat Cloudflare, Docker, jaringan, restart controller, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
 - Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
 - `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image dibangun CI rilis. Integration test (termasuk penempatan dan kapasitas antar-host di `internal/agentapi`) dijalankan di Postgres 16 secara lokal; CI memakai Postgres 18.

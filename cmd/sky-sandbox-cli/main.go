@@ -276,10 +276,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // --- sandbox -------------------------------------------------------------------------
 
 type sandbox struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Status    string     `json:"status"`
+	ExpiresAt *time.Time `json:"expires_at"` // null = tanpa batas
 }
 
 func (c *client) sandboxes(ctx context.Context) ([]sandbox, error) {
@@ -304,8 +304,12 @@ func (c *client) list(ctx context.Context) error {
 		if !ok {
 			state = "disiapkan"
 		}
-		left := max(time.Until(b.ExpiresAt), 0)
-		fmt.Fprintf(w, "%s\t%s\t%d jam %d menit\n", b.Name, state, int(left.Hours()), int(left.Minutes())%60)
+		left := "tanpa batas"
+		if b.ExpiresAt != nil {
+			t := max(time.Until(*b.ExpiresAt), 0)
+			left = fmt.Sprintf("%d jam %d menit", int(t.Hours()), int(t.Minutes())%60)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", b.Name, state, left)
 	}
 	return w.Flush()
 }

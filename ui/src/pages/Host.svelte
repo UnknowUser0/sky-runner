@@ -7,10 +7,11 @@
   import { go } from '../lib/router.svelte.js'
   import { hostState } from '../lib/state.js'
   import Head from '../lib/Head.svelte'
+  import Meter from '../lib/Meter.svelte'
   import Modal from '../lib/Modal.svelte'
   import NotFound from '../lib/NotFound.svelte'
   import Status from '../lib/Status.svelte'
-  import { tr, trh, trs } from '../lib/i18n.js'
+  import { num, tr, trh, trs } from '../lib/i18n.js'
 
   let { id, want, reload } = $props()
   const data = paged(() => '/hosts/' + encodeURIComponent(id), ['hosts', 'jobs'])
@@ -65,6 +66,19 @@
     if (x.remove_at) return ['off', tr('Dihapus pukul {remove_at}', { remove_at: hhmm(x.remove_at) })]
     return x.version ? ['off', tr('Akan dihapus')] : null
   }
+  async function pickDisk(disk, el) {
+    const on = el.checked
+    saving = true
+    const ok = await act(() => api('PUT', `/hosts/${id}/disks`, { disks: h.disks.filter((x) => (x.path === disk.path ? on : x.selected)).map((x) => x.path) }))
+    saving = false
+    if (!ok) el.checked = !on
+  }
+  function diskState(x) {
+    if (x.missing) return ['bad', tr('Tidak terpasang')]
+    if (x.problem) return [x.selected ? 'bad' : 'off', tr('Tidak bisa dipakai')]
+    if (x.selected) return x.ready ? ['ok', tr('Dipakai VM')] : ['prep', tr('Menyalin image')]
+    return x.used_gib ? ['off', tr('Menunggu VM selesai')] : null
+  }
   async function remove() {
     if (!(await confirmDialog({ title: tr('Hapus host?'), message: tr('{name} dihapus beserta riwayat VM-nya. Nama ini bisa dipakai host baru.', { name: h.name }), action: tr('Hapus host'), danger: true }))) return
     if (await act(() => api('DELETE', '/hosts/' + id))) go('/hosts')
@@ -111,6 +125,27 @@
             {#if st}<Status kind={st[0]} label={st[1]} />{/if}
           </div>
         {/each}
+      </section>
+    {/if}
+
+    {#if h.status !== 'revoked'}
+      <section>
+        <div class="sec"><h2>{tr('Disk')}</h2></div>
+        {#if h.disks?.length}
+          <p class="soft" style="margin-bottom: 12px">{tr('Pilih disk yang boleh dipakai VM. Satu VM berada utuh di satu disk, yaitu yang paling lega. VM di disk yang dilepas tetap berjalan sampai selesai.')}</p>
+          {#each h.disks as x (x.path)}
+            {@const st = diskState(x)}
+            <div class="tr fold disk">
+              <label class="check image" class:blocked={x.problem && !x.selected}>
+                <input type="checkbox" checked={x.selected} disabled={saving || (x.problem && !x.selected) || (x.selected && h.disks.filter((y) => y.selected).length < 2)} onchange={(e) => pickDisk(x, e.currentTarget)} />
+                <span>{x.mount}<small>{#if x.missing}{tr('Disk ini tidak ditemukan lagi di host. Periksa kabel atau mount-nya.')}{:else}{x.device}, {tr('{free} GiB kosong dari {size} GiB', { free: num(x.free_gib), size: num(x.size_gib) })}{x.path ? '' : ', ' + tr('disk utama')}{/if}{#if x.problem}. {trs(x.problem)}{/if}</small></span>
+              </label>
+              {#if !x.missing}<span class="use"><Meter used={x.used_gib} max={x.vm_gib} unit="GiB" /></span>{/if}
+              {#if st}<Status kind={st[0]} label={st[1]} />{/if}
+            </div>
+          {/each}
+          <p class="hint" style="margin-top: 12px">{@html trh('Disk yang sudah di-mount muncul sendiri di sini. Untuk disk yang masih kosong, jalankan di mesinnya: <code>sudo sky-agent disk add /dev/sdX</code>')}</p>
+        {:else}<p class="soft">{tr('Agent di host ini hanya mengenal satu disk. Upgrade agent untuk memakai lebih dari satu.')}</p>{/if}
       </section>
     {/if}
 
@@ -191,6 +226,8 @@
   @container (min-width: 84px) { .in { display: grid; } } /* di bawah ini teks pasti terpotong; rinciannya ada di bawah blok */
   .note :global(code) { overflow-wrap: anywhere; }
   .tr .image { flex-basis: 240px; }
+  .disk { --cols: minmax(0, 1fr) minmax(130px, 190px) 170px; }
+  .use { flex: 1 1 130px; }
   .blocked { color: var(--soft); cursor: not-allowed; }
   .check small { overflow-wrap: anywhere; }
   .detail { margin-top: 12px; }

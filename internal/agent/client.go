@@ -34,12 +34,15 @@ type Job struct {
 	TimeoutMinutes int    `json:"timeout_minutes"`
 	AllowForkJobs  bool   `json:"allow_fork_jobs"`
 	Image          string `json:"image"` // kosong dari controller lama: images.Default
+	Disk           string `json:"disk"`  // kosong = disk utama
 }
 
 // Report adalah kondisi mesin yang dikirim di setiap heartbeat: kapasitas VM
 // (sudah dikurangi cadangan host) dan detail mesin sebagai JSON bebas.
 type Report struct {
 	Total Capacity
+	// Disks: kapasitas VM tiap disk (kunci: Job.Disk). Total.DiskGiB adalah disk utama.
+	Disks map[string]int
 	Info  json.RawMessage
 }
 

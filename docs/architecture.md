@@ -306,6 +306,8 @@ Firecracker hanya menerima block device berbasis file raw. Pilihan v1:
 
 Kenapa bukan reflink atau device-mapper snapshot: keduanya bergantung pada filesystem host (XFS/btrfs) atau butuh `dm` + loop device di host. Overlay di dalam guest bekerja di ext4 biasa dan data base image tidak bisa diubah oleh guest karena block device-nya read-only di level hypervisor.
 
+**Beberapa disk per host** (agent v0.7.0, migrasi 0016). Agent melaporkan filesystem yang ter-mount; admin memilih yang boleh dipakai. Tiap VM berada utuh di satu disk karena rootfs-nya hard link, jadi image disalin ke `<titik mount>/sky-runner-vms/images` di tiap disk terpilih. Controller yang memilih disk (paling lega) di bawah kunci baris host dan mencatatnya di `vms.disk` atau `sandboxes.disk`; yang dibandingkan adalah sisa per disk, bukan jumlahnya. Agent lama tidak melaporkan disk dan tetap dihitung seperti satu disk.
+
 ### 10.3 Jaringan
 
 Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nftables `inet sky_runner` milik agent (tidak menyentuh aturan lain):
@@ -333,6 +335,7 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 VM milik pengguna, bukan job. Datanya di tabel `sandboxes` (migrasi 0015); view `machines` menggabungkannya dengan `vms`, sehingga semua hitungan kapasitas memakai angka yang sama.
 
 - **Jatah**: batas vCPU, RAM, dan disk untuk semua sandbox bersama-sama (0 = mati). Ini batas atas, bukan cadangan: penempatan job tidak melihatnya. Sandbox ditempatkan langsung saat dibuat atau ditolak; tidak ada antrean.
+- **Ukuran dan durasi**: disimpan bersama jatah di setelan `sandbox`; ukuran yang tidak pernah diubah memakai bawaan di `internal/store/sandbox.go`. Ukuran nonaktif dan sandbox tanpa batas waktu (`expires_at` NULL, migrasi 0017) hanya untuk admin; perannya dibaca dari database saat sandbox dibuat.
 - **Syarat host**: agent v0.6.0 dan base image v0.6.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
 - **Jalur**: agent membuka WebSocket perintah ke `/agent/v1/control`. Saat pengguna membuka terminal, controller meminta agent membuka satu WebSocket lagi (`/agent/v1/sessions/{id}`) dan menyambungkannya ke port vsock di VM: 7001 terminal, 7002 kendali, 7022 SSH (`internal/relay`). Host tetap tanpa port masuk.
 - **Di dalam VM**: boot arg `sky.sandbox=1` membuat `sky-guest` menjalankan shell yang bertahan antar-koneksi, `sshd` lewat vsock, dan `cloudflared` untuk tiap port yang dibagikan, alih-alih runner.
