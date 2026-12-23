@@ -1,4 +1,4 @@
-// API palsu untuk `bun run dev:mock`: mengisi UI dengan data armada contoh tanpa
+// API palsu untuk `bun run dev`: mengisi UI dengan data armada contoh tanpa
 // controller/Postgres. Hanya dipakai saat pengembangan, tidak ikut build produksi.
 const min = (n) => new Date(Date.now() - n * 60_000).toISOString()
 const sec = (n) => new Date(Date.now() - n * 1000).toISOString()
@@ -117,7 +117,8 @@ export function mockApi(opts = {}) {
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
         if (p === '/login') { authed = true; return send(res, 200, { ok: true }) }
-        if (p === '/logout') { authed = false; return send(res, 200, { ok: true }) }
+        if (p === '/logout') { authed = opts.initial !== 'login'; // Keluar tidak mengunci tampilan; halaman masuk ada di MOCK=login
+          return send(res, 200, { ok: true }) }
         if (!authed) return send(res, 401, { error: 'belum masuk' })
         if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat' }, installations: opts.initial === 'baru' ? [] : tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode, repo_count: t.login === 'budi-dev' ? myRepos.filter((r) => r.selected).length : t.repo_count })), app_ready: true, hosts_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
         if (p === '/me/labels') return send(res, 200, labelRows.filter((l) => l.enabled))

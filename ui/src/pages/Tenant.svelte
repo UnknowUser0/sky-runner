@@ -1,7 +1,7 @@
 <script>
   import { live } from '../lib/live.js'
   import { get, api } from '../lib/api.js'
-  import { LIMITS, showLimit } from '../lib/limits.js'
+  import { LIMITS, fromUnit, showLimit, toUnit } from '../lib/limits.js'
   import Head from '../lib/Head.svelte'
   import Meter from '../lib/Meter.svelte'
   import NotFound from '../lib/NotFound.svelte'
@@ -47,7 +47,7 @@
     busy = true
     try {
       await api('PATCH', '/tenants/' + form.id, {
-        limits: Object.fromEntries(LIMITS.map(([k]) => [k, { mode: form.modes[k].mode, value: Number(form.modes[k].value) || 0 }])),
+        limits: Object.fromEntries(LIMITS.map(([k]) => [k, { mode: form.modes[k].mode, value: Math.round(Number(form.modes[k].value) || 0) }])),
         allow_fork_jobs: !!form.fork, suspended: !!form.suspended,
       })
       saved = true
@@ -79,11 +79,11 @@
       <section>
         <div class="sec" style="margin-bottom: 6px"><h2>Limit</h2></div>
         <p class="soft" style="margin-bottom: 16px">Ikuti global memakai nilai di halaman <a href="#/limits">Limit</a>. Matikan berarti tanpa batas untuk tenant ini.</p>
-        {#each LIMITS as [key, label, unit]}
+        {#each LIMITS as [key, label, unit, , div]}
           <div class="tr fold" style="--cols: minmax(200px, 1fr) 190px 140px 60px">
-            <span class="full"><b>{label}</b><small>Berlaku: {showLimit(t.limits[key], unit)}</small></span>
+            <span class="full"><b>{label}</b><small>Berlaku: {showLimit(t.limits[key], unit, div)}</small></span>
             <span style="flex: 1 1 140px"><Select bind:value={form.modes[key].mode} label="Mode {label}" options={MODES} /></span>
-            <span style="flex: 0 1 110px"><input class="input" type="number" min="1" bind:value={form.modes[key].value} disabled={form.modes[key].mode !== 'custom'} required={form.modes[key].mode === 'custom'} aria-label="{label} ({unit})" /></span>
+            <span style="flex: 0 1 110px"><input class="input" type="number" min={div ? 0.5 : 1} step={div ? 'any' : 1} bind:value={() => toUnit(form.modes[key].value, div), (v) => (form.modes[key].value = fromUnit(v, div))} disabled={form.modes[key].mode !== 'custom'} required={form.modes[key].mode === 'custom'} aria-label="{label} ({unit})" /></span>
             <span class="soft">{unit}</span>
           </div>
         {/each}

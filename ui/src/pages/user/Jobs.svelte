@@ -9,6 +9,7 @@
   import Icon from '../../lib/Icon.svelte'
   import Select from '../../lib/Select.svelte'
   import Status from '../../lib/Status.svelte'
+  import { flow } from '../../lib/motion.js'
 
   let d = $state(null)
   let err = $state('')
@@ -46,7 +47,7 @@
         </div>
         <div class="repo"><Select value={repo} label="Repo" onchange={(v) => go('/jobs', { status, repo: v })} options={[{ value: '', label: 'Semua repo' }, ...d.repos.map((r) => ({ value: r, label: r }))]} /></div>
       </div>
-      <div style="--cols: minmax(190px, 1fr) 180px 170px 110px 110px">
+      <div use:flow style="--cols: minmax(190px, 1fr) 180px 170px 110px 110px">
         <div class="tr th"><span>Job</span><span>Label</span><span>Status</span><span>Durasi</span><span>Masuk</span></div>
         {#each d.jobs as j (j.id)}
           {@const [kind, label] = jobState(j)}

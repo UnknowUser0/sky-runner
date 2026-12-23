@@ -72,7 +72,9 @@
 {/if}
 
 <script module>
-  const show = (el) => (el.showModal(), el.querySelector('input').focus())
+  import { animate } from 'motion'
+  import { spring } from './motion.js'
+  const show = (el) => (el.showModal(), el.querySelector('input').focus(), void animate(el, { opacity: [0, 1], y: [-20, 0] }, spring))
 </script>
 
 <style>

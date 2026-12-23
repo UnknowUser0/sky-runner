@@ -8,6 +8,7 @@
   import Icon from '../lib/Icon.svelte'
   import Meter from '../lib/Meter.svelte'
   import Select from '../lib/Select.svelte'
+  import { flow } from '../lib/motion.js'
   import Weather from '../lib/Weather.svelte'
 
   let { fleet, reload } = $props()
@@ -40,7 +41,7 @@
         <input class="input" style="width: 260px; max-width: 100%" type="search" bind:value={q} placeholder="Cari host" aria-label="Cari host" />
         <div style="width: 220px"><Select bind:value={sort} label="Urutkan" options={[{ value: 'name', label: 'Urut nama' }, { value: 'load', label: 'Urut beban' }, { value: 'beat', label: 'Urut kabar terakhir' }]} /></div>
       </div>
-      <div style="--cols: 56px minmax(120px, 170px) minmax(150px, 1fr) 60px 130px 120px">
+      <div use:flow style="--cols: 56px minmax(120px, 170px) minmax(150px, 1fr) 60px 130px 120px">
         <div class="tr th"><span></span><span>Nama</span><span>Beban</span><span>VM</span><span>RAM</span><span>Kabar terakhir</span></div>
         {#each shown as h (h.id)}
           {@const w = hostWeather(h)}

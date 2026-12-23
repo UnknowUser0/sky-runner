@@ -6,6 +6,7 @@
   import Empty from '../lib/Empty.svelte'
   import Head from '../lib/Head.svelte'
   import Status from '../lib/Status.svelte'
+  import { flow } from '../lib/motion.js'
 
   let jobs = $state(null)
   let err = $state('')
@@ -43,7 +44,7 @@
       <div class="chips" role="group" aria-label="Filter status" style="margin-bottom: 22px">
         {#each filters as [key, label, kind]}<a class="chip" href={href('/jobs', { status: key, q: text })} aria-current={status === key ? 'true' : undefined}>{label} {count(kind)}</a>{/each}
       </div>
-      <div style="--cols: minmax(200px, 1fr) 180px 120px 110px 110px">
+      <div use:flow style="--cols: minmax(200px, 1fr) 180px 120px 110px 110px">
         <div class="tr th"><span>Job</span><span>Status</span><span>Host</span><span>Durasi</span><span>Masuk</span></div>
         {#each shown as j (j.id)}
           {@const [kind, label] = jobState(j)}
