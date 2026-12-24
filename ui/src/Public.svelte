@@ -34,7 +34,7 @@
 <main bind:this={main}>
   {#if page === 'capacity'}<Capacity authed={st.authenticated} />{:else if page === 'docs'}<Docs />{:else}<Runners authed={st.authenticated} />{/if}
 </main>
-<footer><a href={'https://unknowuser0.github.io/sky-runner/' + (lang === 'id' ? 'id/' : '')}>{tr('Tentang sky-runner')}</a></footer>
+<footer><span>{tr('© 2026 kontributor sky-runner. Lisensi Apache-2.0.')}</span><a href={'https://unknowuser0.github.io/sky-runner/' + (lang === 'id' ? 'id/' : '')}>{tr('Tentang sky-runner')}</a></footer>
 
 <style>
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 72px; padding: 12px max(40px, calc((100vw - 1440px) / 2)); }
@@ -44,7 +44,7 @@
   nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
   nav a[aria-current] { font-weight: 800; text-decoration: none; }
   main { container: main / inline-size; }
-  footer { padding: 12px max(40px, calc((100vw - 1440px) / 2)) 28px; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 32px; padding: 12px max(40px, calc((100vw - 1440px) / 2)) 28px; }
   footer a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
   @media (max-width: 880px) {
     footer { padding-inline: 20px; }

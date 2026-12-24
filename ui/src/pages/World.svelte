@@ -9,7 +9,8 @@
   import { num, tr } from '../lib/i18n.js'
   let { c, err, title, summary, stateOf, onnumbers, onfail } = $props()
   let el, world = $state.raw(null)
-  let near = $state(''), rack = $state(-1), picked = $state(-1), mode = $state(''), walked = $state(false)
+  let near = $state(''), rack = $state(-1), picked = $state(-1), mode = $state(''), locked = $state(false), walked = $state(false)
+  const mouse = matchMedia('(pointer: fine)').matches
   const above = $derived(mode === 'above')
   const list = $derived(rack < 0 ? [] : c.servers.slice(rack * PER_RACK, (rack + 1) * PER_RACK).map((s, i) => ({ ...s, i: rack * PER_RACK + i })))
   const vm = (n) => tr('{n} VM', { n })
@@ -23,7 +24,9 @@
       : tr('{name} menjalankan {vm}. Terpakai {used} dari {cpu} vCPU dan {mem} dari {ram} GiB RAM.', { name: name(picked), vm: vm(s.vms), used: num(s.used_vcpu), cpu: num(s.vcpu), mem: num(Math.round(s.used_memory_mib / 1024)), ram: num(Math.round(s.memory_mib / 1024)) })
     if (near === 'screen') return tr('Ini ruang monitoring. Tiap petak di layar adalah satu server, dan batangnya menunjukkan CPU yang terpakai.')
     if (rack >= 0) return list.length ? tr('Ini rak {n}. Pilih satu server untuk melihat isinya.', { n: rack + 1 }) : tr('Rak ini masih kosong. Server muncul di sini begitu ada host yang mendaftar.')
-    if (mode === 'pov') return tr('Sekarang kamu melihat dari mata saya. Geser untuk menoleh, klik untuk berjalan, dan scroll mundur untuk keluar.')
+    if (mode === 'pov') return locked ? tr('Sekarang kamu melihat dari mata saya. Arahkan bidikan ke sebuah server, lalu klik untuk memeriksanya.')
+      : mouse ? tr('Sekarang kamu melihat dari mata saya. Klik ruangannya untuk mengendalikan pandangan dengan mouse.')
+      : tr('Sekarang kamu melihat dari mata saya. Geser untuk menoleh dan ketuk untuk berjalan. Tekan POV lagi untuk keluar.')
     return walked ? tr('Dekati sebuah rak, dan saya ceritakan isinya.') : tr('Halo, saya Kubus. Klik atau ketuk lantai untuk berjalan, dan geser untuk melihat sekeliling. Scroll maju atau tekan POV untuk melihat dari mata saya.')
   })
 
@@ -37,6 +40,7 @@
           calm,
           onlost: onfail,
           onview: (m) => (mode = m),
+          onlock: (on) => (locked = on),
           onnear(place, at, pick) {
             if (pick !== undefined) picked = pick
             if (place !== near && near) walked = true
@@ -57,10 +61,10 @@
     if (world) untrack(() => world.update(servers, info, dark))
   })
   function key(e, on) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target !== el) return
+    if (e.target !== el || (on && (e.ctrlKey || e.metaKey || e.altKey))) return
     if (world?.key(e.code, on)) {
       e.preventDefault()
-      walked = true
+      if (!e.code.startsWith('Shift')) walked = true
     }
   }
 </script>
@@ -80,6 +84,10 @@
     <button type="button" class="btn sm" aria-pressed={above} onclick={() => world?.look(above ? '' : 'above')}>{tr('Lihat dari atas')}</button>
     <button type="button" class="btn sm" onclick={onnumbers}>{tr('Tampilan angka')}</button>
   </div>
+  {#if mode === 'pov' && mouse}
+    {#if locked}<i class="cross" aria-hidden="true"></i>{/if}
+    <p class="keys"><span><kbd>WASD</kbd> {tr('jalan')}</span><span><kbd>Shift</kbd> {tr('lari')}</span><span><kbd>{tr('Spasi')}</kbd> {tr('lompat')}</span><span><kbd>Esc</kbd> {tr('lepas mouse')}</span><span><kbd>Scroll</kbd> {tr('keluar')}</span></p>
+  {/if}
   <div class="guide">
     <p aria-live="polite">{say}</p>
     {#if list.length && !above}
@@ -113,7 +121,13 @@
   li button:hover { background: var(--fill); }
   li button[aria-pressed='true'] { background: var(--fill); box-shadow: inset 4px 0 0 var(--ink); }
   li button > span { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  i { flex: none; width: 14px; height: 14px; border: 2px solid var(--ink); }
+  .keys { position: absolute; right: var(--pad); bottom: 24px; display: flex; flex-wrap: wrap; gap: 6px 18px; max-width: calc(100cqw - 2 * var(--pad) - 420px); padding: 10px 14px; background: var(--bg); border: 2px solid var(--ink); }
+  .keys span { white-space: nowrap; }
+  kbd { display: inline-block; padding: 1px 7px; border: 2px solid var(--ink); font: inherit; font-weight: 800; }
+  .cross { position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; translate: -50% -50%; border: 0; pointer-events: none; }
+  .cross::before, .cross::after { content: ''; position: absolute; inset: 9.5px 0; background: #fff; box-shadow: 0 0 0 1px #000; }
+  .cross::after { inset: 0 9.5px; clip-path: polygon(-1px -1px, calc(100% + 1px) -1px, calc(100% + 1px) 9px, -1px 9px, -1px 13px, calc(100% + 1px) 13px, calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px)); }
+  li i { flex: none; width: 14px; height: 14px; border: 2px solid var(--ink); }
   i.running { background: #8be04e; }
   i.idle { background: #ffc61a; border-radius: 50%; }
   i.down { background: #ff5a3c; transform: rotate(45deg) scale(0.86); }
@@ -124,6 +138,7 @@
     .top p { margin-top: 4px; font-size: 16px; }
     .tools { top: auto; bottom: 12px; left: 12px; right: 12px; max-width: none; flex-wrap: nowrap; }
     .tools .btn { flex: 1 1 auto; padding: 0 6px; font-size: 15px; white-space: normal; line-height: 1.1; }
+    .keys { display: none; }
     .guide { left: 12px; bottom: 68px; width: calc(100cqw - 24px); padding: 10px 12px; }
     .guide p { font-size: 16px; }
     .vm { position: absolute; clip-path: inset(50%); }

@@ -21,16 +21,16 @@ const EYE = 1.55 // tinggi mata di tampilan POV
 const FONT = '"Albert Sans Variable", sans-serif'
 const SPEED = 5.2
 
-export function createWorld(el, { calm, onnear, onview, onlost }) {
+export function createWorld(el, { calm, onnear, onview, onlock, onlost }) {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
   const canvas = renderer.domElement
   el.append(canvas)
   const camera = new PerspectiveCamera(50, 1, 0.1, 300)
   const scene = new Scene()
   let p, room, roof, floor, servers = [], leds, bars, bodies, panels = [], screenInfo, dark = false
-  const me = { x: 0, z: 0, face: 0, way: [], done: null, moving: false, still: 0, hop: 0 }
+  const me = { x: 0, z: 0, face: 0, way: [], done: null, moving: false, still: 0, hop: 0, y: 0, vy: 0, sway: 0, stride: 0 }
   // mode: '' di belakang Kubus, 'pov' dari matanya, 'above' seluruh ruangan. want: arah yang dituju saat menoleh sendiri.
-  const view = { yaw: 0, pitch: 0.24, tilt: 0.04, dist: 6.4, mode: '', want: null, snap: true }
+  const view = { yaw: 0, pitch: 0.24, tilt: 0.04, dist: 6.4, mode: '', want: null, snap: true, held: false }
   const keys = new Set()
   let picked = -1, near = ''
 
@@ -363,8 +363,11 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
       eye.set(0, far * 0.92 + 4, far * 0.42 + 1)
       aim.set(0, 0, -p.side * 0.05)
     } else if (pov) {
-      eye.set(me.x, EYE, me.z)
-      aim.set(me.x - Math.sin(view.yaw) * Math.cos(view.tilt) * 4, EYE - Math.sin(view.tilt) * 4, me.z - Math.cos(view.yaw) * Math.cos(view.tilt) * 4)
+      // Kepala naik turun sedikit mengikuti langkah.
+      me.sway += ((me.moving && !me.y && !calm() ? 1 : 0) - me.sway) * Math.min(1, dt * 8)
+      const y = EYE + me.y + Math.sin(me.stride * 2.4) * 0.035 * me.sway
+      eye.set(me.x, y, me.z)
+      aim.set(me.x - Math.sin(view.yaw) * Math.cos(view.tilt) * 4, y - Math.sin(view.tilt) * 4, me.z - Math.cos(view.yaw) * Math.cos(view.tilt) * 4)
     } else if (watching()) {
       // Di depan layar: kamera setinggi layar dan ikut bergeser sepanjang layar bersama Kubus.
       const z = Math.min(p.wall - 0.3, Math.max(7.5 - half, me.z + 4.4)), sees = tan * camera.aspect
@@ -378,9 +381,10 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
       eye.set(me.x + Math.sin(view.yaw) * Math.cos(pitch) * dist, 1.15 + Math.sin(pitch) * dist, me.z + Math.cos(view.yaw) * Math.cos(pitch) * dist)
       aim.set(me.x, tall ? 1.15 : 1.5, me.z)
     }
-    // Di dalam POV kamera menempel; saat berpindah tampilan ia meluncur.
+    // Saat berpindah tampilan kamera meluncur; setelah sampai di POV ia menempel, supaya mouse terasa langsung.
     const gap = camera.position.distanceTo(eye)
-    const k = view.snap || calm() ? 1 : 1 - Math.exp(-dt * (pov && gap < 0.6 ? 22 : 6))
+    if (pov && gap < 0.03) view.held = true
+    const k = view.snap || view.held || calm() ? 1 : 1 - Math.exp(-dt * (pov ? 10 : 6))
     view.snap = false
     const moved = gap > 0.004 || lookAt.distanceTo(aim) > 0.004 || Math.abs(camera.fov - fov) > 0.05
     camera.position.lerp(eye, k)
@@ -398,7 +402,10 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
     if (view.mode === mode) return
     if (mode === 'pov') view.tilt = 0.04
     if (view.mode === 'pov') me.face = view.yaw + Math.PI
+    view.held = false
+    ;(me.y = 0), (me.vy = 0)
     view.mode = mode
+    if (mode !== 'pov' && document.pointerLockElement === canvas) document.exitPointerLock()
     onview(mode)
   }
   const lookAt = new Vector3()
@@ -406,9 +413,18 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
   const DIR = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] }
   function walk(dt) {
     let dx = 0, dz = 0, speed = SPEED
-    for (const k of keys) (dx += DIR[k][0], dz += DIR[k][1])
+    const pov = view.mode === 'pov', turning = pov ? keys.has('ArrowLeft') - keys.has('ArrowRight') : 0
+    if (turning) ((view.want = null), (view.yaw += turning * dt * 2)) // tanpa mouse: panah kiri dan kanan menoleh
+    for (const k of keys) if (DIR[k] && !(pov && (k === 'ArrowLeft' || k === 'ArrowRight'))) (dx += DIR[k][0], dz += DIR[k][1])
+    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= 1.8
+    if (pov && !me.y && keys.has('Space')) me.vy = 4.4
+    if (me.vy || me.y) {
+      me.y = Math.max(0, me.y + me.vy * dt)
+      me.vy = me.y ? me.vy - 13 * dt : 0
+    }
     if (dx || dz) {
       stopWay()
+      view.want = null
       const l = Math.hypot(dx, dz), yaw = watching() ? 0 : view.yaw, c = Math.cos(yaw), s = Math.sin(yaw)
       ;[dx, dz] = [(dx * c + dz * s) / l, (dz * c - dx * s) / l]
     } else if (me.way.length) {
@@ -428,6 +444,7 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
     if (auto || !blocked(p, x, me.z)) me.x = x // sepanjang rak ia bergeser, tidak tersangkut
     if (auto || !blocked(p, me.x, z)) me.z = z
     me.face = Math.atan2(dx, dz)
+    me.stride += speed * dt
     if (auto && view.mode === 'pov') view.want = me.face + Math.PI // berjalan sendiri: mata mengikuti arah jalan
     return true
   }
@@ -531,7 +548,31 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
   let drag = null
   const ray = new Raycaster(), ground = new Plane(new Vector3(0, 1, 0), 0), hit = new Vector3()
   const down = (e) => { if (e.isPrimary && e.button === 0) drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch, tilt: view.tilt, far: false } }
+  const locked = () => document.pointerLockElement === canvas
+  // Seperti game FPS: kursor terkunci di tengah dan mouse langsung menoleh. Browser boleh menolak; saat itu
+  // geser dan klik tetap bekerja seperti di layar sentuh.
+  const lock = (refused) => {
+    el.focus({ preventScroll: true })
+    try {
+      canvas.requestPointerLock()?.catch?.(() => refused?.())
+    } catch {
+      refused?.()
+    }
+  }
+  const lockChange = () => {
+    drag = null
+    keys.clear()
+    onlock(locked())
+  }
+  document.addEventListener('pointerlockchange', lockChange)
   const move = (e) => {
+    if (locked()) {
+      if (view.mode !== 'pov') return
+      view.want = null
+      view.yaw -= Math.max(-200, Math.min(200, e.movementX)) * 0.0022
+      view.tilt = Math.max(-1.45, Math.min(1.45, view.tilt + Math.max(-200, Math.min(200, e.movementY)) * 0.0022))
+      return
+    }
     if (!drag || !e.isPrimary) return
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y
     if (!drag.far && Math.hypot(dx, dy) < 7) return
@@ -548,7 +589,24 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
   const up = (e) => {
     const was = drag
     drag = null
-    if (!was || was.far || e.type === 'pointercancel') return
+    if (!was || e.type === 'pointercancel') return
+    if (locked()) { // klik memeriksa server di bidikan, tanpa memindahkan pemain
+      ray.setFromCamera(new Vector2(), camera)
+      const aimed = servers.length && ray.intersectObject(bodies)[0]
+      if (aimed) inspect(aimed.instanceId, Math.floor(aimed.instanceId / PER_RACK))
+      return
+    }
+    if (was.far) return
+    if (view.mode === 'pov' && e.pointerType === 'mouse') lock(() => tap(e))
+    else tap(e)
+  }
+  function inspect(i, rack) {
+    picked = i
+    status()
+    dirty = true
+    onnear(near, rack, i)
+  }
+  const tap = (e) => {
     const r = canvas.getBoundingClientRect()
     ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera)
     const s = servers.length && ray.intersectObject(bodies)[0]
@@ -604,31 +662,31 @@ export function createWorld(el, { calm, onnear, onview, onlost }) {
       dirty = true
     },
     key(code, on) {
-      if (!DIR[code]) return false
+      if (!DIR[code] && !/^Shift/.test(code) && !(code === 'Space' && view.mode === 'pov')) return false
       if (on) {
         keys.add(code)
-        if (view.mode === 'above') setMode('')
+        if (view.mode === 'above' && DIR[code]) setMode('')
       }
       else keys.delete(code)
       return true
     },
     release: () => keys.clear(),
     show(i) {
-      picked = i
-      status()
-      dirty = true
       toRack(Math.floor(i / PER_RACK))
-      onnear(near, near.startsWith('rack:') ? +near.slice(5) : -1, i)
+      inspect(i, near.startsWith('rack:') ? +near.slice(5) : -1)
     },
     toScreen: () => goto(view.mode === 'pov' ? p.watch : p.screen, () => ((me.face = Math.PI), (view.want = 0), (view.tilt = -0.28))),
     // '' | 'pov' | 'above'
     look(mode) {
       if (mode === '' && view.dist < NEAR) view.dist = 6.4
       setMode(mode)
+      if (mode === 'pov' && matchMedia('(pointer: fine)').matches) lock()
       if (watching()) goto({ x: me.x, z: p.screen.z }) // minggir ke dekat layar supaya ia terlihat
     },
     destroy() {
       run(false)
+      if (locked()) document.exitPointerLock()
+      document.removeEventListener('pointerlockchange', lockChange)
       io.disconnect()
       ro.disconnect()
       document.removeEventListener('visibilitychange', wakeUp)
