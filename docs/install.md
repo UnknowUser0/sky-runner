@@ -173,7 +173,7 @@ Menutup pendaftaran tidak menghapus akun yang sudah dibuat; nonaktifkan akunnya 
 
 Alamat utama (`/`) adalah halaman publik. Halaman masuk dan dashboard ada di `/dashboard`; tautan lama seperti `/#/jobs/…` dan undangan yang sudah terkirim dialihkan ke sana.
 
-- **Kapasitas** (`/#/capacity`, tanpa masuk): gabungan vCPU, RAM, dan disk semua host yang sedang menerima job, tanpa nama atau jumlah host.
+- **Kapasitas** (`/#/capacity`, tanpa masuk): datacenter 3D yang bisa dijelajahi. Tiap host tampil sebagai satu server 2U di dalam rak, dengan keadaannya (running, idle, atau mati), jumlah VM, serta pemakaian CPU dan RAM-nya. Jumlah host terlihat, tetapi nama, alamat, dan ID-nya tidak pernah dikirim. Angka gabungan vCPU, RAM, dan disk ada di `/#/capacity?view=angka`, yang juga tampil otomatis bila browser tidak mendukung WebGL.
 - **Runner aktif** (halaman utama `/`, tanpa masuk): semua runner yang sedang hidup, termasuk nama repo publik, workflow, dan job-nya. Untuk repo privat hanya nama akun GitHub pemilik, status, dan lamanya.
 - **Log job** (wajib masuk): repo publik untuk semua pengguna; repo privat hanya untuk pemiliknya, atau anggota organisasi yang punya akses ke repo itu di GitHub. Admin konsol tidak dikecualikan. GitHub baru memberi isi log setelah job selesai; sebelum itu hanya langkahnya yang tampil.
 

@@ -150,7 +150,10 @@ func TestRunnersCapacityAndLogs(t *testing.T) {
 		}
 	}
 	cap := raw(anon, "/api/v1/capacity")
-	if cap != `{"total":{"vcpu":12,"memory_mib":24576,"disk_gib":150},"used":{"vcpu":4,"memory_mib":8192,"disk_gib":40},"running":2,"queued":0}` {
+	if cap != `{"total":{"vcpu":12,"memory_mib":24576,"disk_gib":150},"used":{"vcpu":4,"memory_mib":8192,"disk_gib":40},"running":2,"queued":0,"servers":[`+
+		`{"status":"running","vms":1,"vcpu":8,"used_vcpu":2,"memory_mib":16384,"used_memory_mib":4096},`+
+		`{"status":"running","vms":1,"vcpu":4,"used_vcpu":2,"memory_mib":8192,"used_memory_mib":4096},`+
+		`{"status":"down","vms":0,"vcpu":64,"used_vcpu":0,"memory_mib":65536,"used_memory_mib":0}]}` {
 		t.Fatalf("kapasitas = %s", cap)
 	}
 	for _, c := range []struct {

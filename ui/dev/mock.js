@@ -141,6 +141,8 @@ const more = {
   repos: Array.from({ length: 640 }, (_, i) => ({ full_name: `budi-dev/layanan-${String(i + 1).padStart(3, '0')}`, private: i % 3 === 0, selected: i % 40 === 0 })),
 }
 const manyCapacity = { total: { vcpu: 6144, memory_mib: 25165824, disk_gib: 491520 }, used: { vcpu: 4212, memory_mib: 17252352, disk_gib: 84240 }, running: 1000, queued: 1284 }
+// Keadaan tiap server untuk halaman publik, tanpa nama.
+const publicServers = (l) => l.map((h) => ({ status: h.status === 'unhealthy' ? 'down' : h.active_vms ? 'running' : 'idle', vms: h.active_vms, vcpu: h.vcpu, used_vcpu: h.used_vcpu, memory_mib: h.memory_mib, used_memory_mib: h.used_memory_mib }))
 const logOf = (j) => {
   const done = !!j.completed_at, bad = j.conclusion === 'failure'
   const names = ['Set up job', 'Run actions/checkout@v4', 'Pasang dependensi', 'Jalankan tes', 'Complete job']
@@ -209,8 +211,11 @@ export function mockApi(opts = {}) {
         const big = (k, l) => (many ? [...l, ...more[k]] : l)
         const allHosts = big('hosts', hosts), allTenants = big('tenants', tenants)
         const running = (l) => livePage(many ? manyRunners(+(many[1] ?? 1000), 48).map((r, i) => ({ ...r, private: false, job_id: 900000 + i, repo: r.repo ?? r.owner + '/rahasia', workflow: r.workflow ?? 'CI', name: r.name ?? 'test', label: 'sky-runner-small' })) : l.filter((j) => j.status === 'running').map((j) => ({ owner: j.tenant, private: false, status: j.status, created_at: j.queued_at, started_at: j.started_at, job_id: j.id, repo: j.repo, workflow: j.workflow, name: j.name, label: j.label })), sp)
-        if (many && p === '/capacity') return send(res, 200, manyCapacity)
-        if (p === '/capacity') { const live = hosts.filter((h) => h.status === 'active'); const add = (k) => live.reduce((n, h) => n + h[k], 0); return send(res, 200, { total: { vcpu: add('vcpu'), memory_mib: add('memory_mib'), disk_gib: add('disk_gib') }, used: { vcpu: add('used_vcpu'), memory_mib: add('used_memory_mib'), disk_gib: 420 }, running: add('active_vms'), queued: jobs.filter((j) => j.status === 'queued').length }) }
+        // ?server=1000 mengganti jumlah server di datacenter.
+        const want = req.headers.referer?.match(/server=(\d+)/)
+        const servers = publicServers(want ? Array.from({ length: +want[1] }, (_, i) => ({ ...hosts[0], active_vms: (i * 3) % 12, used_vcpu: (i * 3) % 12 ? 2 + ((i * 7) % 31) : 0, status: i % 29 === 9 ? 'unhealthy' : 'active' })) : allHosts)
+        if (many && p === '/capacity') return send(res, 200, { ...manyCapacity, servers })
+        if (p === '/capacity') { const live = hosts.filter((h) => h.status === 'active'); const add = (k) => live.reduce((n, h) => n + h[k], 0); return send(res, 200, { total: { vcpu: add('vcpu'), memory_mib: add('memory_mib'), disk_gib: add('disk_gib') }, used: { vcpu: add('used_vcpu'), memory_mib: add('used_memory_mib'), disk_gib: 420 }, running: add('active_vms'), queued: jobs.filter((j) => j.status === 'queued').length, servers }) }
         if (p === '/runners') return send(res, 200, livePage(many ? manyRunners(+(many[1] ?? 1000), +(req.headers.referer.match(/pemilik=(\d+)/)?.[1] ?? 48)) : activeRunners(), sp))
         if (!authed) return send(res, 401, { error: 'belum masuk' })
         if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat' }, installations: opts.initial === 'baru' ? [] : tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode, repo_count: t.login === 'budi-dev' ? myRepos.filter((r) => r.selected).length : t.repo_count })), app_ready: true, hosts_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
