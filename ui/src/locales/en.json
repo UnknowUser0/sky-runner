@@ -897,6 +897,8 @@
     },
     "Huruf kecil, angka, dan tanda minus.": "Lowercase letters, digits, and hyphens.",
     "Tidur setelah tidak dipakai selama": "Sleep after being unused for",
+    "Sistem operasi": "Operating system",
+    "Belum siap di host mana pun": "Not ready on any host yet",
     "Dihitung sejak terminal atau SSH terakhir ditutup. Saat tidur, programnya berhenti tetapi berkasnya tetap ada. Dihapus bila tidur {n} hari tanpa dibuka.": {
       "one": "Counted from when the last terminal or SSH session closes. While asleep, programs stop but files stay. Deleted after sleeping for {n} day without being opened.",
       "other": "Counted from when the last terminal or SSH session closes. While asleep, programs stop but files stay. Deleted after sleeping for {n} days without being opened."
@@ -1055,6 +1057,7 @@
     "smtp: server tidak menawarkan STARTTLS; password tidak dikirim tanpa enkripsi": "smtp: the server doesn't offer STARTTLS; the password isn't sent unencrypted",
     "image {id} tidak dikenal": "unknown image {id}",
     "Host ini tidak bisa menjalankan image {id}.": "This host can't run the {id} image.",
+    "Agent di host ini belum mengenal image ini. Upgrade agent dulu.": "The agent on this host doesn't know this image yet. Upgrade the agent first.",
     "Agent di host ini belum mendukung pilihan image. Upgrade agent dulu.": "The agent on this host doesn't support image selection yet. Upgrade the agent first.",
     "{email} sudah punya akun": "{email} already has an account",
     "akun GitHub ini sudah dikaitkan ke pengguna lain": "this GitHub account is already linked to another user",
@@ -1127,7 +1130,7 @@
     "Jatah sandbox sedang terpakai semua. Coba ukuran lebih kecil atau tunggu sandbox lain selesai.": "The sandbox quota is fully used. Try a smaller size, or wait for another sandbox to finish.",
     "Host sedang penuh oleh job. Coba lagi beberapa menit lagi.": "Hosts are busy with jobs. Try again in a few minutes.",
     "Batas jumlah sandbox Anda sudah tercapai. Hapus yang lama dulu.": "You've reached your sandbox limit. Delete an old one first.",
-    "Belum ada host yang mendukung sandbox.": "No host supports sandboxes yet.",
+    "Belum ada host yang siap menjalankan sandbox dengan OS ini.": "No host is ready to run sandboxes with this OS yet.",
     "Nama ini sudah dipakai sandbox Anda yang lain.": "Another sandbox of yours already has this name.",
     "Pilihan durasi ini baru saja dinonaktifkan atau dihapus admin. Pilih yang lain.": "An admin just turned off or deleted this duration. Pick another one.",
     "Host sandbox sedang tidak terhubung. Coba lagi sebentar lagi.": "The sandbox's host isn't connected. Try again shortly.",

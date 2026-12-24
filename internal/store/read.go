@@ -223,7 +223,7 @@ func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HostRow])
 	for i := range out {
-		out[i].Images = hostImages(out[i].Info, out[i].WantedImages, out[i].ImageState)
+		out[i].Images = hostImages(out[i].Info, out[i].AgentVersion, out[i].WantedImages, out[i].ImageState)
 		out[i].Disks = hostDisks(out[i].WantedDisks, out[i].DiskState, out[i].DiskUsed)
 	}
 	return out, err

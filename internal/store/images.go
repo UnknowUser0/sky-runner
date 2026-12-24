@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/UnknowUser0/sky-runner/internal/images"
 	"github.com/jackc/pgx/v5"
@@ -25,13 +27,18 @@ type HostImage struct {
 	Blocked  string `json:"blocked"` // alasan image ini tidak bisa dipilih; "" = bisa
 }
 
+// beforeDebian: agent yang belum mengenal image Debian.
+var beforeDebian = regexp.MustCompile(`^v?0\.[0-8]\.`)
+
 // blocked menjelaskan kenapa host tidak bisa menjalankan image, "" bila bisa.
-func blocked(hostArch string, reported bool, id string) string {
+func blocked(hostArch, agentVersion string, reported bool, id string) string {
 	switch {
 	case images.Files(hostArch, id) == nil:
 		return "Host ini tidak bisa menjalankan image " + images.Label(id) + "."
 	case !reported && id != images.Default:
 		return "Agent di host ini belum mendukung pilihan image. Upgrade agent dulu."
+	case strings.HasPrefix(id, "debian-") && beforeDebian.MatchString(agentVersion):
+		return "Agent di host ini belum mengenal image ini. Upgrade agent dulu."
 	}
 	return ""
 }
@@ -48,12 +55,12 @@ func hostArch(info json.RawMessage) string {
 	return i.Arch
 }
 
-func hostImages(info json.RawMessage, wanted []string, state []images.Status) []HostImage {
+func hostImages(info json.RawMessage, agentVersion string, wanted []string, state []images.Status) []HostImage {
 	arch := hostArch(info)
 	out := make([]HostImage, 0, len(images.All))
 	for _, id := range images.All {
 		h := HostImage{Status: images.Status{ID: id}, Selected: slices.Contains(wanted, id),
-			Emulated: images.Emulated(arch, id), Blocked: blocked(arch, state != nil, id)}
+			Emulated: images.Emulated(arch, id), Blocked: blocked(arch, agentVersion, state != nil, id)}
 		if i := slices.IndexFunc(state, func(s images.Status) bool { return s.ID == id }); i >= 0 {
 			h.Status = state[i]
 		}
@@ -67,7 +74,8 @@ func hostImages(info json.RawMessage, wanted []string, state []images.Status) []
 func (s *Store) SetHostImages(ctx context.Context, id string, ids []string) error {
 	var info json.RawMessage
 	var reported bool
-	if err := s.Pool.QueryRow(ctx, `SELECT info, image_state IS NOT NULL FROM hosts WHERE id = $1 AND status <> 'revoked'`, id).Scan(&info, &reported); errors.Is(err, pgx.ErrNoRows) {
+	var version string
+	if err := s.Pool.QueryRow(ctx, `SELECT info, image_state IS NOT NULL, agent_version FROM hosts WHERE id = $1 AND status <> 'revoked'`, id).Scan(&info, &reported, &version); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
@@ -77,7 +85,7 @@ func (s *Store) SetHostImages(ctx context.Context, id string, ids []string) erro
 		if images.Arch(i) == "" {
 			return fmt.Errorf("%w: image %q tidak dikenal", ErrInvalidValue, i)
 		}
-		if why := blocked(hostArch(info), reported, i); why != "" {
+		if why := blocked(hostArch(info), version, reported, i); why != "" {
 			return fmt.Errorf("%w: %s", ErrConflict, why)
 		}
 		if !slices.Contains(pick, i) {

@@ -112,7 +112,7 @@ Tiga komponen punya versi sendiri, dan controller membawa daftar versi yang coco
 |---|---|---|
 | Control plane | tag `vX.Y.Z` | setiap rilis |
 | Agent | `cmd/sky-agent/VERSION` | isi `sky-agent` berubah, termasuk versi Go atau dependensinya |
-| Base image | `image/VERSION` (= tag rilis `image-vX.Y.Z`) | `image/` atau `sky-guest` berubah, atau paket Ubuntu perlu diperbarui |
+| Base image | `image/VERSION` (= tag rilis `image-vX.Y.Z`) | `image/` atau `sky-guest` berubah, atau paket Ubuntu/Debian perlu diperbarui |
 
 Controller baru harus tetap bisa melayani agent versi sebelumnya. Bila protokolnya terpaksa berubah, catatan rilis wajib menyebut bahwa agent harus di-upgrade.
 
@@ -338,9 +338,9 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 1. `go vet ./...`, `go test -race -p 1 ./...` dengan `SKY_TEST_DATABASE_URL` (Postgres versi yang sama dengan `docker-compose.yml`), `shellcheck`, `hadolint`, `docker compose --profile monitoring config -q`.
 2. Uji e2e manual di host KVM nyata ([test/e2e](../test/e2e/README.md)): small, medium, large; job dengan `docker run`; job dibatalkan di tengah; agent di-restart saat job berjalan.
 3. `scripts/verify-isolation.sh` lulus di dalam job, dan `scripts/check-host-clean.sh` bersih setelah semua VM selesai.
-4. Cek ulang versi yang dipin: image Postgres, Redis (juga di `ci.yml`), Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu.
+4. Cek ulang versi yang dipin: image Postgres, Redis (juga di `ci.yml`), Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu dan Debian (`image/Dockerfile`).
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
 7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `ci` membangun image controller (GHCR) dan `sky-agent`, lalu membuat GitHub Release. Base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation) hanya dibangun bila `image/VERSION` belum punya rilis, dan terbit sebagai rilis `image-vX.Y.Z`; build kernel di runner GitHub butuh waktu.
-   Bila PR mengubah agent atau image, naikkan `cmd/sky-agent/VERSION` atau `image/VERSION` di PR yang sama; CI menolak bila lupa. Paket Ubuntu di image hanya diperbarui saat `image/VERSION` naik, jadi naikkan juga secara berkala untuk patch keamanan.
+   Bila PR mengubah agent atau image, naikkan `cmd/sky-agent/VERSION` atau `image/VERSION` di PR yang sama; CI menolak bila lupa. Paket Ubuntu dan Debian di image hanya diperbarui saat `image/VERSION` naik, jadi naikkan juga secara berkala untuk patch keamanan.
 8. Setelah rilis jadi, cek `gh attestation verify` pada image dan satu aset, lalu uji `install-controller.sh` di mesin bersih.

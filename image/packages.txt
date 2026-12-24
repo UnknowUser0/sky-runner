@@ -1,5 +1,6 @@
-# Paket guest (Ubuntu 24.04). Daftar ini sengaja kecil; ini bukan replika
+# Paket guest untuk Ubuntu dan Debian. Daftar ini sengaja kecil; ini bukan replika
 # ubuntu-latest (yang berukuran puluhan GB). Tambahkan di sini, satu per baris.
+# Paket yang namanya berbeda per distro ada di image/Dockerfile.
 # Versi terpasang dicatat otomatis di /etc/sky-runner/software-list.txt.
 ca-certificates
 curl
@@ -16,7 +17,7 @@ gzip
 sudo
 iproute2
 iputils-ping
-dnsutils
+bind9-dnsutils
 openssh-client
 openssh-server
 build-essential
@@ -26,7 +27,6 @@ python3-pip
 python3-venv
 docker.io
 docker-buildx
-docker-compose-v2
 iptables
 e2fsprogs
 locales

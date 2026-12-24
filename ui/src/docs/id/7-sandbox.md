@@ -10,7 +10,7 @@ Sandbox adalah VM Linux pribadi dengan terminal di browser. Semua akun bisa memb
 
 Itu ukuran bawaan. Admin bisa menambah, mengubah, atau menghapusnya, jadi patokannya formulir **Buat sandbox**.
 
-Isinya sama dengan VM untuk job: Ubuntu, Docker, Git, dan `sudo` tanpa password. `systemctl` tidak berfungsi.
+Pilih Ubuntu 26.04 atau Debian 13 saat membuatnya. OS-nya tidak bisa diganti setelah itu. Isinya sama dengan VM untuk job: Docker, Git, dan `sudo` tanpa password. `systemctl` tidak berfungsi.
 
 ## Tidur dan bangun
 

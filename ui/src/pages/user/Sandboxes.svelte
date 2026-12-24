@@ -2,7 +2,7 @@
   // Sandbox milik pengguna: VM Linux dengan terminal di browser.
   import { api, get, post } from '../../lib/api.js'
   import { live } from '../../lib/live.js'
-  import { gibs, imageName, size } from '../../lib/format.js'
+  import { gibs, imageName, OSES, size } from '../../lib/format.js'
   import { clock } from '../../lib/clock.svelte.js'
   import { boxState, FOREVER, left, sizeLabel } from '../../lib/sandbox.js'
   import { confirmDialog } from '../../lib/confirm.svelte.js'
@@ -61,7 +61,7 @@
     const names = d.items.map((b) => b.name)
     let n = 1
     while (names.includes('coba-' + n)) n++
-    f = { name: 'coba-' + n, size: (d.sizes.find((s) => s.name === 'medium' && !s.off) ?? d.sizes.find((s) => !s.off) ?? d.sizes[0]).name, hours: d.hours.findLast((h) => h <= 4) ?? d.hours[0] }
+    f = { name: 'coba-' + n, os: (d.oses.find((o) => o.ready) ?? d.oses[0]).id, size: (d.sizes.find((s) => s.name === 'medium' && !s.off) ?? d.sizes.find((s) => !s.off) ?? d.sizes[0]).name, hours: d.hours.findLast((h) => h <= 4) ?? d.hours[0] }
   }
   async function submit(e) {
     e.preventDefault()
@@ -152,6 +152,12 @@
   <Modal title={tr('Buat sandbox')} onclose={() => (f = null)}>
     <form class="stack" onsubmit={submit}>
       <label class="field">{tr('Nama')}<input class="input mono" bind:value={f.name} required pattern="[a-z0-9][a-z0-9\-]*" maxlength="32" autocomplete="off" /><span class="hint">{tr('Huruf kecil, angka, dan tanda minus.')}</span></label>
+      <fieldset>
+        <legend>{tr('Sistem operasi')}</legend>
+        {#each d.oses as o (o.id)}
+          <label class="check"><input type="radio" bind:group={f.os} value={o.id} disabled={!o.ready} /><span>{OSES[o.id] ?? o.id}{#if !o.ready}<small>{tr('Belum siap di host mana pun')}</small>{/if}</span></label>
+        {/each}
+      </fieldset>
       <fieldset>
         <legend>{tr('Ukuran')}</legend>
         {#each d.sizes as s (s.name)}

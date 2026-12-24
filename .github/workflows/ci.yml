@@ -17,7 +17,7 @@
 #   - image controller (berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
 #   - rilis v*: sky-agent, sky-agent-arm64, sky-sbx (juga sebagai repo apt), SHA256SUMS
 #   - formula sky-sbx di UnknowUser0/homebrew-tap; manifest winget sebagai artefak `winget`
-#   - rilis image-v* (hanya bila image/VERSION baru): kernel dan rootfs x64
+#   - rilis image-v* (hanya bila image/VERSION baru): kernel dan rootfs Ubuntu dan Debian x64
 #     serta ARM64 (nama file: internal/images), SHA256SUMS
 #   - attestation asal-usul build (gh attestation verify)
 #
@@ -293,20 +293,37 @@ jobs:
           sbom: false
           cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
           cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max,image-manifest=true,oci-mediatypes=true
+      # Kernel dan emulatornya sudah ada di cache builder dari langkah di atas.
+      - name: build rootfs Debian
+        if: steps.v.outputs.build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: image/Dockerfile
+          target: artifacts
+          build-args: OS=debian
+          platforms: linux/amd64,linux/arm64
+          outputs: type=local,dest=out-debian
+          provenance: false
+          sbom: false
       # Nama file rilis: internal/images (Files).
       - name: kompres rootfs
         if: steps.v.outputs.build
         # gzip: agent mengekstraknya dengan standard library Go. Batas aset rilis 2 GiB.
         run: |
           mkdir rel
-          x=out/linux_amd64 a=out/linux_arm64
+          x=out/linux_amd64 a=out/linux_arm64 dx=out-debian/linux_amd64 da=out-debian/linux_arm64
           gzip -9 -n -c $x/rootfs.ext4 > rel/rootfs.ext4.gz &
           gzip -9 -n -c $a/rootfs.ext4 > rel/rootfs-arm64.ext4.gz &
           gzip -9 -n -c $a/emulator.ext4 > rel/emulator-arm64.ext4.gz &
-          wait -n; wait -n; wait -n
+          gzip -9 -n -c $dx/rootfs.ext4 > rel/rootfs-debian.ext4.gz &
+          gzip -9 -n -c $da/rootfs.ext4 > rel/rootfs-debian-arm64.ext4.gz &
+          wait -n; wait -n; wait -n; wait -n; wait -n
           cp $x/vmlinux $x/software-list.txt rel/
           cp $a/vmlinux rel/vmlinux-arm64
           cp $a/software-list.txt rel/software-list-arm64.txt
+          cp $dx/software-list.txt rel/software-list-debian.txt
+          cp $da/software-list.txt rel/software-list-debian-arm64.txt
           ls -lh rel/
           for f in rel/*; do test "$(stat -c %s "$f")" -lt 2147483648; done
           cd rel && sha256sum -- * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS . && cat SHA256SUMS
@@ -321,7 +338,7 @@ jobs:
         # --latest=false: cek pembaruan di konsol membaca releases/latest (milik control plane).
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-            --title "Base image $TAG" --notes "Kernel dan rootfs microVM (x64 dan ARM64). Diunduh sendiri oleh host agent; tidak perlu dipasang manual." \
+            --title "Base image $TAG" --notes "Kernel dan rootfs microVM Ubuntu dan Debian (x64 dan ARM64). Diunduh sendiri oleh host agent; tidak perlu dipasang manual." \
             rel/*
 
   publish:

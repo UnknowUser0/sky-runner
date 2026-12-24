@@ -23,7 +23,9 @@ Perubahan berlaku untuk job berikutnya, tanpa restart.
 
 ## Sandbox
 
-[Sandbox](/#/docs/sandbox) mati sampai Anda mengisi jatahnya di halaman [Sandbox](/dashboard#/sandboxes). Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent v0.8.0 dan image v0.7.0 atau lebih baru.
+[Sandbox](/#/docs/sandbox) mati sampai Anda mengisi jatahnya di halaman [Sandbox](/dashboard#/sandboxes). Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent v0.8.0 dan image v0.8.0 atau lebih baru.
+
+Pengguna memilih Ubuntu atau Debian saat membuat sandbox. Supaya Debian bisa dipilih, centang image Debian di halaman salah satu host.
 
 Di halaman yang sama, tiap ukuran dan **durasi sebelum tidur** bisa ditambah, diubah, dihapus, atau dinonaktifkan. Sandbox yang sudah ada tidak ikut berubah.
 

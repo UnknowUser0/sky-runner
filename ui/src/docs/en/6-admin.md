@@ -23,7 +23,9 @@ Changes apply to the next job, without a restart.
 
 ## Sandboxes
 
-[Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent v0.8.0 and image v0.7.0 or newer.
+[Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent v0.8.0 and image v0.8.0 or newer.
+
+Users pick Ubuntu or Debian when they create a sandbox. To make Debian available, tick a Debian image on a host page.
 
 On the same page, you can add, change, delete, or turn off each size and each **time before sleep**. Existing sandboxes don't change.
 
