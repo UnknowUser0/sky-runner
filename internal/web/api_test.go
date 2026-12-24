@@ -245,6 +245,27 @@ func TestSPAFallback(t *testing.T) {
 	}
 }
 
+// Alamat gambar Open Graph di halaman harus lengkap, dan isi header Host tidak boleh lolos ke HTML.
+func TestSPAOpenGraph(t *testing.T) {
+	c := &Console{dist: fstest.MapFS{"index.html": {Data: []byte(`<meta property="og:image" content="/og.png">`)}}}
+	mux := http.NewServeMux()
+	c.Register(mux)
+	for _, tc := range []struct{ public, host, want string }{
+		{"https://runner.contoh.com/", "x", `content="https://runner.contoh.com/og.png"`},
+		{"", "runner.contoh.com", `content="https://runner.contoh.com/og.png"`},
+		{"", `x"><script>`, `content="/og.png"`},
+	} {
+		c.PublicURL = tc.public
+		req := httptest.NewRequest("GET", "/dashboard", nil)
+		req.Host = tc.host
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, tc.want) {
+			t.Errorf("host %q = %d %s, mau %s", tc.host, rec.Code, body, tc.want)
+		}
+	}
+}
+
 // Reset password lewat CLI mencabut semua sesi lama dan password lama berhenti berlaku.
 func TestPasswordReset(t *testing.T) {
 	srv, _, st := newConsole(t)

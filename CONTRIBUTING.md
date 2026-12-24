@@ -18,6 +18,7 @@ Dashboard ada di `ui/` (Svelte 5 + Vite, dibangun dengan [Bun](https://bun.sh)).
 cd ui && bun install && bun run build   # produksi (image Docker melakukan ini sendiri)
 cd ui && bun run dev                     # dev server dengan data contoh, langsung masuk tanpa login
 cd ui && bun run dev:api                 # dev server; /api diteruskan ke controller di 127.0.0.1:8080
+cd ui && bun site/build.js               # halaman situs (site/) dari ui/src/docs dan ui/site; commit hasilnya
 ```
 
 ```bash

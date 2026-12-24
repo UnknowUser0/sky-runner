@@ -145,6 +145,10 @@ jobs:
           persist-credentials: false
       - name: shellcheck
         run: shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
+      - name: halaman situs sesuai sumbernya (bila gagal, jalankan `bun site/build.js` di ui/)
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w/ui oven/bun:1.4-alpine sh -c 'bun install --frozen-lockfile && bun site/build.js'
+          git status --porcelain site | tee /tmp/site && [ ! -s /tmp/site ]
       - name: compose config
         run: |
           printf 'SKY_PUBLIC_URL=https://ci.example\nPOSTGRES_PASSWORD=ci\n' > .env
@@ -168,7 +172,8 @@ jobs:
   # Butuh Settings > Pages > Source: GitHub Actions. Pasang ulang: jalankan workflow ini di main.
   site:
     needs: ci-ok
-    if: github.ref == 'refs/heads/main'
+    # go, ui, dan config dilewati di push ke main. Tanpa !cancelled(), GitHub ikut melewati job ini.
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

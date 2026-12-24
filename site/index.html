@@ -13,10 +13,15 @@
 <meta property="og:title" content="sky-runner: a clean machine for every GitHub Actions job">
 <meta property="og:description" content="Self-hosted GitHub Actions runners in Firecracker microVMs. Each job gets a new VM, and the VM is deleted when the job ends.">
 <meta property="og:url" content="https://unknowuser0.github.io/sky-runner/">
-<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/preview.png">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, the yellow block mascot, and two technicians in front of a server rack">
+<meta property="og:site_name" content="sky-runner">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="./img/favicon.png">
 <link rel="stylesheet" href="./style.css">
+<script src="./site.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -25,17 +30,23 @@
 <a class="brand" href="./"><span class="mark"></span>sky-runner</a>
 <nav aria-label="Main">
 <a href="./how-it-works/">How it works</a>
-<a href="https://github.com/UnknowUser0/sky-runner#documentation">Docs</a>
+<a href="./docs/">Docs</a>
 <a href="./support/">Support</a>
 <a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
 </nav>
-<a class="lang" href="./id/" hreflang="id" lang="id">Bahasa Indonesia</a>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Language: English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>EN</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="./" hreflang="en" lang="en" aria-current="true">English</a><a href="./id/" hreflang="id" lang="id">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
 </header>
 <div class="lead">
 <h1>A clean machine for every GitHub Actions job</h1>
 <div class="sub">
 <p>Self-hosted runners in Firecracker microVMs. Each job gets a new VM, and the VM is deleted when the job ends.</p>
-<div class="acts"><a class="btn main" href="https://github.com/UnknowUser0/sky-runner#quickstart">Install</a><a class="btn" href="https://runner.skyxserver.com">See it running</a></div>
+<div class="acts"><a class="btn main" href="./docs/install/">Install</a><a class="btn" href="https://runner.skyxserver.com">See it running</a></div>
 </div>
 </div>
 </div>
@@ -89,7 +100,7 @@
 <section>
 <h2>Status</h2>
 <div>
-<p>sky-runner is an early-stage open-source project with one maintainer. Its own CI has run on it since 21 December 2026.</p><p>The formal end-to-end test has not been recorded yet, and the ARM64 images have never run on ARM hardware. Read the <a href="https://github.com/UnknowUser0/sky-runner/blob/main/docs/limitations.md">full list of limitations</a> (in Indonesian) before you rely on it.</p>
+<p>sky-runner is an early-stage open-source project with one maintainer. Its own CI has run on it since 21 December 2026.</p><p>The formal end-to-end test has not been recorded yet, and the ARM64 images have never run on ARM hardware. Read the <a href="./docs/limitations/">full list of limitations</a> before you rely on it.</p>
 </div>
 </section>
 </main>
@@ -97,7 +108,7 @@
 <p>© 2026 sky-runner contributors. Free software under the Apache-2.0 license.</p>
 <nav aria-label="Project links">
 <a href="https://github.com/UnknowUser0/sky-runner/releases">Releases</a>
-<a href="https://github.com/UnknowUser0/sky-runner/blob/main/SECURITY.md">Security</a>
+<a href="./docs/security/">Security</a>
 <a href="https://github.com/sponsors/UnknowUser0">Donate</a>
 </nav>
 </footer>
