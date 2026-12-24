@@ -13,9 +13,10 @@
   import Modal from '../../lib/Modal.svelte'
   import SandboxPorts from '../../lib/SandboxPorts.svelte'
   import Status from '../../lib/Status.svelte'
+  import Usage from '../../lib/Usage.svelte'
   import { tr, trh } from '../../lib/i18n.js'
 
-  let { id = undefined } = $props()
+  let { id = undefined, me = null } = $props()
   let d = $state(null)
   let err = $state('')
   let f = $state(null) // null = tertutup; { box } = perpanjang, tanpa box = buat baru
@@ -89,9 +90,9 @@
         <section><div class="sec"><h2>{tr('Port HTTP')}</h2></div><SandboxPorts {box} max={d.max_ports} reload={load} /></section>
         <section><div class="sec"><h2>{tr('Dari komputer Anda')}</h2></div>
           <div class="stack">
-            <CopyField label={tr('Masuk lewat SSH')} value="sky-sandbox-cli ssh {box.name}" />
-            <CopyField label={tr('Teruskan port 3000 ke komputer Anda')} value="sky-sandbox-cli forward {box.name} 3000" />
-            <p class="hint">{@html trh('Butuh <code>sky-sandbox-cli</code>. <a href="/#/docs/sandbox">Cara memasangnya</a>')}</p>
+            <CopyField label={tr('Masuk lewat SSH')} value="ssh {box.id.replace(/^sb-/, 'sbx_')}@sky-sbx" hint={tr('Juga untuk scp dan VS Code Remote SSH.')} />
+            <CopyField label={tr('Teruskan port 3000 ke komputer Anda')} value="sky-sbx forward {box.name} 3000" />
+            <p class="hint">{@html trh('Butuh <code>sky-sbx</code>. <a href="/#/docs/sandbox">Cara memasangnya</a>')}</p>
           </div>
         </section>
       </div>
@@ -102,6 +103,7 @@
       {#if d?.enabled && d.items.length}<button class="btn main" onclick={create} disabled={full}><Icon name="plus" />{tr('Buat sandbox')}</button>{/if}
     </Head>
     {#if err}<p class="error" role="alert">{err}</p>{/if}
+    {#if d}<Usage {me} sandboxes={d} />{/if}
     {#if d && !d.items.length}
       {#if d.enabled}<Empty title={tr('Belum ada sandbox')} text={tr('Siap dalam beberapa detik, lengkap dengan Docker, Git, dan sudo.')}><button class="btn main" onclick={create}><Icon name="plus" />{tr('Buat sandbox')}</button></Empty>
       {:else}<Empty title={tr('Sandbox belum diaktifkan')} text={tr('Sandbox belum dibuka untuk pengguna. Hubungi admin Anda.')} />{/if}

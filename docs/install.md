@@ -56,7 +56,7 @@ Yang harus diatur di proxy:
 | TLS (https) | Webhook GitHub, token host agent, dan password konsol lewat koneksi ini |
 | Batas body request 1 MB | Payload webhook jauh di bawah itu; menutup DoS body besar. Controller juga membatasi sendiri |
 | Timeout baca minimal 45 detik | Agent memakai long-poll sampai 25 detik; koneksi sandbox yang diam dijaga ping tiap 30 detik |
-| WebSocket | Dipakai sandbox: terminal browser, `sky-sandbox-cli`, dan jalur agent ke controller. Caddy, Traefik, dan Dokploy sudah meneruskannya; nginx butuh tiga baris di bawah |
+| WebSocket | Dipakai sandbox: terminal browser, `sky-sbx`, dan jalur agent ke controller. Caddy, Traefik, dan Dokploy sudah meneruskannya; nginx butuh tiga baris di bawah |
 | Header `X-Forwarded-For` dan `X-Forwarded-Proto` | Rate limit per IP dan cookie `Secure`. Header ini dipercaya hanya dari jaringan privat dan loopback (`SKY_TRUSTED_PROXIES`) |
 
 `/metrics` tidak ada di port 8080; ia ada di port 9100 yang tidak dipublikasikan, jadi tidak ikut terekspos lewat proxy. `/healthz` dan `/readyz` aman untuk health check proxy.

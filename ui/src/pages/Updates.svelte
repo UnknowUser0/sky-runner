@@ -1,11 +1,16 @@
 <script>
   import { get } from '../lib/api.js'
+  import { live } from '../lib/live.js'
   import { ago } from '../lib/format.js'
   import { tr, trh, trs } from '../lib/i18n.js'
 
   let d = $state(null)
   let err = $state('')
-  get('/updates').then((r) => (d = r), (e) => (err = e.message))
+  const load = () => get('/updates').then((r) => ((d = r), (err = '')), (e) => (err = e.message))
+  $effect(() => {
+    load()
+    return live(['notifications'], load)
+  })
   const s = $derived(d?.status)
   const v = $derived(s?.latest?.version?.replace(/^v/, ''))
 </script>
@@ -17,7 +22,7 @@
     <dl class="defs">
       <dt>{tr('Versi sekarang')}</dt><dd>{d.current}</dd>
       {#if s?.latest}<dt>{tr('Versi terbaru')}</dt><dd>{s.latest.published_at ? tr('{v}, terbit {published_at}', { v, published_at: ago(s.latest.published_at) }) : v}</dd>{/if}
-      <dt>{tr('Diperiksa')}</dt><dd>{tr('Tiap jam. Pembaruan tidak dipasang otomatis.')}</dd>
+      <dt>{tr('Diperiksa')}</dt><dd>{tr('Otomatis, tiap beberapa menit. Pembaruan tidak dipasang sendiri.')}</dd>
     </dl>
     {#if s?.available && !s.err}
       {#if s.latest.notes}<div class="panel"><b>{tr('Isi rilis')}</b><p class="notes">{s.latest.notes}</p></div>{/if}

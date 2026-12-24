@@ -1,5 +1,5 @@
 <script>
-  // Persetujuan login sky-sandbox-cli: perintah `login` membuka halaman ini di browser.
+  // Persetujuan login sky-sbx: perintah `login` membuka halaman ini di browser.
   import { get, post } from '../../lib/api.js'
   import Empty from '../../lib/Empty.svelte'
   import Head from '../../lib/Head.svelte'
@@ -16,7 +16,7 @@
 </script>
 
 <div class="body">
-  <Head title={tr('Masuk ke sky-sandbox-cli')} />
+  <Head title={tr('Masuk ke sky-sbx')} />
   {#if err}<p class="error" role="alert">{err}</p>{/if}
   {#if state === 'ask'}
     <section class="narrow stack">

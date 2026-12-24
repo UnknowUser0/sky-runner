@@ -143,6 +143,11 @@ func TestControl(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "host_key.pub"), []byte("ssh-ed25519 HOST sandbox\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for f, s := range map[string]string{"passwd": "root:x:0:0::/root:/bin/bash\nrunner:x:1001:1001::/home/runner:/bin/bash\n", "group": "runner:x:1001:\ndocker:x:110:runner\nadm:x:4:syslog\n"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// cloudflared tiruan: alamat API muncul lebih dulu dan tidak boleh dianggap alamat terowongan.
 	bin := filepath.Join(dir, "cloudflared")
 	script := `#!/bin/bash
@@ -158,11 +163,15 @@ exec sleep 60
 	}
 	r := testReaper()
 	live := true
-	k := &control{dir: dir, tunnels: &tunnels{start: r.start, live: func(context.Context, string) bool { return live }, bin: bin, home: filepath.Join(dir, "home")}}
+	k := &control{dir: dir, etc: dir, tunnels: &tunnels{start: r.start, live: func(context.Context, string) bool { return live }, bin: bin, home: filepath.Join(dir, "home")}}
 	for _, c := range [][2]string{
 		{`{"op":"ping"}`, `{}`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA a"}`, `{"host_key":"ssh-ed25519 HOST sandbox"}`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA a"}`, `{"host_key":"ssh-ed25519 HOST sandbox"}`},
+		{`{"op":"key","key":"ssh-ed25519 AAAA a","user":"sbx_ab2"}`, `"user":"sbx_ab2"`},
+		{`{"op":"key","key":"ssh-ed25519 AAAA a","user":"sbx_ab2"}`, `"user":"sbx_ab2"`},
+		{`{"op":"key","key":"ssh-ed25519 AAAA a","user":"sbx_a:x:0:0"}`, `error`},
+		{`{"op":"key","key":"ssh-ed25519 AAAA a","user":"root"}`, `error`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA\ncommand=\"x\" ssh-ed25519 B"}`, `error`},
 		{`{"op":"key","key":"command=\"id\" ssh-ed25519 B"}`, `error`},
 		{`{"op":"open","port":3000}`, `{"ports":[{"port":3000,"url":"https://satu-dua-tiga-3000.trycloudflare.com"}]}`},
@@ -184,6 +193,12 @@ exec sleep 60
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "authorized_keys")); string(b) != "ssh-ed25519 AAAA a\n" {
 		t.Fatalf("authorized_keys = %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "passwd")); strings.Count(string(b), "sbx_") != 1 || !strings.HasSuffix(string(b), "\nsbx_ab2:x:1001:1001::/home/runner:/bin/bash\n") {
+		t.Fatalf("passwd = %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "group")); string(b) != "runner:x:1001:\ndocker:x:110:runner,sbx_ab2\nadm:x:4:syslog\n" {
+		t.Fatalf("group = %q", b)
 	}
 	for _, p := range []int{3000, 3002, 3003} {
 		k.tunnels.close(p)

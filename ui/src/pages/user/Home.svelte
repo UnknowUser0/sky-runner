@@ -8,7 +8,9 @@
   import LiveCard from '../../lib/LiveCard.svelte'
   import Meter from '../../lib/Meter.svelte'
   import Status from '../../lib/Status.svelte'
-  import Tile from '../../lib/Tile.svelte'
+  import Usage from '../../lib/Usage.svelte'
+  import { get } from '../../lib/api.js'
+  import { live } from '../../lib/live.js'
   import { flow } from '../../lib/motion.js'
   import { date, tr, trh } from '../../lib/i18n.js'
 
@@ -18,9 +20,12 @@
   const err = $derived(last.err || active.err)
   // Langkah persiapan: 0 kaitkan GitHub, 1 pasang App, 2 siap.
   const step = $derived(!me.user.github_login ? 0 : !me.installations.length ? 1 : 2)
-  // Jumlah semua akun. Satu akun tanpa batas berarti totalnya juga tanpa batas (max 0).
-  const total = (used, max) => ({ used: Math.round(me.installations.reduce((n, t) => n + t[used], 0)), max: me.installations.every((t) => t[max]) ? me.installations.reduce((n, t) => n + t[max], 0) : 0 })
-  const tiles = $derived([[tr('VM bersamaan'), total('active_vms', 'max_parallel')], [tr('Job hari ini'), total('jobs_today', 'max_jobs')], [tr('Menit VM hari ini'), total('minutes_today', 'max_minutes')]])
+  let sandboxes = $state(null)
+  const loadBoxes = () => get('/me/sandboxes').then((r) => (sandboxes = r), () => {}) // tanpa ini beranda tetap berguna
+  $effect(() => {
+    loadBoxes()
+    return live(['sandboxes', 'settings'], loadBoxes)
+  })
   // Pemakaian harian dihitung per hari UTC; tampilkan jamnya menurut zona pengguna.
   const reset = date(Date.UTC(2026, 0, 1), { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
 </script>
@@ -28,6 +33,7 @@
 {#if step < 2}
 <div class="body">
     <Head title={now.title} sub={now.text} />
+    <Usage {sandboxes} link />
     <ol class="steps">
       {#each [tr('Kaitkan GitHub'), tr('Pasang App dan pilih repo'), tr('Pilih label')] as t, i}
         <li class:done={i < step} class:on={i === step} aria-current={i === step ? 'step' : undefined}><span>{#if i < step}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>{t}</li>
@@ -50,10 +56,7 @@
 {:else}
 <div class="body">
     <Head title={now.title} sub={now.text}><a class="btn main" href="#/labels">{tr('Pilih label')}</a></Head>
-    <div class="tiles">
-      {#each tiles as [label, t] (label)}<Tile {label} value={t.used} of={t.max ? tr('dari {max}', { max: t.max }) : ''} part={t.max ? t.used / t.max : null} note={t.max ? '' : tr('Tanpa batas')} />{/each}
-      <Tile label={tr('Akun terhubung')} value={me.installations.length} note={me.installations.map((t) => t.login).join(', ')} href="#/repos" />
-    </div>
+    <Usage {me} {sandboxes} link />
     <div class="split">
       <LiveCard d={active.d} by="repo" empty={active.d ? tr('Tidak ada job yang berjalan.') : tr('Memuat…')} />
       <section use:flow>

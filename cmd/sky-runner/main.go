@@ -222,7 +222,15 @@ func serve() error {
 	mux.Handle("GET /install/{name}", &agentapi.Installer{Files: skyrunner.InstallFiles, Names: skyrunner.InstallNames})
 	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
 	chk := &update.Checker{Repo: cfg.UpdateRepo, Current: version, HTTP: &http.Client{Timeout: 30 * time.Second},
-		Interval: time.Hour, Log: log}
+		Interval: time.Minute, Log: log,
+		// Notifikasi tersimpan di database, lalu didorong ke konsol yang sedang terbuka. Sekali per versi.
+		OnNew: func(ctx context.Context, r update.Release) error {
+			return st.NotifyAdmins(ctx, "update", "info", "Versi baru tersedia: "+r.Version,
+				"Anda memakai "+version+". Lihat catatan rilis sebelum memperbarui.", "#/settings/updates", "update:"+r.Version)
+		}}
+	if githubWebURL(cfg.GitHubAPIURL) == "https://github.com" { // token GitHub Enterprise tidak boleh dikirim ke github.com
+		chk.Token = gh.AnyToken
+	}
 	go chk.Run(ctx)
 	updates := chk.Status
 	// /metrics di listener terpisah (SKY_METRICS_ADDR) yang tidak dipublikasikan
@@ -234,22 +242,6 @@ func serve() error {
 		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
 		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)
-	// Beri tahu admin bila ada rilis baru (sekali per versi).
-	go func() {
-		for t := time.NewTicker(10 * time.Minute); ; {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if s := updates(); s.Available && s.Latest != nil {
-					if err := st.NotifyAdmins(ctx, "update", "info", "Versi baru tersedia: "+s.Latest.Version,
-						"Anda memakai "+s.Current+". Lihat catatan rilis sebelum memperbarui.", "#/settings/updates", "update:"+s.Latest.Version); err != nil {
-						log.Warn("notifikasi update gagal", "err", err)
-					}
-				}
-			}
-		}
-	}()
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 90 * time.Second, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}

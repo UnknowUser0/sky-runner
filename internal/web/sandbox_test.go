@@ -36,13 +36,13 @@ func (*fakeVM) Open(_ context.Context, host, vm string, port int) (net.Conn, err
 		}
 		line, _ := bufio.NewReader(b).ReadBytes('\n')
 		var req struct {
-			Op, Key string
-			Port    int
+			Op, Key, User string
+			Port          int
 		}
 		_ = json.Unmarshal(line, &req)
 		switch {
 		case req.Op == "key" && req.Key == testKey:
-			_, _ = fmt.Fprintf(b, `{"host_key":"%s sandbox"}`+"\n", testKey)
+			_, _ = fmt.Fprintf(b, `{"host_key":"%s sandbox","user":%q}`+"\n", testKey, req.User)
 		case req.Op == "close":
 			_, _ = io.WriteString(b, `{"ports":[]}`+"\n")
 		case req.Port == 6666: // guest jahat
@@ -241,6 +241,18 @@ func TestSandboxAPI(t *testing.T) {
 func TestCLILogin(t *testing.T) {
 	srv, st, _, ani, budi, _ := people(t)
 	anon := &client{t: t, srv: srv}
+	// Skrip pemasang menyebut alamat konsol ini, bukan server bawaan.
+	for name, set := range map[string]string{"sky-sbx.sh": "\nSERVER=" + srv.URL + " ", "sky-sbx.ps1": "$server = '" + srv.URL + "'"} {
+		res, err := http.Get(srv.URL + "/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(string(b), set) || strings.Contains(string(b), "\r") {
+			t.Fatalf("%s = %d %.300s", name, res.StatusCode, b)
+		}
+	}
 	for _, bad := range []map[string]any{{"device": "", "key": testKey}, {"device": "laptop", "key": "ssh-rsa AAAA"}, {"device": "laptop", "key": testKey + "\ncommand=x"}} {
 		if code, _, _ := anon.do("POST", "/api/cli/v1/login", bad); code != 400 {
 			t.Fatalf("%v = %d", bad, code)
@@ -298,7 +310,7 @@ func TestCLILogin(t *testing.T) {
 	if c, _, _ := (&client{t: t, srv: srv, jar: []*http.Cookie{{Name: cookieName, Value: tok}}}).do("GET", "/api/v1/me", nil); c != 401 {
 		t.Fatal("token CLI diterima sebagai cookie")
 	}
-	if c, o, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-a/ssh", nil, auth...); c != 200 || o["host_key"] != testKey {
+	if c, o, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-a/ssh", nil, auth...); c != 200 || o["host_key"] != testKey || o["user"] != "sbx_a" {
 		t.Fatal(c, o)
 	}
 	if c, _, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-lain/ssh", nil, auth...); c != 404 {

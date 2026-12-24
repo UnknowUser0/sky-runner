@@ -1,4 +1,4 @@
-// sky-sandbox-cli menghubungkan komputer pengguna ke sandbox sky-runner: SSH dan penerusan port.
+// sky-sbx menghubungkan komputer pengguna ke sandbox sky-runner: SSH dan penerusan port.
 // SSH-nya memakai program `ssh` di komputer itu; CLI hanya menyediakan jalurnya (perintah proxy).
 package main
 
@@ -28,13 +28,20 @@ import (
 )
 
 const usage = `Pemakaian:
-  sky-sandbox-cli login <alamat konsol>          masuk, disetujui lewat browser
-  sky-sandbox-cli list                           daftar sandbox Anda
-  sky-sandbox-cli ssh <nama> [perintah...]       buka shell, atau jalankan satu perintah
-  sky-sandbox-cli forward <nama> <port>...       teruskan port ke komputer ini
+  sky-sbx login [--server <alamat konsol>]   masuk, disetujui lewat browser
+  sky-sbx list                               daftar sandbox Anda
+  sky-sbx ssh <nama> [perintah...]           buka shell, atau jalankan satu perintah
+  sky-sbx forward <nama> <port>...           teruskan port ke komputer ini
+  sky-sbx version
 
+Setelah login, ssh, scp, dan editor bisa langsung memakai: ssh sbx_ID@sky-sbx
 Contoh port: 3000 (nomor yang sama), 8080:80 (8080 di komputer ini, 80 di sandbox).
 `
+
+// defaultServer dipakai bila login tanpa --server.
+const defaultServer = "https://runner.skyxserver.com"
+
+var version = "dev" // diisi saat rilis
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -45,7 +52,7 @@ func main() {
 	case errors.As(err, &ex):
 		os.Exit(max(ex.ExitCode(), 1)) // kode keluar perintah di sandbox
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "sky-sandbox-cli:", err)
+		fmt.Fprintln(os.Stderr, "sky-sbx:", err)
 		os.Exit(1)
 	}
 }
@@ -55,8 +62,16 @@ func run(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
-	if cmd == "login" && len(args) == 1 {
+	switch {
+	case cmd == "login" && len(args) == 0:
+		return login(ctx, defaultServer)
+	case cmd == "login" && len(args) == 2 && args[0] == "--server":
+		return login(ctx, args[1])
+	case cmd == "login" && len(args) == 1 && !strings.HasPrefix(args[0], "-"): // bentuk lama
 		return login(ctx, args[0])
+	case cmd == "version" && len(args) == 0:
+		fmt.Println(version)
+		return nil
 	}
 	var do func(*client) error
 	switch {
@@ -89,7 +104,11 @@ type client struct {
 
 func configDir() (string, error) {
 	d, err := os.UserConfigDir()
-	return filepath.Join(d, "sky-sandbox-cli"), err
+	dir := filepath.Join(d, "sky-sbx")
+	if _, e := os.Stat(dir); errors.Is(e, os.ErrNotExist) {
+		_ = os.Rename(filepath.Join(d, "sky-sandbox-cli"), dir) // nama sebelum v0.7.0
+	}
+	return dir, err
 }
 
 func load() (*client, error) {
@@ -100,7 +119,7 @@ func load() (*client, error) {
 	c := &client{dir: dir}
 	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("belum masuk; jalankan: sky-sandbox-cli login <alamat konsol>")
+		return nil, errors.New("belum masuk; jalankan: sky-sbx login")
 	}
 	if err == nil {
 		err = json.Unmarshal(b, c)
@@ -194,6 +213,7 @@ func login(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
+	fmt.Println("Masuk ke", base)
 	if strings.HasPrefix(base, "http://") {
 		fmt.Fprintln(os.Stderr, "Peringatan: alamat ini tidak memakai HTTPS, jadi izin masuk bisa disadap di jaringan.")
 	}
@@ -243,7 +263,10 @@ func login(ctx context.Context, addr string) error {
 			if err := c.save(); err != nil {
 				return err
 			}
-			fmt.Println("Berhasil masuk. Coba: sky-sandbox-cli list")
+			fmt.Println("Berhasil masuk. Coba: sky-sbx list")
+			if err := c.setupSSH(); err != nil {
+				fmt.Fprintf(os.Stderr, "ssh sbx_ID@%s belum bisa dipakai: %v\nPerintah sky-sbx ssh tetap berfungsi.\n", sshHost, err)
+			}
 			return nil
 		}
 	}
@@ -298,7 +321,7 @@ func (c *client) list(ctx context.Context) error {
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NAMA\tKEADAAN\tSISA WAKTU")
+	fmt.Fprintln(w, "NAMA\tSSH\tKEADAAN\tSISA WAKTU")
 	for _, b := range l {
 		state, ok := map[string]string{"running": "menyala", "stopping": "sedang dihapus"}[b.Status]
 		if !ok {
@@ -309,12 +332,12 @@ func (c *client) list(ctx context.Context) error {
 			t := max(time.Until(*b.ExpiresAt), 0)
 			left = fmt.Sprintf("%d jam %d menit", int(t.Hours()), int(t.Minutes())%60)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", b.Name, state, left)
+		fmt.Fprintf(w, "%s\tssh %s@%s\t%s\t%s\n", b.Name, sshName(b.ID), sshHost, state, left)
 	}
 	return w.Flush()
 }
 
-var errNoSandbox = errors.New("sandbox tidak ditemukan; lihat: sky-sandbox-cli list")
+var errNoSandbox = errors.New("sandbox tidak ditemukan; lihat: sky-sbx list")
 
 // session memasang kunci perangkat ini di sandbox, lalu menjalankan ssh dengan kunci host yang
 // dilaporkan server, sehingga tidak ada pertanyaan "percayai host ini?".
@@ -335,13 +358,11 @@ func (c *client) session(ctx context.Context, name string, opts, command []strin
 	if id == "" {
 		return errNoSandbox
 	}
-	var k struct {
-		HostKey string `json:"host_key"`
-	}
-	if err := c.api(ctx, "POST", "/sandboxes/"+url.PathEscape(id)+"/ssh", nil, &k); err != nil {
+	k, err := c.authorize(ctx, id)
+	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
+	exe, err := exePath()
 	if err != nil {
 		return err
 	}
@@ -372,11 +393,42 @@ func (c *client) session(ctx context.Context, name string, opts, command []strin
 
 var sshUser = "runner" // diganti oleh tes
 
+type sshAccess struct {
+	HostKey string `json:"host_key"`
+	User    string `json:"user"` // kosong: image host belum mengenal nama sbx_ID
+}
+
+// authorize memasang kunci perangkat ini di sandbox dan mengambil kunci host-nya.
+func (c *client) authorize(ctx context.Context, id string) (k sshAccess, err error) {
+	err = c.api(ctx, "POST", "/sandboxes/"+url.PathEscape(id)+"/ssh", nil, &k)
+	return k, err
+}
+
+// exePath: alamat di PATH lebih dulu, karena Homebrew menaruh binary di folder yang berganti tiap versi.
+func exePath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if p, err := exec.LookPath("sky-sbx"); err == nil {
+		a, e1 := os.Stat(p)
+		b, e2 := os.Stat(exe)
+		if e1 == nil && e2 == nil && os.SameFile(a, b) {
+			return filepath.Abs(p)
+		}
+	}
+	return exe, nil
+}
+
+// quoteSSH: ssh membaca % sebagai penanda, dan spasi memisahkan nilai kecuali di dalam tanda kutip.
+func quoteSSH(p string) string {
+	return `"` + strings.ReplaceAll(filepath.ToSlash(p), "%", "%%") + `"`
+}
+
 // sshConfig menggantikan setelan ssh milik pengguna (~/.ssh/config). Berkas, bukan argumen: ssh dari
 // Windows dan dari Git Bash membaca tanda kutip di argumen dengan cara berbeda.
 func sshConfig(exe, key, known, id string) string {
-	// ssh membaca % sebagai penanda, dan spasi memisahkan nilai kecuali di dalam tanda kutip.
-	q := func(p string) string { return `"` + strings.ReplaceAll(filepath.ToSlash(p), "%", "%%") + `"` }
+	q := quoteSSH
 	return strings.Join([]string{
 		"User " + sshUser,
 		"ProxyCommand " + q(exe) + " proxy " + id,
@@ -458,6 +510,12 @@ func keep(ctx context.Context, first time.Duration, connect func() error) error 
 
 // proxy: jalur ssh ke sshd di sandbox lewat WebSocket.
 func (c *client) proxy(ctx context.Context, id string) error {
+	if strings.HasPrefix(id, "sbx_") { // ssh sbx_ID@sky-sbx
+		var err error
+		if id, err = c.prepare(ctx, id); err != nil {
+			return err
+		}
+	}
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ws, res, err := websocket.Dial(dctx, c.URL+"/api/cli/v1/sandboxes/"+url.PathEscape(id)+"/ssh",
