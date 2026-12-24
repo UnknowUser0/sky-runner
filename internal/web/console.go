@@ -3,10 +3,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
+	"html"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -260,6 +263,19 @@ func (c *Console) spa(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
+	if name == "index.html" {
+		// Pratinjau tautan (Open Graph) butuh alamat gambar yang lengkap.
+		page, err := io.ReadAll(f)
+		if err != nil {
+			http.Error(w, "UI tidak bisa dibaca", http.StatusInternalServerError)
+			return
+		}
+		if base, err := c.baseURL(r); err == nil {
+			page = bytes.Replace(page, []byte(`content="/og.png"`), []byte(`content="`+html.EscapeString(strings.TrimRight(base, "/"))+`/og.png"`), 1)
+		}
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(page))
+		return
+	}
 	rs, ok := f.(readSeeker)
 	if !ok {
 		http.Error(w, "aset tidak bisa dibaca", http.StatusInternalServerError)

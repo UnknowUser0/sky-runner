@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Adding machines: sky-runner</title>
+<meta name="description" content="This page is for admins. A machine that runs VMs is called a host.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/docs/hosts/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/hosts/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/hosts/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Adding machines: sky-runner">
+<meta property="og:description" content="This page is for admins. A machine that runs VMs is called a host.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/docs/hosts/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, the yellow block mascot, and two technicians in front of a server rack">
+<meta property="og:site_name" content="sky-runner">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../img/favicon.png">
+<link rel="stylesheet" href="../../style.css">
+<script src="../../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="ground">
+<header>
+<a class="brand" href="../../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Main">
+<a href="../../how-it-works/">How it works</a>
+<a href="../" aria-current="page">Docs</a>
+<a href="../../support/">Support</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Language: English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>EN</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="./" hreflang="en" lang="en" aria-current="true">English</a><a href="../../id/docs/hosts/" hreflang="id" lang="id">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
+</header>
+</div>
+<div class="docs">
+<details class="pages" open>
+<summary>All pages<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<nav aria-label="Docs">
+<h2>Use it</h2>
+<ul>
+<li><a href="../">Getting started</a></li>
+<li><a href="../labels/">Labels and what's in a VM</a></li>
+<li><a href="../jobs/">Jobs and logs</a></li>
+<li><a href="../limits/">Limits and security</a></li>
+<li><a href="../sandbox/">Sandboxes</a></li>
+</ul>
+<h2>Run it</h2>
+<ul>
+<li><a href="../install/">Install the server</a></li>
+<li><a href="./" aria-current="page">Adding machines</a></li>
+<li><a href="../admin/">Running the server</a></li>
+</ul>
+<h2>Good to know</h2>
+<ul>
+<li><a href="../limitations/">Limitations</a></li>
+<li><a href="../security/">Security model</a></li>
+</ul>
+</nav>
+</details>
+<main id="main">
+<h1>Adding machines</h1>
+<p>This page is for admins. A machine that runs VMs is called a host.</p>
+<h2>Requirements</h2>
+<ul>
+<li>An x86_64 or ARM64 CPU with KVM enabled: a physical machine, or a VM with nested virtualization.</li>
+<li>Debian 12 is recommended. Ubuntu 24.04 works too.</li>
+<li>Not a system container such as LXC, Proxmox CT, or OpenVZ.</li>
+<li>WSL2 works for trying things out, but the host goes down when Windows sleeps.</li>
+</ul>
+<p>Check for KVM on the machine:</p>
+<pre><code class="language-bash">ls -l /dev/kvm
+</code></pre>
+<h2>Install</h2>
+<ol>
+<li>Open <strong>Hosts</strong>, then press <strong>Add host</strong> and give it a name.</li>
+<li>Copy the command and run it on that machine. The command works only once.</li>
+<li>Once the host is online, choose the images it may run. Without an image, the host takes no jobs. Debian images need agent v0.9.0.</li>
+</ol>
+<h2>Capacity</h2>
+<p>A host keeps 1 vCPU, 1 GiB of RAM, and 5 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there&#39;s really enough vCPU, RAM, and disk.</p>
+<h2>More than one disk</h2>
+<p>On the host page, under <strong>Disks</strong>, tick the disks VMs may use. At first that&#39;s only the main disk. The host needs agent v0.7.0 or newer.</p>
+<ul>
+<li>Each VM lives entirely on one disk, the one with the most room. Free space isn&#39;t pooled: an 80 GiB VM needs a single disk with 80 GiB free.</li>
+<li>One copy of each image serves every disk, and it stays on the main disk. Use your fastest disk as the main disk, because every VM reads its system from there. Agents older than v0.10.0 still copy images to each disk, about 2.4 GB per image.</li>
+<li>A disk you untick takes no new VMs. VMs already on it run until they finish.</li>
+<li>Disks must be ext4, XFS, or btrfs, and at least 10 GiB.</li>
+</ul>
+<p>Mounted disks show up on their own. For a disk that is still empty, run this on the machine. It asks for confirmation, formats the disk, and mounts it. Disks that already hold data are refused.</p>
+<pre><code class="language-bash">sudo sky-agent disk list
+sudo sky-agent disk add /dev/sdb
+</code></pre>
+<p>On WSL, a new disk often shows up only after <code>sudo sky-agent restart</code>. Restarting stops running VMs.</p>
+<h2>Maintenance</h2>
+<ul>
+<li><strong>Drain</strong> stops new jobs and lets running VMs finish. Use it before you restart the machine.</li>
+<li><strong>Upgrade agent</strong> appears when the agent on a host is outdated. The host is drained, gets the new version, then takes jobs again.</li>
+<li><strong>Revoke host</strong> disconnects the machine for good. VMs still running there are marked as failed.</li>
+</ul>
+<p>Useful commands on the machine:</p>
+<pre><code class="language-bash">sudo sky-agent status
+sudo sky-agent logs -f
+</code></pre>
+<a class="btn" href="../admin/">Next: Running the server</a>
+</main>
+</div>
+<footer>
+<p>© 2026 sky-runner contributors. Free software under the Apache-2.0 license.</p>
+<nav aria-label="Project links">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Releases</a>
+<a href="../security/">Security</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donate</a>
+</nav>
+</footer>
+</body>
+</html>

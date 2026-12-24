@@ -145,6 +145,10 @@ jobs:
           persist-credentials: false
       - name: shellcheck
         run: shellcheck scripts/*.sh && shellcheck -s sh image/*.sh
+      - name: halaman situs sesuai sumbernya (bila gagal, jalankan `bun site/build.js` di ui/)
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w/ui oven/bun:1.4-alpine sh -c 'bun install --frozen-lockfile && bun site/build.js'
+          git status --porcelain site | tee /tmp/site && [ ! -s /tmp/site ]
       - name: compose config
         run: |
           printf 'SKY_PUBLIC_URL=https://ci.example\nPOSTGRES_PASSWORD=ci\n' > .env

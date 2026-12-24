@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Mengelola server: sky-runner</title>
+<meta name="description" content="Halaman ini untuk admin.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/docs/admin/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/admin/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/admin/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Mengelola server: sky-runner">
+<meta property="og:description" content="Halaman ini untuk admin.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/docs/admin/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-id.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, maskot balok kuning, dan dua teknisi di depan rak server">
+<meta property="og:site_name" content="sky-runner">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../../img/favicon.png">
+<link rel="stylesheet" href="../../../style.css">
+<script src="../../../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Langsung ke isi</a>
+<div class="ground">
+<header>
+<a class="brand" href="../../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Utama">
+<a href="../../how-it-works/">Cara kerja</a>
+<a href="../" aria-current="page">Dokumen</a>
+<a href="../../support/">Dukungan</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Bahasa: Bahasa Indonesia"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>ID</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="../../../docs/admin/" hreflang="en" lang="en">English</a><a href="./" hreflang="id" lang="id" aria-current="true">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Tema gelap" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
+</header>
+</div>
+<div class="docs">
+<details class="pages" open>
+<summary>Semua halaman<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<nav aria-label="Dokumen">
+<h2>Memakai</h2>
+<ul>
+<li><a href="../">Mulai</a></li>
+<li><a href="../labels/">Label dan isi VM</a></li>
+<li><a href="../jobs/">Job dan log</a></li>
+<li><a href="../limits/">Batas dan keamanan</a></li>
+<li><a href="../sandbox/">Sandbox</a></li>
+</ul>
+<h2>Menjalankan</h2>
+<ul>
+<li><a href="../install/">Memasang server</a></li>
+<li><a href="../hosts/">Menambah mesin</a></li>
+<li><a href="./" aria-current="page">Mengelola server</a></li>
+</ul>
+<h2>Perlu diketahui</h2>
+<ul>
+<li><a href="../limitations/">Batasan</a></li>
+<li><a href="../security/">Model keamanan</a></li>
+</ul>
+</nav>
+</details>
+<main id="main">
+<h1>Mengelola server</h1>
+<p>Halaman ini untuk admin.</p>
+<h2>Hubungkan GitHub</h2>
+<p>Tanpa GitHub App, sky-runner tidak menerima job. Buka <strong>GitHub App</strong> dan ikuti langkahnya. Alamat server harus https dan bisa dijangkau dari internet.</p>
+<h2>Siapa yang boleh memakai</h2>
+<ul>
+<li><strong>Undangan.</strong> Undang lewat email di halaman <strong>Pengguna</strong>. Tautannya berlaku 7 hari.</li>
+<li><strong>Pendaftaran terbuka.</strong> Kalau diaktifkan, siapa saja yang punya akun GitHub bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.</li>
+</ul>
+<p>Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub.</p>
+<h2>Label, limit, dan tenant</h2>
+<ul>
+<li><strong>Label</strong> mengatur nama yang ditulis di <code>runs-on</code> beserta ukuran VM-nya.</li>
+<li><strong>Limit</strong> berlaku untuk semua tenant.</li>
+<li><strong>Tenant</strong> adalah akun atau organisasi yang memasang GitHub App. Tiap tenant bisa diberi batas sendiri atau ditangguhkan.</li>
+</ul>
+<p>Perubahan berlaku untuk job berikutnya, tanpa restart.</p>
+<h2>Sandbox</h2>
+<p><a href="../sandbox/">Sandbox</a> mati sampai Anda mengisi jatahnya di halaman <strong>Sandbox</strong>. Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent v0.8.0 dan image v0.8.0 atau lebih baru.</p>
+<p>Pengguna memilih Ubuntu atau Debian saat membuat sandbox. Supaya Debian bisa dipilih, centang image Debian di halaman salah satu host.</p>
+<p>Di halaman yang sama, tiap ukuran dan <strong>durasi sebelum tidur</strong> bisa ditambah, diubah, dihapus, atau dinonaktifkan. Sandbox yang sudah ada tidak ikut berubah.</p>
+<p>Sandbox yang tidur melepas vCPU dan RAM, tetapi disknya tetap dihitung. Setelah 7 hari tanpa dibuka ia dihapus; ubah angkanya di <strong>Atur jatah</strong>.</p>
+<p>Dua hal khusus untuk admin:</p>
+<ul>
+<li>Ukuran dan durasi yang nonaktif tetap bisa dipakai admin.</li>
+<li>Saat membuat sandbox, admin bisa memilih <strong>Tidak pernah tidur</strong>. Sandbox itu memakai jatah sampai dihapus, dan menyala lagi sendiri setelah agent atau host di-restart.</li>
+</ul>
+<p>Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.</p>
+<h2>Memperbarui</h2>
+<p>Halaman <strong>Pembaruan</strong> memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.</p>
+<h2>Lupa password admin</h2>
+<p>Jalankan di mesin control plane:</p>
+<pre><code class="language-bash">printf &quot;%s\n&quot; &quot;Password-Baru-1!&quot; | docker compose exec -T controller /sky-runner users set-password &lt;email&gt;
+</code></pre>
+<a class="btn" href="../limitations/">Berikutnya: Batasan</a>
+</main>
+</div>
+<footer>
+<p>© 2026 kontributor sky-runner. Perangkat lunak bebas berlisensi Apache-2.0.</p>
+<nav aria-label="Tautan proyek">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Rilis</a>
+<a href="../security/">Keamanan</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donasi</a>
+</nav>
+</footer>
+</body>
+</html>

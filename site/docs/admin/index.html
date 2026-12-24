@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Running the server: sky-runner</title>
+<meta name="description" content="This page is for admins.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/docs/admin/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/admin/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/admin/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Running the server: sky-runner">
+<meta property="og:description" content="This page is for admins.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/docs/admin/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, the yellow block mascot, and two technicians in front of a server rack">
+<meta property="og:site_name" content="sky-runner">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../img/favicon.png">
+<link rel="stylesheet" href="../../style.css">
+<script src="../../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="ground">
+<header>
+<a class="brand" href="../../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Main">
+<a href="../../how-it-works/">How it works</a>
+<a href="../" aria-current="page">Docs</a>
+<a href="../../support/">Support</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Language: English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>EN</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="./" hreflang="en" lang="en" aria-current="true">English</a><a href="../../id/docs/admin/" hreflang="id" lang="id">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
+</header>
+</div>
+<div class="docs">
+<details class="pages" open>
+<summary>All pages<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<nav aria-label="Docs">
+<h2>Use it</h2>
+<ul>
+<li><a href="../">Getting started</a></li>
+<li><a href="../labels/">Labels and what's in a VM</a></li>
+<li><a href="../jobs/">Jobs and logs</a></li>
+<li><a href="../limits/">Limits and security</a></li>
+<li><a href="../sandbox/">Sandboxes</a></li>
+</ul>
+<h2>Run it</h2>
+<ul>
+<li><a href="../install/">Install the server</a></li>
+<li><a href="../hosts/">Adding machines</a></li>
+<li><a href="./" aria-current="page">Running the server</a></li>
+</ul>
+<h2>Good to know</h2>
+<ul>
+<li><a href="../limitations/">Limitations</a></li>
+<li><a href="../security/">Security model</a></li>
+</ul>
+</nav>
+</details>
+<main id="main">
+<h1>Running the server</h1>
+<p>This page is for admins.</p>
+<h2>Connect GitHub</h2>
+<p>Without a GitHub App, sky-runner receives no jobs. Open <strong>GitHub App</strong> and follow the steps. The server address must be https and reachable from the internet.</p>
+<h2>Who can use it</h2>
+<ul>
+<li><strong>Invitations.</strong> Invite people by email on the <strong>Users</strong> page. The link is valid for 7 days.</li>
+<li><strong>Open sign-up.</strong> When it&#39;s on, anyone with a GitHub account can sign up and run jobs on your machines. Usage limits still apply.</li>
+</ul>
+<p>Admins sign in with email and password. Admin accounts can&#39;t sign in with GitHub.</p>
+<h2>Labels, limits, and tenants</h2>
+<ul>
+<li><strong>Labels</strong> sets the names used in <code>runs-on</code> and their VM sizes.</li>
+<li><strong>Limits</strong> apply to every tenant.</li>
+<li><strong>Tenants</strong> are the accounts or organizations that installed the GitHub App. Each tenant can get its own limits or be suspended.</li>
+</ul>
+<p>Changes apply to the next job, without a restart.</p>
+<h2>Sandboxes</h2>
+<p><a href="../sandbox/">Sandboxes</a> are off until you set a quota on the <strong>Sandbox</strong> page. The quota caps all sandboxes combined and isn&#39;t reserved: runners use it whenever sandboxes don&#39;t. Hosts need agent v0.8.0 and image v0.8.0 or newer.</p>
+<p>Users pick Ubuntu or Debian when they create a sandbox. To make Debian available, tick a Debian image on a host page.</p>
+<p>On the same page, you can add, change, delete, or turn off each size and each <strong>time before sleep</strong>. Existing sandboxes don&#39;t change.</p>
+<p>A sleeping sandbox gives back its vCPUs and RAM, but its disk still counts. It&#39;s deleted after 7 days without being opened; change that number in <strong>Set quota</strong>.</p>
+<p>Two things are for admins only:</p>
+<ul>
+<li>Admins can still use sizes and durations that are off.</li>
+<li>When creating a sandbox, admins can pick <strong>Never sleeps</strong>. That sandbox uses quota until it&#39;s deleted, and starts again on its own after the agent or host restarts.</li>
+</ul>
+<p>An agent upgrade puts every sandbox on that host to sleep once its jobs finish. Their contents stay.</p>
+<h2>Updating</h2>
+<p>The <strong>Updates</strong> page tells you when a new version is out and how to install it. Back up the database before you update.</p>
+<h2>Forgot the admin password</h2>
+<p>Run this on the control plane machine:</p>
+<pre><code class="language-bash">printf &quot;%s\n&quot; &quot;New-Password-1!&quot; | docker compose exec -T controller /sky-runner users set-password &lt;email&gt;
+</code></pre>
+<a class="btn" href="../limitations/">Next: Limitations</a>
+</main>
+</div>
+<footer>
+<p>© 2026 sky-runner contributors. Free software under the Apache-2.0 license.</p>
+<nav aria-label="Project links">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Releases</a>
+<a href="../security/">Security</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donate</a>
+</nav>
+</footer>
+</body>
+</html>

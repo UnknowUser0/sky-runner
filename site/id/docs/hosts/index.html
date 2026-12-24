@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Menambah mesin: sky-runner</title>
+<meta name="description" content="Halaman ini untuk admin. Mesin yang menjalankan VM disebut host.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/docs/hosts/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/hosts/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/hosts/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Menambah mesin: sky-runner">
+<meta property="og:description" content="Halaman ini untuk admin. Mesin yang menjalankan VM disebut host.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/docs/hosts/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-id.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, maskot balok kuning, dan dua teknisi di depan rak server">
+<meta property="og:site_name" content="sky-runner">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../../img/favicon.png">
+<link rel="stylesheet" href="../../../style.css">
+<script src="../../../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Langsung ke isi</a>
+<div class="ground">
+<header>
+<a class="brand" href="../../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Utama">
+<a href="../../how-it-works/">Cara kerja</a>
+<a href="../" aria-current="page">Dokumen</a>
+<a href="../../support/">Dukungan</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Bahasa: Bahasa Indonesia"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>ID</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="../../../docs/hosts/" hreflang="en" lang="en">English</a><a href="./" hreflang="id" lang="id" aria-current="true">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Tema gelap" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
+</header>
+</div>
+<div class="docs">
+<details class="pages" open>
+<summary>Semua halaman<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<nav aria-label="Dokumen">
+<h2>Memakai</h2>
+<ul>
+<li><a href="../">Mulai</a></li>
+<li><a href="../labels/">Label dan isi VM</a></li>
+<li><a href="../jobs/">Job dan log</a></li>
+<li><a href="../limits/">Batas dan keamanan</a></li>
+<li><a href="../sandbox/">Sandbox</a></li>
+</ul>
+<h2>Menjalankan</h2>
+<ul>
+<li><a href="../install/">Memasang server</a></li>
+<li><a href="./" aria-current="page">Menambah mesin</a></li>
+<li><a href="../admin/">Mengelola server</a></li>
+</ul>
+<h2>Perlu diketahui</h2>
+<ul>
+<li><a href="../limitations/">Batasan</a></li>
+<li><a href="../security/">Model keamanan</a></li>
+</ul>
+</nav>
+</details>
+<main id="main">
+<h1>Menambah mesin</h1>
+<p>Halaman ini untuk admin. Mesin yang menjalankan VM disebut host.</p>
+<h2>Syarat</h2>
+<ul>
+<li>CPU x86_64 atau ARM64 dengan KVM aktif: mesin fisik, atau VM dengan nested virtualization.</li>
+<li>Debian 12 disarankan. Ubuntu 24.04 juga bisa.</li>
+<li>Bukan container sistem seperti LXC, Proxmox CT, atau OpenVZ.</li>
+<li>WSL2 bisa untuk uji coba, tetapi host ikut mati saat Windows tidur.</li>
+</ul>
+<p>Periksa KVM di mesinnya:</p>
+<pre><code class="language-bash">ls -l /dev/kvm
+</code></pre>
+<h2>Pasang</h2>
+<ol>
+<li>Buka <strong>Host</strong>, lalu tekan <strong>Tambah host</strong> dan beri nama.</li>
+<li>Salin perintahnya dan jalankan di mesin itu. Perintah hanya bisa dipakai sekali.</li>
+<li>Setelah host online, pilih image yang boleh dijalankan. Tanpa image, host tidak menerima job. Image Debian butuh agent v0.9.0.</li>
+</ol>
+<h2>Kapasitas</h2>
+<p>Host menyisihkan 1 vCPU, 1 GiB RAM, dan 5 GiB di tiap disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.</p>
+<h2>Lebih dari satu disk</h2>
+<p>Di halaman host, bagian <strong>Disk</strong>, centang disk yang boleh dipakai VM. Awalnya hanya disk utama. Host butuh agent v0.7.0 atau lebih baru.</p>
+<ul>
+<li>Satu VM berada utuh di satu disk, yaitu yang paling lega. Sisa dua disk tidak digabung: VM 80 GiB butuh satu disk dengan 80 GiB kosong.</li>
+<li>Image cukup satu untuk semua disk, dan disimpan di disk utama. Pakai disk tercepat sebagai disk utama, karena semua VM membaca sistemnya dari sana. Agent sebelum v0.10.0 masih menyalin image ke tiap disk, sekitar 2,4 GB per image.</li>
+<li>Disk yang dilepas tidak menerima VM baru. VM di sana berjalan sampai selesai.</li>
+<li>Disk harus ext4, XFS, atau btrfs, dan berukuran sedikitnya 10 GiB.</li>
+</ul>
+<p>Disk yang sudah di-mount muncul sendiri. Untuk disk yang masih kosong, jalankan ini di mesinnya. Perintahnya meminta konfirmasi, memformat disk, dan me-mount-nya. Disk yang sudah berisi ditolak.</p>
+<pre><code class="language-bash">sudo sky-agent disk list
+sudo sky-agent disk add /dev/sdb
+</code></pre>
+<p>Di WSL, disk baru sering baru muncul setelah <code>sudo sky-agent restart</code>. Restart menghentikan VM yang berjalan.</p>
+<h2>Pemeliharaan</h2>
+<ul>
+<li><strong>Kosongkan</strong> menghentikan job baru dan membiarkan VM yang berjalan selesai. Pakai ini sebelum me-restart mesin.</li>
+<li><strong>Upgrade agent</strong> muncul bila agent di host sudah lama. Host dikosongkan, dipasangi versi baru, lalu menerima job lagi.</li>
+<li><strong>Cabut host</strong> memutus mesin secara permanen. VM yang masih berjalan di sana ditandai gagal.</li>
+</ul>
+<p>Perintah yang berguna di mesinnya:</p>
+<pre><code class="language-bash">sudo sky-agent status
+sudo sky-agent logs -f
+</code></pre>
+<a class="btn" href="../admin/">Berikutnya: Mengelola server</a>
+</main>
+</div>
+<footer>
+<p>© 2026 kontributor sky-runner. Perangkat lunak bebas berlisensi Apache-2.0.</p>
+<nav aria-label="Tautan proyek">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Rilis</a>
+<a href="../security/">Keamanan</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donasi</a>
+</nav>
+</footer>
+</body>
+</html>

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Memasang server: sky-runner</title>
+<meta name="description" content="sky-runner punya dua bagian. Control plane adalah situs web, antrean, dan databasenya. Host adalah mesin yang menjalankan VM. Keduanya boleh di satu mesin atau terpisah.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/docs/install/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/install/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/install/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Memasang server: sky-runner">
+<meta property="og:description" content="sky-runner punya dua bagian. Control plane adalah situs web, antrean, dan databasenya. Host adalah mesin yang menjalankan VM. Keduanya boleh di satu mesin atau terpisah.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/docs/install/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-id.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kubus, maskot balok kuning, dan dua teknisi di depan rak server">
+<meta property="og:site_name" content="sky-runner">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../../img/favicon.png">
+<link rel="stylesheet" href="../../../style.css">
+<script src="../../../site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Langsung ke isi</a>
+<div class="ground">
+<header>
+<a class="brand" href="../../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Utama">
+<a href="../../how-it-works/">Cara kerja</a>
+<a href="../" aria-current="page">Dokumen</a>
+<a href="../../support/">Dukungan</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<div class="prefs">
+<details class="lang">
+<summary aria-label="Bahasa: Bahasa Indonesia"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></svg><span>ID</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div><a href="../../../docs/install/" hreflang="en" lang="en">English</a><a href="./" hreflang="id" lang="id" aria-current="true">Bahasa Indonesia</a></div>
+</details>
+<button class="theme" type="button" aria-label="Tema gelap" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/></svg></button>
+</div>
+</header>
+</div>
+<div class="docs">
+<details class="pages" open>
+<summary>Semua halaman<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<nav aria-label="Dokumen">
+<h2>Memakai</h2>
+<ul>
+<li><a href="../">Mulai</a></li>
+<li><a href="../labels/">Label dan isi VM</a></li>
+<li><a href="../jobs/">Job dan log</a></li>
+<li><a href="../limits/">Batas dan keamanan</a></li>
+<li><a href="../sandbox/">Sandbox</a></li>
+</ul>
+<h2>Menjalankan</h2>
+<ul>
+<li><a href="./" aria-current="page">Memasang server</a></li>
+<li><a href="../hosts/">Menambah mesin</a></li>
+<li><a href="../admin/">Mengelola server</a></li>
+</ul>
+<h2>Perlu diketahui</h2>
+<ul>
+<li><a href="../limitations/">Batasan</a></li>
+<li><a href="../security/">Model keamanan</a></li>
+</ul>
+</nav>
+</details>
+<main id="main">
+<h1>Memasang server</h1>
+<p>sky-runner punya dua bagian. Control plane adalah situs web, antrean, dan databasenya. Host adalah mesin yang menjalankan VM. Keduanya boleh di satu mesin atau terpisah.</p>
+<h2>Yang dibutuhkan</h2>
+<ul>
+<li><strong>Untuk control plane:</strong> server Linux apa pun dengan Docker dan Compose. Tidak butuh KVM. Di Debian dan Ubuntu, skrip pemasang menambahkan Docker sendiri.</li>
+<li><strong>Untuk host:</strong> mesin x86_64 atau ARM64 dengan KVM. Lihat <a href="../hosts/">Menambah mesin</a>.</li>
+<li><strong>Domain publik dengan HTTPS</strong>, lewat reverse proxy milik Anda, misalnya Caddy, nginx, Traefik, atau Dokploy. GitHub mengirim event ke alamat ini.</li>
+</ul>
+<h2>1. Jalankan control plane</h2>
+<pre><code class="language-bash">git clone https://github.com/UnknowUser0/sky-runner.git &amp;&amp; cd sky-runner
+cp .env.example .env &amp;&amp; nano .env
+sudo ./scripts/install-controller.sh
+</code></pre>
+<p>Di <code>.env</code>, isi <code>SKY_PUBLIC_URL</code> dengan alamat yang akan dibuka orang, misalnya <code>https://runner.contoh.com</code>. <code>POSTGRES_PASSWORD</code> diisi acak oleh skrip bila Anda mengosongkannya. Image-nya tinggal diunduh, jadi tidak ada yang dikompilasi di server Anda.</p>
+<p><strong>Simpan salinan <code>.env</code> di tempat aman.</strong> Password database juga mengenkripsi kredensial GitHub App, jadi jangan menggantinya nanti tanpa mengisi <code>SKY_MASTER_KEY</code> dengan nilai lama.</p>
+<h2>2. Atur reverse proxy</h2>
+<p>Control plane mendengarkan di <code>127.0.0.1:8080</code> lewat HTTP biasa. HTTPS diurus proxy Anda. Proxy butuh batas waktu baca minimal 45 detik, dukungan WebSocket, serta header <code>X-Forwarded-For</code> dan <code>X-Forwarded-Proto</code>.</p>
+<p>Caddy mengurus semuanya sendiri, termasuk sertifikat:</p>
+<pre><code class="language-caddyfile">runner.contoh.com {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+</code></pre>
+<p>nginx:</p>
+<pre><code class="language-nginx">map $http_upgrade $sky_connection { default upgrade; &#39;&#39; &#39;&#39;; }
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name runner.contoh.com;
+    ssl_certificate     /etc/letsencrypt/live/runner.contoh.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/runner.contoh.com/privkey.pem;
+
+    client_max_body_size 1m;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $sky_connection;
+    }
+}
+</code></pre>
+<p>Bila domainnya lewat proxy Cloudflare, pilih mode SSL/TLS <strong>Full (strict)</strong>. Mode Flexible membuat pengalihan yang tidak berhenti.</p>
+<h2>3. Buat akun admin</h2>
+<p>Buka alamat Anda di browser. Kunjungan pertama meminta Anda membuat akun super admin.</p>
+<p><strong>Lakukan segera.</strong> Selama belum ada akun, siapa pun yang mencapai alamat itu bisa membuatnya. Bila belum sempat, batasi dulu aksesnya di proxy.</p>
+<h2>4. Hubungkan GitHub App</h2>
+<p>Satu GitHub App melayani semua akun yang memasangnya. Di dashboard, buka <strong>Pengaturan</strong>, lalu <strong>GitHub App</strong>. Halaman itu menampilkan semua nilai yang perlu disalin.</p>
+<ol>
+<li>Di GitHub, buka <strong>Settings → Developer settings → GitHub Apps → New GitHub App</strong>.</li>
+<li>Salin homepage URL, callback URL, webhook URL, dan webhook secret dari dashboard. Centang <strong>Request user authorization (OAuth) during installation</strong>.</li>
+<li>Atur izin seperti di bawah. Biarkan yang lain <em>No access</em>.</li>
+<li>Di <strong>Subscribe to events</strong>, centang <strong>Workflow job</strong> saja.</li>
+<li>Pilih <strong>Any account</strong> bila orang lain akan memakai runner Anda. Bila tidak, pilih <strong>Only on this account</strong>.</li>
+<li>Buat App-nya, catat <strong>App ID</strong>, dan buat private key.</li>
+<li>Kembali ke dashboard, isi App ID, tempel isi berkas <code>.pem</code>, lalu tekan <strong>Simpan dan hubungkan</strong>. Hapus berkasnya setelah itu.</li>
+</ol>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th scope="col">Izin</th>
+<th scope="col">Akses</th>
+<th scope="col">Gunanya</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Repository: Actions</td>
+<td>Read-only</td>
+<td>Memeriksa fork, serta menampilkan langkah dan log</td>
+</tr>
+<tr>
+<td>Repository: Administration</td>
+<td>Read and write</td>
+<td>Mendaftarkan runner di akun pribadi</td>
+</tr>
+<tr>
+<td>Repository: Metadata</td>
+<td>Read-only</td>
+<td>Wajib untuk semua App</td>
+</tr>
+<tr>
+<td>Organization: Self-hosted runners</td>
+<td>Read and write</td>
+<td>Mendaftarkan runner di organisasi</td>
+</tr>
+</tbody></table></div>
+<p>Supaya pengguna bisa mengaitkan akun GitHub-nya, buat juga <strong>client secret</strong> di GitHub dan isikan bersama client ID di dashboard.</p>
+<h2>5. Tambah host</h2>
+<p>Buka <strong>Host</strong>, tekan <strong>Tambah host</strong>, lalu jalankan perintahnya di mesin ber-KVM Anda. Setelah itu pilih image yang boleh dijalankan host. Selengkapnya di <a href="../hosts/">Menambah mesin</a>.</p>
+<h2>6. Jalankan job</h2>
+<p>Pasang GitHub App di akun atau organisasi Anda lewat tautan di dashboard, lalu tulis <code>runs-on: sky-runner-medium</code> di workflow. Contoh lengkapnya ada di <a href="../">Mulai</a>.</p>
+<p><strong>Repo publik di organisasi:</strong> grup runner <em>Default</em> milik GitHub tidak melayani repo publik. Bila job-nya terus mengantre, izinkan repo publik di <strong>Organization settings → Actions → Runner groups</strong>.</p>
+<h2>Menjalankan host di dalam VM</h2>
+<p>Mesin di bawahnya harus meneruskan fitur virtualisasi, dan job berjalan lebih lambat daripada di mesin fisik.</p>
+<ul>
+<li><strong>Proxmox:</strong> pilih tipe prosesor <strong>host</strong> untuk VM itu, lalu matikan dan nyalakan lagi. Container Proxmox (CT) tidak bisa.</li>
+<li><strong>VMware:</strong> saat VM mati, centang <strong>Expose hardware assisted virtualization to the guest OS</strong>.</li>
+<li><strong>Hyper-V:</strong> saat VM mati, jalankan <code>Set-VMProcessor -VMName &lt;nama&gt; -ExposeVirtualizationExtensions $true</code>.</li>
+<li><strong>Cloud:</strong> server dedicated atau bare metal paling aman. Kebanyakan paket VPS kecil tidak menyediakan KVM.</li>
+</ul>
+<h3>WSL2</h3>
+<p>WSL2 cukup untuk uji coba. Isi <code>systemd=true</code> di bagian <code>[boot]</code> pada <code>/etc/wsl.conf</code>. Di Windows 11, tambahkan ini ke <code>%UserProfile%\.wslconfig</code> supaya WSL tidak berhenti saat terminal ditutup:</p>
+<pre><code class="language-ini">[general]
+instanceIdleTimeout=-1
+
+[wsl2]
+nestedVirtualization=true
+vmIdleTimeout=-1
+</code></pre>
+<p>Jalankan <code>wsl --shutdown</code>, buka WSL lagi, lalu tambahkan host-nya.</p>
+<h2>Undangan lewat email</h2>
+<p>Tanpa server email, dashboard menampilkan tautan undangan untuk Anda kirim sendiri. Supaya terkirim lewat email, isi baris <code>SKY_SMTP_*</code> di <code>.env</code>, lalu jalankan <code>docker compose up -d</code>.</p>
+<h2>Cadangan dan pembaruan</h2>
+<p>Cadangkan dua hal dan simpan terpisah: database dan <code>.env</code>. Tanpa <code>.env</code>, kredensial GitHub App di dalam cadangan tidak bisa dibaca.</p>
+<pre><code class="language-bash">docker compose exec -T postgres pg_dump -U skyrunner -Fc skyrunner &gt; sky-runner.dump
+</code></pre>
+<p>Untuk memperbarui, baca catatan rilisnya, buat cadangan, lalu ambil versi baru. Ganti <code>X.Y.Z</code> dengan nomornya, dan isi <code>SKY_VERSION</code> di <code>.env</code> dengan nomor yang sama sebelum menjalankan baris terakhir:</p>
+<pre><code class="language-bash">git fetch --tags &amp;&amp; git checkout vX.Y.Z
+sudo ./scripts/install-controller.sh
+</code></pre>
+<p>Setelah itu tekan <strong>Upgrade agent</strong> di tiap host yang ditandai lama.</p>
+<h2>Bila ada masalah</h2>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th scope="col">Yang terlihat</th>
+<th scope="col">Yang bisa dilakukan</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Situs tidak terbuka, atau GitHub melaporkan <code>502</code></td>
+<td>Jalankan <code>curl http://127.0.0.1:8080/healthz</code> di server. Bila berhasil, periksa proxy Anda.</td>
+</tr>
+<tr>
+<td>GitHub melaporkan <code>401</code> untuk webhook</td>
+<td>Salin ulang webhook secret dari dashboard ke GitHub.</td>
+</tr>
+<tr>
+<td>GitHub melaporkan <code>503</code> untuk webhook</td>
+<td>GitHub App belum terhubung. Selesaikan langkah 4.</td>
+</tr>
+<tr>
+<td>Login ditolak karena origin</td>
+<td><code>SKY_PUBLIC_URL</code> harus sama dengan alamat di browser Anda.</td>
+</tr>
+<tr>
+<td>Host baru tidak pernah online</td>
+<td>Jalankan <code>journalctl -u sky-agent -f</code> di mesin itu.</td>
+</tr>
+<tr>
+<td>Host online tetapi tidak menerima job</td>
+<td>Pilih image di halamannya dan tunggu unduhannya selesai.</td>
+</tr>
+<tr>
+<td>Job terus mengantre</td>
+<td>Periksa label, limit, dan alasan di halaman job.</td>
+</tr>
+</tbody></table></div>
+<a class="btn" href="../hosts/">Berikutnya: Menambah mesin</a>
+</main>
+</div>
+<footer>
+<p>© 2026 kontributor sky-runner. Perangkat lunak bebas berlisensi Apache-2.0.</p>
+<nav aria-label="Tautan proyek">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Rilis</a>
+<a href="../security/">Keamanan</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donasi</a>
+</nav>
+</footer>
+</body>
+</html>
