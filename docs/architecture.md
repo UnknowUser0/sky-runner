@@ -436,7 +436,7 @@ sky-runner/
 ├── docker-compose.yml       # controller (image GHCR, berisi UI) + Postgres + Redis + monitoring opsional; tanpa path host, tanpa Caddy/image-builder
 ├── Dockerfile               # image controller (berisi juga sky-agent)
 ├── .env.example             # hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD yang wajib
-├── README.md, CONTRIBUTING.md, SECURITY.md, LICENSE
+├── README.md, README.id.md, CONTRIBUTING.md, SECURITY.md, LICENSE
 └── go.mod
 ```
 
