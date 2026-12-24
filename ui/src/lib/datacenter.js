@@ -8,8 +8,8 @@ export const UNIT = 0.27 // tinggi satu server 2U
 export const DOOR = 3.6
 const LINE = 4.2 // jarak antarbaris: lorong 3
 const GAP = 2.6 // lorong samping
-const MONITOR = 6
-const NORTH = 2.2, SOUTH = 4 // ruang kosong di belakang baris pertama dan di depan baris terakhir
+const MONITOR = 8
+const NORTH = 2.2, SOUTH = 8 // ruang kosong di belakang baris pertama dan di depan baris terakhir
 
 export function plan(count) {
   const racks = Math.max(1, Math.ceil(count / PER_RACK)), rows = Math.ceil(racks / PER_ROW)
@@ -19,7 +19,7 @@ export function plan(count) {
     const lines = Math.ceil(rows / blocks)
     const w = blocks * cols * RACK.w + (blocks + 1) * GAP
     const d = MONITOR + NORTH + (lines - 1) * LINE + RACK.d + SOUTH
-    const side = Math.max(w, d, 13.5)
+    const side = Math.max(w, d)
     if (!best || side < best.side) best = { side, blocks, lines, w }
   }
   const { side, blocks, lines } = best
@@ -34,9 +34,11 @@ export function plan(count) {
     for (let c = 0; c < n; c++) list.push({ x: x0 + (c + 0.5) * RACK.w, z })
     solids.push({ x0, x1: x0 + n * RACK.w, z0: z - RACK.d / 2, z1: z + RACK.d / 2, h: RACK.h })
   }
-  const desk = { x0: -1.8, x1: 1.8, z0: wall - 3.1, z1: wall - 2.3, h: 0.7 }
-  const glass = [[-side / 2, -DOOR / 2], [DOOR / 2, side / 2]].map(([x0, x1]) => ({ x0, x1, z0: wall - 0.06, z1: wall + 0.06, h: 2.2, clear: true }))
-  return { side, wall, racks: list, solids: [...solids, desk, ...glass], desk, glass, start: { x: 0, z: solids[0].z1 + 2.4 }, screen: { x: 2.7, z: wall - 2.7 } }
+  // Meja operator berjajar sepanjang ruang monitoring, satu selalu di depan pintu.
+  const desks = []
+  for (let i = -Math.floor((side / 2 - 2.8) / 6); i * 6 + 2.8 <= side / 2; i++) desks.push({ x0: i * 6 - 1.8, x1: i * 6 + 1.8, z0: wall - 2.7, z1: wall - 1.9, h: 0.75 })
+  const glass = [[-side / 2, -DOOR / 2], [DOOR / 2, side / 2]].map(([x0, x1]) => ({ x0, x1, z0: wall - 0.06, z1: wall + 0.06, h: 3.2, clear: true }))
+  return { side, wall, racks: list, solids: [...solids, ...desks, ...glass], desks, glass, start: { x: 0, z: solids[0].z1 + 2.4 }, screen: { x: 3, z: wall - 6.7 }, watch: { x: 0, z: wall - 4.2 } }
 }
 
 // Letak server ke-i: rak, lalu slot dari atas ke bawah.

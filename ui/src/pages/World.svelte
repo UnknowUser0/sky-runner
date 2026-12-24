@@ -9,7 +9,8 @@
   import { num, tr } from '../lib/i18n.js'
   let { c, err, title, summary, stateOf, onnumbers, onfail } = $props()
   let el, world = $state.raw(null)
-  let near = $state(''), rack = $state(-1), picked = $state(-1), above = $state(false), walked = $state(false)
+  let near = $state(''), rack = $state(-1), picked = $state(-1), mode = $state(''), walked = $state(false)
+  const above = $derived(mode === 'above')
   const list = $derived(rack < 0 ? [] : c.servers.slice(rack * PER_RACK, (rack + 1) * PER_RACK).map((s, i) => ({ ...s, i: rack * PER_RACK + i })))
   const vm = (n) => tr('{n} VM', { n })
   const name = (i) => tr('Server {n}', { n: i + 1 })
@@ -22,7 +23,8 @@
       : tr('{name} menjalankan {vm}. Terpakai {used} dari {cpu} vCPU dan {mem} dari {ram} GiB RAM.', { name: name(picked), vm: vm(s.vms), used: num(s.used_vcpu), cpu: num(s.vcpu), mem: num(Math.round(s.used_memory_mib / 1024)), ram: num(Math.round(s.memory_mib / 1024)) })
     if (near === 'screen') return tr('Ini ruang monitoring. Tiap petak di layar adalah satu server, dan batangnya menunjukkan CPU yang terpakai.')
     if (rack >= 0) return list.length ? tr('Ini rak {n}. Pilih satu server untuk melihat isinya.', { n: rack + 1 }) : tr('Rak ini masih kosong. Server muncul di sini begitu ada host yang mendaftar.')
-    return walked ? tr('Dekati sebuah rak, dan saya ceritakan isinya.') : tr('Halo, saya Kubus. Klik atau ketuk lantai untuk berjalan, dan geser untuk melihat sekeliling. Tombol WASD juga bisa.')
+    if (mode === 'pov') return tr('Sekarang kamu melihat dari mata saya. Geser untuk menoleh, klik untuk berjalan, dan scroll mundur untuk keluar.')
+    return walked ? tr('Dekati sebuah rak, dan saya ceritakan isinya.') : tr('Halo, saya Kubus. Klik atau ketuk lantai untuk berjalan, dan geser untuk melihat sekeliling. Scroll maju atau tekan POV untuk melihat dari mata saya.')
   })
 
   onMount(() => {
@@ -34,11 +36,11 @@
         w = createWorld(el, {
           calm,
           onlost: onfail,
+          onview: (m) => (mode = m),
           onnear(place, at, pick) {
             if (pick !== undefined) picked = pick
             if (place !== near && near) walked = true
             ;(near = place), (rack = at)
-            above = w?.isAbove() ?? false
           },
         })
       } catch {
@@ -59,7 +61,6 @@
     if (world?.key(e.code, on)) {
       e.preventDefault()
       walked = true
-      above = false
     }
   }
 </script>
@@ -74,8 +75,9 @@
     {#if err}<p class="error" role="alert">{err}</p>{/if}
   </div>
   <div class="tools">
-    <button type="button" class="btn sm" onclick={() => ((above = false), (walked = true), world?.toScreen())}>{tr('Ruang monitoring')}</button>
-    <button type="button" class="btn sm" aria-pressed={above} onclick={() => world?.above((above = !above))}>{tr('Lihat dari atas')}</button>
+    <button type="button" class="btn sm" onclick={() => ((walked = true), world?.toScreen())}>{tr('Ruang monitoring')}</button>
+    <button type="button" class="btn sm" aria-pressed={mode === 'pov'} onclick={() => world?.look(mode === 'pov' ? '' : 'pov')}>{tr('POV')}</button>
+    <button type="button" class="btn sm" aria-pressed={above} onclick={() => world?.look(above ? '' : 'above')}>{tr('Lihat dari atas')}</button>
     <button type="button" class="btn sm" onclick={onnumbers}>{tr('Tampilan angka')}</button>
   </div>
   <div class="guide">
@@ -91,7 +93,7 @@
 </section>
 
 <style>
-  .stage { position: relative; height: calc(100svh - 72px); min-height: 560px; overflow: hidden; background: light-dark(#fff3cf, #17150f); }
+  .stage { position: relative; height: calc(100svh - 72px); min-height: 560px; overflow: hidden; background: light-dark(#e4e7e9, #101214); }
   .view { position: absolute; inset: 0; cursor: grab; touch-action: pan-y; user-select: none; }
   .view:active { cursor: grabbing; }
   .view:focus-visible { outline-offset: -4px; }

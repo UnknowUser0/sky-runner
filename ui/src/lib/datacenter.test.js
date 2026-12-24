@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { screenLayout } from './screen.js'
 import { PER_ROW, RACK, blocked, facing, plan, route, slot } from './datacenter.js'
 
 test('denah: 8 server per rak, 8 rak per baris, semua di dalam ruang persegi', () => {
@@ -28,7 +29,7 @@ test('slot: tiap server punya tempat sendiri', () => {
 test('route: sampai ke depan tiap rak dan ke layar tanpa menembus apa pun', () => {
   for (const n of [1, 70, 1000]) {
     const p = plan(n)
-    for (const to of [p.screen, ...p.racks.map((r) => ({ x: r.x, z: r.z + 2 }))]) {
+    for (const to of [p.screen, p.watch, ...p.racks.map((r) => ({ x: r.x, z: r.z + 2 }))]) {
       const way = route(p, p.start, to)
       expect(way.at(-1)).toEqual(to)
       let a = p.start
@@ -40,4 +41,16 @@ test('route: sampai ke depan tiap rak dan ke layar tanpa menembus apa pun', () =
     p.racks.forEach((r, i) => expect(facing(p, r.x, r.z + 2)).toBe(i))
   }
   expect(route(plan(1), plan(1).start, plan(1).racks[0])).toEqual([])
+})
+
+test('layar: melebar mengikuti jumlah server, petak baru mengecil setelah dinding penuh', () => {
+  let last = 0
+  for (const n of [0, 1, 4, 12, 20, 40, 64, 200, 1000, 5000]) {
+    const max = plan(n).side - 2, L = screenLayout(n, max)
+    expect(L.cols * L.rows >= n && L.w <= max && L.cols * L.tw <= L.w && L.h <= 4.9).toBe(true)
+    expect(L.w >= last - 2).toBe(true)
+    if (n && L.tw < 1.7) expect(L.w).toBeGreaterThan(max * 0.85)
+    last = L.w
+  }
+  expect(screenLayout(40, 99).w).toBeGreaterThan(screenLayout(20, 99).w * 1.8)
 })

@@ -16,6 +16,9 @@ Disetujui 2026-12-24.
 - three.js, dimuat hanya di halaman ini. 1 host = 1 server 2U, 8 server per rak, 8 rak per baris, lantai persegi.
 - Running, idle, mati: lampu dan tulisan. Satu layar besar menampilkan beban tiap server.
 - Kubus dijalankan dengan WASD, panah, klik, atau sentuhan, dan menjelaskan benda di dekatnya.
+- Gaya aula nyata: beton poles dengan pantulan, dinding putih, atap baja, jalur kabel, pendingin gantung.
+- Scroll maju atau tombol POV: melihat dari mata Kubus. Scroll mundur keluar lagi.
+- Layar monitoring melebar mengikuti jumlah server. Petaknya baru mengecil setelah dinding penuh.
 - Tampilan angka lama tetap ada lewat tombol, dan dipakai bila WebGL tidak ada.
 - Publik kini melihat jumlah, status, dan beban server. Nama dan id host tidak dikirim.
 
