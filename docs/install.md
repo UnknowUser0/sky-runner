@@ -271,7 +271,7 @@ Upgrade agent: tekan **Upgrade agent** di halaman host pada konsol, atau jalanka
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash
 ```
 
-Base image diperbarui agent sendiri saat versi di control plane berubah. Rollback binary: `curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart; bila binary dan unit systemd tidak berubah, agent tidak di-restart. Dari clone repo, `sudo ./scripts/install-agent.sh` dengan opsi yang sama juga bisa dipakai.
+Base image diperbarui agent sendiri saat versi di control plane berubah. Rollback binary: `curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --rollback`. Semua VM yang sedang berjalan dihentikan saat agent restart, sedangkan sandbox hanya ditidurkan; bila binary dan unit systemd tidak berubah, agent tidak di-restart. Dari clone repo, `sudo ./scripts/install-agent.sh` dengan opsi yang sama juga bisa dipakai.
 
 Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 

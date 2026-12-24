@@ -1,20 +1,18 @@
 import { expect, test } from 'bun:test'
-import { hoursFor, hoursLeft, left, parseHours, sizeLabel, sizeName } from './sandbox.js'
+import { boxState, left, sizeLabel, sizeName } from './sandbox.js'
 
-test('pilihan lama sandbox', () => {
-  expect(hoursFor([1, 4, 12, 24], 24)).toEqual([1, 4, 12, 24])
-  expect(hoursFor([1, 4, 12], 6)).toEqual([1, 4])
-  expect(hoursFor([4, 12], 3)).toEqual([3])
-  expect(parseHours('12, 2 2,6', 24)).toEqual([2, 6, 12])
-  for (const bad of ['', '0', '25', '1.5', '1 jam', '1 2 3 4 5 6 7 8 9']) expect(parseHours(bad, 24)).toBe(null)
-  const at = (h) => new Date(h * 3600e3).toISOString()
-  expect(hoursLeft({ created_at: at(0), expires_at: at(4) }, 24)).toBe(20)
-  expect(hoursLeft({ created_at: at(0), expires_at: at(24) }, 24)).toBe(0)
-  expect(hoursLeft({ created_at: at(0), expires_at: at(23.5) }, 24)).toBe(1)
-  expect(hoursLeft({ created_at: at(0), expires_at: at(24) }, 12)).toBe(0) // admin menurunkan batas
-  expect(hoursFor([1, 4], 0)).toEqual([])
-  expect(hoursLeft({ created_at: at(0), expires_at: null }, 24)).toBe(0)
-  expect(left({ expires_at: null }, 0)).toBe('Tanpa batas waktu')
+test('yang terjadi bila sandbox dibiarkan', () => {
+  const now = 1.8e12
+  const at = (h) => new Date(now + h * 3600e3).toISOString()
+  expect(left({ status: 'running', idle_hours: 4, sleep_at: at(3) }, now)).toBe('Tidur dalam 3 jam 0 mnt')
+  expect(left({ status: 'running', idle_hours: 4, sleep_at: at(0) }, now + 1)).toBe('Segera tidur')
+  expect(left({ status: 'running', idle_hours: null, sleep_at: null }, now)).toBe('Tidak pernah tidur')
+  expect(left({ status: 'sleeping', delete_at: at(167) }, now)).toBe('Dihapus dalam 6 hari')
+  expect(left({ status: 'sleeping', delete_at: at(5) }, now)).toBe('Dihapus dalam 5 jam 0 mnt')
+  expect(left({ status: 'sleeping', waking: true, delete_at: at(5) }, now)).toBe('')
+  expect(left({ status: 'booting', idle_hours: null }, now)).toBe('')
+  expect(boxState({ status: 'sleeping', waking: true })[0]).toBe('prep')
+  expect(boxState({ status: 'sleeping' })[0]).toBe('off')
 })
 
 test('nama ukuran bawaan tetap satu kunci', () => {

@@ -53,7 +53,7 @@ services:
   controller:
     # Dibangun CI dan di-pull dari GHCR. Build lokal: docker build -t sky-runner-controller:dev .
     # lalu SKY_IMAGE=sky-runner-controller dan SKY_VERSION=dev di .env.
-    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.7.0}
+    image: ${SKY_IMAGE:-ghcr.io/unknowuser0/sky-runner/controller}:${SKY_VERSION:-0.8.0}
     restart: unless-stopped
     command: ["serve"]
     # HTTP biasa tanpa TLS: hanya di 127.0.0.1 host, untuk reverse proxy di host yang

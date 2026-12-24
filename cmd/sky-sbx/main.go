@@ -299,10 +299,32 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // --- sandbox -------------------------------------------------------------------------
 
 type sandbox struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Status    string     `json:"status"`
-	ExpiresAt *time.Time `json:"expires_at"` // null = tanpa batas
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Status   string     `json:"status"`
+	Hours    *int       `json:"idle_hours"` // null = tidak pernah tidur
+	SleepAt  *time.Time `json:"sleep_at"`
+	DeleteAt *time.Time `json:"delete_at"`
+}
+
+// next menjelaskan apa yang terjadi bila sandbox dibiarkan.
+func (b sandbox) next(now time.Time) string {
+	left := func(t time.Time) string {
+		d := max(t.Sub(now), 0)
+		if d >= 48*time.Hour {
+			return fmt.Sprintf("%d hari", int(d.Hours())/24)
+		}
+		return fmt.Sprintf("%d jam %d menit", int(d.Hours()), int(d.Minutes())%60)
+	}
+	switch {
+	case b.Status == "sleeping" && b.DeleteAt != nil:
+		return "dihapus dalam " + left(*b.DeleteAt)
+	case b.Status == "running" && b.SleepAt != nil:
+		return "tidur dalam " + left(*b.SleepAt)
+	case b.Status == "running" && b.Hours == nil:
+		return "tidak pernah tidur"
+	}
+	return "-"
 }
 
 func (c *client) sandboxes(ctx context.Context) ([]sandbox, error) {
@@ -321,18 +343,13 @@ func (c *client) list(ctx context.Context) error {
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NAMA\tSSH\tKEADAAN\tSISA WAKTU")
+	fmt.Fprintln(w, "NAMA\tSSH\tKEADAAN\tBILA DIBIARKAN")
 	for _, b := range l {
-		state, ok := map[string]string{"running": "menyala", "stopping": "sedang dihapus"}[b.Status]
+		state, ok := map[string]string{"running": "menyala", "suspending": "mulai tidur", "sleeping": "tidur", "stopping": "sedang dihapus"}[b.Status]
 		if !ok {
 			state = "disiapkan"
 		}
-		left := "tanpa batas"
-		if b.ExpiresAt != nil {
-			t := max(time.Until(*b.ExpiresAt), 0)
-			left = fmt.Sprintf("%d jam %d menit", int(t.Hours()), int(t.Minutes())%60)
-		}
-		fmt.Fprintf(w, "%s\tssh %s@%s\t%s\t%s\n", b.Name, sshName(b.ID), sshHost, state, left)
+		fmt.Fprintf(w, "%s\tssh %s@%s\t%s\t%s\n", b.Name, sshName(b.ID), sshHost, state, b.next(time.Now()))
 	}
 	return w.Flush()
 }
@@ -349,9 +366,6 @@ func (c *client) session(ctx context.Context, name string, opts, command []strin
 	id := ""
 	for _, b := range l {
 		if b.Name == name && b.Status != "stopping" {
-			if b.Status != "running" {
-				return errors.New("sandbox masih disiapkan; coba lagi sebentar lagi")
-			}
 			id = b.ID
 		}
 	}
@@ -398,10 +412,22 @@ type sshAccess struct {
 	User    string `json:"user"` // kosong: image host belum mengenal nama sbx_ID
 }
 
-// authorize memasang kunci perangkat ini di sandbox dan mengambil kunci host-nya.
+// authorize memasang kunci perangkat ini di sandbox dan mengambil kunci host-nya. Server membangunkan
+// sandbox yang tidur; selama belum menyala ia menjawab 425.
 func (c *client) authorize(ctx context.Context, id string) (k sshAccess, err error) {
-	err = c.api(ctx, "POST", "/sandboxes/"+url.PathEscape(id)+"/ssh", nil, &k)
-	return k, err
+	for first := true; ; first = false {
+		err = c.api(ctx, "POST", "/sandboxes/"+url.PathEscape(id)+"/ssh", nil, &k)
+		var ae *apiError
+		if !errors.As(err, &ae) || ae.status != http.StatusTooEarly {
+			return k, err
+		}
+		if first {
+			fmt.Fprintln(os.Stderr, "Menunggu sandbox menyala. Bila host-nya penuh, ini menunggu sampai ada tempat. Ctrl+C untuk berhenti.")
+		}
+		if !sleep(ctx, time.Second) {
+			return k, ctx.Err()
+		}
+	}
 }
 
 // exePath: alamat di PATH lebih dulu, karena Homebrew menaruh binary di folder yang berganti tiap versi.

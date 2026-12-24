@@ -77,8 +77,8 @@ func people(t *testing.T) (srv *httptest.Server, st *store.Store, admin, ani, bu
 	if _, err := st.Pool.Exec(ctx, `INSERT INTO hosts (id, name, token_hash, vcpu_total, memory_mib_total, disk_gib_total) VALUES ('h-1', 'h', '\x00', 8, 16384, 200)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Pool.Exec(ctx, `INSERT INTO sandboxes (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, status, expires_at)
-		VALUES ('sb-a', $1, 'h-1', 'coba', 'linux-x64', 1, 2048, 10, 'running', now() + interval '1 hour')`, aniID); err != nil {
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO sandboxes (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, status, idle_minutes, active_at)
+		VALUES ('sb-a', $1, 'h-1', 'coba', 'linux-x64', 1, 2048, 10, 'running', 60, now() - interval '30 minutes')`, aniID); err != nil {
 		t.Fatal(err)
 	}
 	return
@@ -156,11 +156,13 @@ func TestTerminalAuth(t *testing.T) {
 	ws, _ := dial(srv, path, hdr(ani, srv.URL))
 	time.Sleep(150 * time.Millisecond)
 	echoes(t, ws) // beberapa pemeriksaan sudah lewat, sesi yang sah tetap hidup
+	if b, err := st.UserSandbox(context.Background(), aniID, "sb-a"); err != nil || time.Until(*b.SleepAt) < 59*time.Minute {
+		t.Fatalf("terminal yang terbuka harus menunda tidur: %+v %v", b, err)
+	}
 	if err := st.DeleteSession(context.Background(), ani.jar[0].Value); err != nil {
 		t.Fatal(err)
 	}
 	closes(t, ws)
-	_ = aniID
 }
 
 func TestSandboxAPI(t *testing.T) {
@@ -172,7 +174,7 @@ func TestSandboxAPI(t *testing.T) {
 	if code, out, _ := ani.do("POST", "/api/v1/me/sandboxes", map[string]any{"name": "dua", "size": "small", "hours": 1}); code != 409 || out["error"] != store.ErrSandboxOff.Error() {
 		t.Fatalf("%d %v", code, out)
 	}
-	set := store.SandboxSettings{VCPU: 4, MemoryMiB: 8192, DiskGiB: 100, PerUser: 2, MaxHours: 4}
+	set := store.SandboxSettings{VCPU: 4, MemoryMiB: 8192, DiskGiB: 100, PerUser: 2}
 	if code, _, _ := ani.do("PUT", "/api/v1/sandboxes/settings", set); code != 403 {
 		t.Fatalf("pengguna mengubah jatah = %d", code)
 	}
@@ -218,11 +220,22 @@ func TestSandboxAPI(t *testing.T) {
 		t.Fatal(code, s)
 	}
 
-	if code, _, _ := ani.do("POST", "/api/v1/me/sandboxes/sb-a/extend", map[string]any{"hours": 24}); code != 200 {
-		t.Fatal(code)
+	waking := func(c *client) bool {
+		if code, _, _ := c.do("POST", "/api/v1/me/sandboxes/sb-a/wake", nil); code != 200 {
+			t.Fatal(code)
+		}
+		b, err := st.UserSandbox(ctx, 2, "sb-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Waking
 	}
-	if code, _, _ := ani.do("POST", "/api/v1/me/sandboxes/sb-a/extend", map[string]any{"hours": 1}); code != 409 {
-		t.Fatal("lewat batas jam harus ditolak")
+	_, _ = st.Pool.Exec(ctx, `UPDATE sandboxes SET status = 'sleeping', slept_at = now()`)
+	if waking(budi) || !waking(ani) {
+		t.Fatal("hanya pemiliknya yang bisa membangunkan")
+	}
+	if code, _ := port(ani, "POST", "3000"); code != 409 {
+		t.Fatal("port dibuka selagi tidur", code)
 	}
 	if code, _, _ := budi.do("DELETE", "/api/v1/me/sandboxes/sb-a", nil); code != 404 {
 		t.Fatal("sandbox orang lain bisa dihapus")
@@ -315,6 +328,27 @@ func TestCLILogin(t *testing.T) {
 	}
 	if c, _, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-lain/ssh", nil, auth...); c != 404 {
 		t.Fatal(c)
+	}
+	// SSH ke sandbox yang tidur membangunkannya dan menunggu; bila lama, sky-sbx diminta mengulang.
+	defer func(d time.Duration) { wakeWait = d }(wakeWait)
+	wakeWait = 600 * time.Millisecond
+	set := func(sql string) {
+		if _, err := st.Pool.Exec(context.Background(), `UPDATE sandboxes SET `+sql); err != nil {
+			t.Error(err)
+		}
+	}
+	set(`status = 'sleeping', slept_at = now()`)
+	if c, o, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-a/ssh", nil, auth...); c != 425 || o["error"] != store.ErrSandboxWait.Error() {
+		t.Fatal(c, o)
+	}
+	wakeWait = 5 * time.Second
+	time.AfterFunc(200*time.Millisecond, func() { set(`failure_reason = 'boot: macet', wake_requested_at = NULL`) })
+	if c, o, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-a/ssh", nil, auth...); c != 409 || o["error"] != store.ErrSandboxWake.Error() {
+		t.Fatal(c, o)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { set(`status = 'running'`) })
+	if c, o, _ := anon.do("POST", "/api/cli/v1/sandboxes/sb-a/ssh", nil, auth...); c != 200 || o["host_key"] != testKey {
+		t.Fatal(c, o)
 	}
 	h := http.Header{"Authorization": {"Bearer " + tok}}
 	ws, c := dial(srv, "/api/cli/v1/sandboxes/sb-a/ssh", h)

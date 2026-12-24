@@ -378,8 +378,11 @@ jobs:
           if [[ -f "docs/releases/$GITHUB_REF_NAME.md" ]]; then
             notes+=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")
           fi
+          # Artifact lain (misalnya catatan build Docker) tidak ikut. Berkas apt hanya ada bila ada kuncinya.
+          shopt -s nullglob
+          files=(dist/sky-* dist/SHA256SUMS dist/InRelease* dist/Packages*)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes "${notes[@]}" \
-            dist/*
+            "${files[@]}"
       # Setelah rilis terbit, karena formula menunjuk ke berkasnya.
       - name: formula Homebrew
         env:

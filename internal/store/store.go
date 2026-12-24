@@ -510,6 +510,8 @@ type ClaimedVM struct {
 	// AllowForkJobs diteruskan ke guest: hook job-started menolak job dari fork
 	// bila false (lapis kedua kebijakan fork, security-model §7).
 	AllowForkJobs bool `json:"allow_fork_jobs"`
+	// Resume: sandbox yang bangun dari tidur; disknya sudah ada di host.
+	Resume bool `json:"resume,omitempty"`
 	// Image yang dijalankan VM ini (internal/images); agent lama mengabaikannya.
 	Image string `json:"image"`
 	// Disk tempat VM ini dibuat (hoststats.Disk.Path). Hanya terisi untuk agent yang melaporkan disknya.
@@ -567,13 +569,13 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 			return err
 		}
 		// Tempat sandbox sudah dipesan di host ini, jadi diserahkan walau host baru saja ditutup.
-		if out, err = claimSandbox(ctx, tx, hostID); err != nil || out != nil {
+		free = Capacity{VCPU: min(free.VCPU, db.VCPU), MemoryMiB: min(free.MemoryMiB, db.MemoryMiB), DiskGiB: min(free.DiskGiB, db.DiskGiB)}
+		if out, err = claimSandbox(ctx, tx, hostID, free); err != nil || out != nil {
 			return err
 		}
 		if status == "draining" {
 			return nil
 		}
-		free = Capacity{VCPU: min(free.VCPU, db.VCPU), MemoryMiB: min(free.MemoryMiB, db.MemoryMiB), DiskGiB: min(free.DiskGiB, db.DiskGiB)}
 		ratio := float64(db.VCPU) / float64(total)
 
 		// ponytail: FIFO global + kandidat maksimal 10 per claim -> bila tenant besar
@@ -678,6 +680,9 @@ func (s *Store) ReportVM(ctx context.Context, hostID, vmID, status, reason strin
 	}
 	if strings.HasPrefix(vmID, "sb-") {
 		return s.reportSandbox(ctx, hostID, vmID, status, reason)
+	}
+	if status == VMSleeping {
+		return fmt.Errorf("%w: hanya sandbox yang bisa tidur", ErrConflict)
 	}
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var cur string
@@ -803,9 +808,11 @@ func (s *Store) SetRunnerID(ctx context.Context, vmID string, runnerID int64) er
 
 // Heartbeat memperbarui host dan mengembalikan VM yang harus dihancurkan agent:
 // VM yang controller minta berhenti, dan VM yang tidak (lagi) dikenal controller.
-// running = id VM yang masih hidup di host menurut agent. upgrade = konsol meminta agent
+// running = id VM yang masih hidup di host menurut agent, asleep = sandbox yang hanya disknya tersimpan.
+// sleep = sandbox yang harus ditidurkan agent. upgrade = konsol meminta agent
 // meng-upgrade dirinya; permintaan selesai begitu agent melaporkan versi lain.
-func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running []string, rep *HostInfo) (destroy []string, upgrade bool, err error) {
+func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, running, asleep []string, rep *HostInfo) (destroy, sleep []string, upgrade bool, err error) {
+	known := append(append([]string{}, running...), asleep...)
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// Spesifikasi dari agent selalu mengikuti kenyataan di mesin (CPU/RAM bisa berubah);
 		// laporan tanpa angka valid hanya memperbarui heartbeat.
@@ -844,7 +851,7 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		rows, err := tx.Query(ctx, `
 			SELECT r.id FROM unnest($2::text[]) AS r(id)
 			LEFT JOIN machines v ON v.id = r.id AND v.host_id = $1
-			WHERE v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')`, hostID, running)
+			WHERE v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')`, hostID, known)
 		if err != nil {
 			return err
 		}
@@ -852,26 +859,41 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 		if err != nil {
 			return err
 		}
+		// Yang tidur menurut controller tetapi masih hidup: host sempat tidak terdengar.
+		if rows, err = tx.Query(ctx, `SELECT id FROM sandboxes WHERE host_id = $1 AND id = ANY($2::text[]) AND status IN ('suspending', 'sleeping')`, hostID, running); err != nil {
+			return err
+		}
+		if sleep, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		// Hanya disknya yang tersisa: agent dimulai ulang, atau laporannya tidak sampai. 30 detik:
+		// heartbeat ini bisa disusun sebelum sandbox dibangunkan.
+		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET status = 'sleeping', slept_at = now(), updated_at = now(), ports = '[]'
+			WHERE host_id = $1 AND id = ANY($2::text[]) AND (status = 'suspending'
+			  OR (status IN ('booting', 'running') AND claimed_at < now() - interval '30 seconds'))`, hostID, asleep); err != nil {
+			return err
+		}
 		// 2) VM yang controller kira masih hidup tetapi tidak dilaporkan agent.
 		//    stopping/failed: agent sudah membersihkannya -> destroyed.
 		//    lainnya (lebih tua dari lease): hilang dari host -> failed lalu destroyed.
-		if err := notifySandbox(ctx, tx, `s.host_id = $1 AND NOT (s.id = ANY($2::text[])) AND s.status IN ('booting', 'running') AND s.created_at < now() - $3::interval`,
-			"sandbox_failed", "warn", "Sandbox berhenti: ", "Agent di host-nya dimulai ulang. Isinya hilang; buat sandbox baru untuk melanjutkan.", hostID, running, interval(LeaseDuration)); err != nil {
+		if err := notifySandbox(ctx, tx, `s.host_id = $1 AND NOT (s.id = ANY($2::text[])) AND (s.status = 'suspending' OR (s.status IN ('booting', 'running') AND s.claimed_at < now() - $3::interval))`,
+			"sandbox_failed", "warn", "Sandbox berhenti: ", "Agent di host-nya dimulai ulang. Isinya hilang; buat sandbox baru untuk melanjutkan.", hostID, known, interval(LeaseDuration)); err != nil {
 			return err
 		}
-		for _, table := range []string{"vms", "sandboxes"} {
+		// Sandbox yang tidur tidak pernah dianggap hilang: disknya bisa saja sedang terlepas.
+		for table, since := range map[string]string{"vms": "created_at", "sandboxes": "claimed_at"} {
 			if _, err := tx.Exec(ctx, `
 				UPDATE `+table+` SET updated_at = now(), stopped_at = coalesce(stopped_at, now()), destroyed_at = now(),
 				  failure_reason = CASE WHEN status IN ('stopping', 'failed') THEN failure_reason ELSE 'hilang dari host' END,
 				  status = 'destroyed'
 				WHERE host_id = $1 AND NOT (id = ANY($2::text[]))
 				  AND (status IN ('stopping', 'failed')
-				       OR (status IN ('booting', 'ready', 'running') AND created_at < now() - $3::interval))`,
-				hostID, running, interval(LeaseDuration)); err != nil {
+				       OR (status IN ('booting', 'ready', 'running', 'suspending') AND `+since+` < now() - $3::interval))`,
+				hostID, known, interval(LeaseDuration)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	return destroy, upgrade, err
+	return destroy, sleep, upgrade, err
 }

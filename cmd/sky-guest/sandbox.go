@@ -61,7 +61,10 @@ type client interface {
 // sandbox menyiapkan SSH lalu melayani host sampai VM dimatikan.
 func sandbox(r *reaper) {
 	_ = unix.Sethostname([]byte("sandbox"))
-	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost sandbox\n::1 localhost\n"), 0o644)
+	// Sekali saja: setelah bangun dari tidur, isinya bisa sudah diubah pengguna.
+	if b, _ := os.ReadFile("/etc/hosts"); !strings.Contains(string(b), "sandbox") {
+		_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost sandbox\n::1 localhost\n"), 0o644)
+	}
 	for _, d := range []string{skyDir, "/run/sshd"} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			fatal("siapkan %s: %v", d, err)
@@ -79,7 +82,7 @@ func sandbox(r *reaper) {
 		fatal("tulis sshd_config: %v", err)
 	}
 	term := &terminal{start: r.start, shell: loginShell}
-	ctl := &control{dir: skyDir, etc: "/etc", tunnels: &tunnels{start: r.start, live: published, bin: "/usr/local/bin/cloudflared", home: skyDir + "/tunnel"}}
+	ctl := &control{dir: skyDir, etc: "/etc", tunnels: &tunnels{start: r.start, live: published, bin: "/usr/local/bin/cloudflared", home: skyDir + "/tunnel"}, halt: func() { term.hangup(); haltAll(10 * time.Second) }}
 	go listenVsock(portTerminal, func(c *os.File) { term.serve(c) })
 	go listenVsock(portSSH, func(c *os.File) { sshd(r, c) })
 	logf("sandbox siap")
@@ -198,6 +201,43 @@ func (t *terminal) attach(c client) (*os.File, error) {
 	return t.ptm, nil
 }
 
+// hangup menutup terminal: shell interaktif mengabaikan SIGTERM, tetapi berhenti saat terminalnya hilang.
+func (t *terminal) hangup() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ptm != nil {
+		t.ptm.Close()
+	}
+}
+
+// haltAll menghentikan semua program sebelum host mematikan VM, lalu menulis semuanya ke disk. dockerd
+// ikut menghentikan container-nya. Hanya untuk PID 1.
+func haltAll(wait time.Duration) {
+	_ = unix.Kill(-1, unix.SIGTERM)
+	for end := time.Now().Add(wait); time.Now().Before(end) && programs() > 0; {
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = unix.Kill(-1, unix.SIGKILL)
+	for range 20 { // yang tersisa bisa masih menulis sampai benar-benar mati
+		if programs() == 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	unix.Sync()
+}
+
+// programs menghitung proses selain PID 1. Thread kernel dan zombie tidak punya exe.
+func programs() (n int) {
+	exes, _ := filepath.Glob("/proc/[0-9]*/exe")
+	for _, p := range exes {
+		if _, err := os.Readlink(p); err == nil && p != "/proc/1/exe" {
+			n++
+		}
+	}
+	return n
+}
+
 // spawn dipanggil dengan mu terkunci.
 func (t *terminal) spawn() error {
 	ptm, pts, err := openPTY()
@@ -308,6 +348,7 @@ type control struct {
 	dir     string
 	etc     string
 	tunnels *tunnels
+	halt    func()
 	mu      sync.Mutex
 }
 
@@ -329,6 +370,8 @@ func (k *control) serve(c client) {
 	if err = json.Unmarshal(line, &req); err == nil {
 		switch req.Op {
 		case "ping":
+		case "halt": // host mematikan VM setelah jawaban ini
+			k.halt()
 		case "key":
 			if out["host_key"], err = k.allow(req.Key); err == nil && req.User != "" {
 				out["user"] = req.User

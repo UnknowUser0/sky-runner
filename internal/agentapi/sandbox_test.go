@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/store"
 )
@@ -33,7 +34,7 @@ func (e *env) beat(version string, vms ...string) (destroy []string) {
 
 func (e *env) quota(vcpu, gib, disk, perUser int) {
 	e.t.Helper()
-	if err := e.st.SetSandboxSettings(context.Background(), store.SandboxSettings{VCPU: vcpu, MemoryMiB: gib << 10, DiskGiB: disk, PerUser: perUser, MaxHours: 24}); err != nil {
+	if err := e.st.SetSandboxSettings(context.Background(), store.SandboxSettings{VCPU: vcpu, MemoryMiB: gib << 10, DiskGiB: disk, PerUser: perUser}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -47,7 +48,7 @@ func (e *env) sql(q string, args ...any) {
 
 func TestSandboxQuota(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 1); !errors.Is(err, store.ErrSandboxOff) {
 		t.Fatalf("jatah 0 harus mematikan fitur: %v", err)
 	}
@@ -55,10 +56,13 @@ func TestSandboxQuota(t *testing.T) {
 	for _, bad := range []struct {
 		name, size string
 		h          int
-	}{{"A", "medium", 1}, {"a b", "medium", 1}, {"", "medium", 1}, {"a", "medium", 0}, {"a", "medium", 25}, {"a", "medium", store.SandboxForever}} {
+	}{{"A", "medium", 1}, {"a b", "medium", 1}, {"", "medium", 1}, {"a", "medium", 0}, {"a", "medium", store.SandboxForever}} {
 		if _, err := e.st.CreateSandbox(ctx, u, bad.name, bad.size, bad.h); !errors.Is(err, store.ErrInvalidValue) {
 			t.Fatalf("%+v = %v", bad, err)
 		}
+	}
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 5); !errors.Is(err, store.ErrSandboxHours) {
+		t.Fatalf("durasi di luar pilihan: %v", err)
 	}
 	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 1); err != nil {
 		t.Fatal(err)
@@ -94,7 +98,7 @@ func TestSandboxQuota(t *testing.T) {
 // Sandbox dan job berebut host yang sama pada saat yang sama: totalnya tidak pernah melewati host.
 func TestSandboxAndJobsNeverOvercommit(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	e.quota(32, 64, 500, 100)
 	e.hook("", "queued", 1000, 1, true, "")
 	e.openQuota()
@@ -124,7 +128,7 @@ func TestSandboxAndJobsNeverOvercommit(t *testing.T) {
 
 func TestSandboxYieldsToQueue(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	e.quota(8, 64, 400, 5)
 	e.hook("", "queued", 1, 1, true, "")
 	if _, err := e.st.CreateSandbox(ctx, u, "a", "small", 1); !errors.Is(err, store.ErrSandboxBusy) {
@@ -146,8 +150,8 @@ func TestSandboxYieldsToQueue(t *testing.T) {
 
 func TestSandboxLifecycle(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
-	other := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	other := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	e.quota(16, 64, 400, 5)
 	report := func(id, status string) {
 		t.Helper()
@@ -179,7 +183,7 @@ func TestSandboxLifecycle(t *testing.T) {
 	if _, err := e.st.CreateSandbox(ctx, u, "a", "small", 1); !errors.Is(err, store.ErrSandboxName) {
 		t.Fatalf("nama kembar: %v", err)
 	}
-	if d := e.beat("v0.6.0", a.ID); len(d) != 0 {
+	if d := e.beat("v0.8.0", a.ID); len(d) != 0 {
 		t.Fatalf("heartbeat menghapus sandbox yang sehat: %v", d)
 	}
 	hs, err := e.st.HostStats(ctx, e.scalar(`SELECT id FROM hosts`))
@@ -194,55 +198,15 @@ func TestSandboxLifecycle(t *testing.T) {
 	if err := e.st.StopSandbox(ctx, other, a.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := e.st.ExtendSandbox(ctx, other, a.ID, 1); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal(err)
-	}
 
-	// Perpanjangan berhenti di 24 jam sejak dibuat.
-	if err := e.st.ExtendSandbox(ctx, u, a.ID, 24); err != nil {
+	if err := e.st.StopSandbox(ctx, u, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if s := e.scalar(`SELECT (expires_at = created_at + interval '24 hours')::text FROM sandboxes WHERE id = $1`, a.ID); s != "true" {
-		t.Fatal("perpanjangan melewati 24 jam")
-	}
-	if err := e.st.ExtendSandbox(ctx, u, a.ID, 1); !errors.Is(err, store.ErrSandboxTime) {
-		t.Fatal(err)
-	}
-
-	// Peringatan sekali, lalu berhenti saat waktunya habis.
-	e.sql(`UPDATE sandboxes SET expires_at = now() + interval '5 minutes' WHERE id = $1`, a.ID)
-	e.rec.Once(ctx)
-	e.rec.Once(ctx)
-	if n, err := e.st.Notifications(ctx, u, "user", 1); err != nil || n.Total != 1 || n.Items[0].Kind != "sandbox_expiring" {
-		t.Fatalf("notifikasi = %+v %v", n, err)
-	}
-	if n, _ := e.st.Notifications(ctx, other, "user", 1); n.Total != 0 {
-		t.Fatal("notifikasi bocor ke pengguna lain")
-	}
-	e.sql(`UPDATE sandboxes SET expires_at = now() - interval '1 second' WHERE id = $1`, a.ID)
-	e.rec.Once(ctx)
-	if d := e.beat("v0.6.0", a.ID); len(d) != 1 || d[0] != a.ID {
+	if d := e.beat("v0.8.0", a.ID); len(d) != 1 || d[0] != a.ID {
 		t.Fatalf("destroy = %v", d)
 	}
 	report(a.ID, "destroyed")
 	if s := status(a.ID); s != "destroyed" {
-		t.Fatal(s)
-	}
-
-	// Akun dinonaktifkan.
-	b := boot("b")
-	if err := e.st.SetUserDisabled(ctx, u, true); err != nil {
-		t.Fatal(err)
-	}
-	e.rec.Once(ctx)
-	if s := status(b.ID); s != "stopping" {
-		t.Fatalf("akun nonaktif: %s", s)
-	}
-	if err := e.st.SetUserDisabled(ctx, u, false); err != nil {
-		t.Fatal(err)
-	}
-	e.beat("v0.6.0") // agent sudah membersihkannya
-	if s := status(b.ID); s != "destroyed" {
 		t.Fatal(s)
 	}
 
@@ -259,20 +223,228 @@ func TestSandboxLifecycle(t *testing.T) {
 	if e.claim() != nil {
 		t.Fatal("sandbox gagal tidak boleh diserahkan")
 	}
-	e.beat("v0.6.0")
+	e.beat("v0.8.0")
 
-	// Host mati, lalu akun dihapus: baris tetap ada sampai VM-nya hilang.
+	// Host dicabut: disknya tidak terjangkau lagi.
 	d := boot("d")
-	e.sql(`UPDATE hosts SET last_heartbeat_at = now() - interval '5 minutes'`)
-	e.rec.Once(ctx)
+	if err := e.st.RevokeHost(ctx, e.scalar(`SELECT id FROM hosts`)); err != nil {
+		t.Fatal(err)
+	}
 	if s := status(d.ID); s != "failed" {
 		t.Fatal(s)
 	}
+}
+
+// Tidur melepas vCPU dan RAM tetapi bukan disk, bangun di host yang sama, dan selamat dari agent atau
+// host yang mati.
+func TestSandboxSleep(t *testing.T) {
+	e, ctx := setup(t), context.Background()
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	e.quota(4, 8, 400, 5)
+	report := func(id, status, reason string, code int) {
+		t.Helper()
+		e.call("POST", "/agent/v1/vms/"+id+"/status", e.token, map[string]string{"status": status, "reason": reason}, code, nil)
+	}
+	type beat struct{ Destroy, Sleep []string }
+	hb := func(vms, asleep []string) (out beat) {
+		t.Helper()
+		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"agent_version": "v0.8.0", "vms": append([]string{}, vms...), "asleep": asleep}, 200, &out)
+		return out
+	}
+	get := func(id string) *store.Sandbox {
+		t.Helper()
+		b, err := e.st.UserSandbox(ctx, u, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	is := func(id, want string) {
+		t.Helper()
+		if b := get(id); b.Status != want {
+			t.Fatalf("status = %s, mau %s", b.Status, want)
+		}
+	}
+	up := func(id string, resume bool) {
+		t.Helper()
+		vm := e.claim()
+		if vm == nil || vm.ID != id || vm.Resume != resume {
+			t.Fatalf("claim = %+v", vm)
+		}
+		report(id, "booting", "", 204)
+		report(id, "ready", "", 204)
+		is(id, "running")
+	}
+	wake := func(id string) {
+		t.Helper()
+		if err := e.st.WakeSandbox(ctx, u, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := e.st.CreateSandbox(ctx, u, "a", "medium", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up(a.ID, false)
+	if b := get(a.ID); *b.Hours != 4 || time.Until(*b.SleepAt) < 239*time.Minute {
+		t.Fatalf("%+v", b)
+	}
+
+	// Terminal yang tersambung menunda tidur; tanpa itu ia ditidurkan.
+	idle := `UPDATE sandboxes SET active_at = now() - interval '4 hours 1 second' WHERE id = $1`
+	e.sql(idle, a.ID)
+	if err := e.st.TouchSandbox(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.rec.Once(ctx)
+	is(a.ID, "running")
+	e.sql(idle, a.ID)
+	e.sql(`UPDATE sandboxes SET ports = '[{"port":80,"url":"x"}]'`)
+	e.rec.Once(ctx)
+	is(a.ID, "suspending")
+	if b := hb([]string{a.ID}, nil); len(b.Destroy) != 0 || len(b.Sleep) != 1 || b.Sleep[0] != a.ID {
+		t.Fatalf("heartbeat = %+v", b)
+	}
+	report(a.ID, "sleeping", "", 204)
+	if b := get(a.ID); b.Status != "sleeping" || len(b.Ports) != 0 || b.Waking || b.DeleteAt == nil || time.Until(*b.DeleteAt) < 167*time.Hour {
+		t.Fatalf("%+v", b)
+	}
+	if s := e.scalar(`SELECT sum(vcpu) || ' ' || sum(memory_mib) || ' ' || sum(disk_gib) FROM machines`); s != "0 0 20" {
+		t.Fatalf("pemakaian saat tidur = %s", s)
+	}
+	if b := hb(nil, []string{a.ID, "sb-asing"}); len(b.Destroy) != 1 || b.Destroy[0] != "sb-asing" {
+		t.Fatalf("heartbeat = %+v", b)
+	}
+	if vm := e.claim(); vm != nil {
+		t.Fatalf("bangun tanpa diminta: %+v", vm)
+	}
+
+	// Jatah penuh: menunggu, lalu bangun begitu ada tempat.
+	b, err := e.st.CreateSandbox(ctx, u, "b", "medium", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.st.CreateSandbox(ctx, u, "c", "medium", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up(b.ID, false)
+	up(c.ID, false)
+	wake(a.ID)
+	if !get(a.ID).Waking || e.claim() != nil {
+		t.Fatal("harus menunggu jatah")
+	}
+	if err := e.st.StopSandbox(ctx, u, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	report(c.ID, "destroyed", "", 204)
+	host := e.scalar(`SELECT id FROM hosts`)
+	if vm, err := e.st.Claim(ctx, host, store.Capacity{VCPU: 1, MemoryMiB: 1 << 20, DiskGiB: 999}); err != nil || vm != nil {
+		t.Fatalf("host penuh: %+v %v", vm, err)
+	}
+	up(a.ID, true)
+
+	// Gagal bangun: kembali tidur dengan sebabnya, dan tidak dicoba terus.
+	report(a.ID, "sleeping", "", 204)
+	wake(a.ID)
+	if vm := e.claim(); vm == nil || !vm.Resume {
+		t.Fatalf("%+v", vm)
+	}
+	report(a.ID, "sleeping", "boot: macet", 204)
+	if b := get(a.ID); !b.WakeFail || b.Waking || e.claim() != nil {
+		t.Fatalf("%+v", b)
+	}
+	wake(a.ID)
+	if get(a.ID).WakeFail {
+		t.Fatal("sebab lama masih tampil")
+	}
+	up(a.ID, true)
+
+	// Agent dimulai ulang tanpa sempat melapor, lalu host mati: isinya tetap ada.
+	e.sql(`UPDATE sandboxes SET claimed_at = now() - interval '5 minutes'`)
+	hb([]string{b.ID}, []string{a.ID})
+	is(a.ID, "sleeping")
+	e.sql(`UPDATE hosts SET last_heartbeat_at = now() - interval '5 minutes'`)
+	e.rec.Once(ctx)
+	is(a.ID, "sleeping")
+	is(b.ID, "sleeping")
+	if x := hb([]string{b.ID}, []string{a.ID}); len(x.Destroy) != 0 || len(x.Sleep) != 1 { // ternyata hanya jaringannya yang putus
+		t.Fatalf("heartbeat = %+v", x)
+	}
+	hb(nil, nil) // disknya terlepas sebentar
+	is(b.ID, "sleeping")
+
+	// Yang tidak pernah tidur bangun sendiri, kecuali akunnya nonaktif.
+	e.sql(`UPDATE sandboxes SET idle_minutes = NULL, slept_at = now() - interval '1 minute' WHERE id = $1`, b.ID)
+	if err := e.st.SetUserDisabled(ctx, u, true); err != nil {
+		t.Fatal(err)
+	}
+	if e.claim() != nil {
+		t.Fatal("akun nonaktif dibangunkan")
+	}
+	if err := e.st.SetUserDisabled(ctx, u, false); err != nil {
+		t.Fatal(err)
+	}
+	up(b.ID, true)
+	e.sql(`UPDATE sandboxes SET active_at = now() - interval '400 days' WHERE id = $1`, b.ID)
+	e.rec.Once(ctx)
+	is(b.ID, "running")
+	if err := e.st.SetUserDisabled(ctx, u, true); err != nil {
+		t.Fatal(err)
+	}
+	e.rec.Once(ctx)
+	is(b.ID, "suspending")
+	if err := e.st.SetUserDisabled(ctx, u, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Terlalu lama tidur: diperingatkan sekali, lalu dihapus.
+	e.sql(`UPDATE sandboxes SET slept_at = now() - interval '6 days 1 hour' WHERE id = $1`, a.ID)
+	e.rec.Once(ctx)
+	e.rec.Once(ctx)
+	is(a.ID, "sleeping")
+	if n, err := e.st.Notifications(ctx, u, "user", 1); err != nil || n.Total != 1 || n.Items[0].Kind != "sandbox_deleting" {
+		t.Fatalf("notifikasi = %+v %v", n, err)
+	}
+	e.sql(`UPDATE sandboxes SET slept_at = now() - interval '7 days 1 hour' WHERE id = $1`, a.ID)
+	e.rec.Once(ctx)
+	is(a.ID, "stopping")
+	if x := hb([]string{b.ID}, []string{a.ID}); len(x.Destroy) != 1 || x.Destroy[0] != a.ID {
+		t.Fatalf("heartbeat = %+v", x)
+	}
+	hb([]string{b.ID}, nil)
+	if s := e.scalar(`SELECT status FROM sandboxes WHERE id = $1`, a.ID); s != "destroyed" {
+		t.Fatal(s)
+	}
+	report(b.ID, "sleeping", "", 204)
 	if err := e.st.DeleteUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	if dl := e.beat("v0.6.0", d.ID); len(dl) != 1 {
-		t.Fatalf("destroy = %v", dl)
+	e.rec.Once(ctx)
+	if s := e.scalar(`SELECT status FROM sandboxes WHERE id = $1`, b.ID); s != "stopping" {
+		t.Fatalf("akun dihapus: %s", s)
+	}
+}
+
+// Agent lama belum bisa menidurkan: sandbox dari sebelum pembaruan berhenti pada waktunya semula.
+func TestSandboxOldAgent(t *testing.T) {
+	e, ctx := setup(t), context.Background()
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	e.quota(4, 8, 400, 5)
+	b, err := e.st.CreateSandbox(ctx, u, "a", "medium", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sql(`UPDATE hosts SET agent_version = 'v0.7.1'`)
+	e.sql(`UPDATE sandboxes SET status = 'running', booted_at = now(), claimed_at = now(), active_at = now() - interval '235 minutes'`)
+	e.rec.Once(ctx)
+	if n, err := e.st.Notifications(ctx, u, "user", 1); err != nil || n.Total != 1 || n.Items[0].Kind != "sandbox_expiring" {
+		t.Fatalf("notifikasi = %+v %v", n, err)
+	}
+	e.sql(`UPDATE sandboxes SET active_at = now() - interval '241 minutes'`)
+	e.rec.Once(ctx)
+	if d := e.beat("v0.7.1", b.ID); len(d) != 1 || d[0] != b.ID {
+		t.Fatalf("destroy = %v", d)
 	}
 }
 
@@ -280,7 +452,7 @@ func TestSandboxHostSupport(t *testing.T) {
 	for _, c := range []struct {
 		agent, image string
 		ok           bool
-	}{{"v0.5.1", "image-v0.6.0", false}, {"v0.6.0", "image-v0.5.0", false}, {"v0.6.0", "", false}, {"v0.6.0", "image-v0.6.0", true}, {"v0.10.2", "image-v1.0.0", true}, {"dev", "dev", true}} {
+	}{{"v0.7.1", "image-v0.7.0", false}, {"v0.8.0", "image-v0.6.2", false}, {"v0.8.0", "", false}, {"v0.8.0", "image-v0.7.0", true}, {"v0.10.2", "image-v1.0.0", true}, {"dev", "dev", true}} {
 		e := setup(t)
 		u := sandboxHost(t, e, c.agent, c.image)
 		e.quota(8, 64, 400, 5)
@@ -291,7 +463,7 @@ func TestSandboxHostSupport(t *testing.T) {
 	}
 	// Host yang menunggu upgrade tidak menerima sandbox baru.
 	e := setup(t)
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	e.quota(8, 64, 400, 5)
 	e.sql(`UPDATE hosts SET upgrade_requested_at = now()`)
 	if _, err := e.st.CreateSandbox(context.Background(), u, "a", "small", 1); !errors.Is(err, store.ErrSandboxHost) {

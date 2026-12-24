@@ -23,14 +23,18 @@ Perubahan berlaku untuk job berikutnya, tanpa restart.
 
 ## Sandbox
 
-[Sandbox](/#/docs/sandbox) mati sampai Anda mengisi jatahnya di halaman [Sandbox](/dashboard#/sandboxes). Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent dan image v0.6.0 atau lebih baru.
+[Sandbox](/#/docs/sandbox) mati sampai Anda mengisi jatahnya di halaman [Sandbox](/dashboard#/sandboxes). Jatah itu batas untuk semua sandbox bersama-sama, bukan ruang yang dikunci: runner tetap memakainya selama tidak ada sandbox. Host butuh agent v0.8.0 dan image v0.7.0 atau lebih baru.
 
-Di halaman yang sama, **Ukuran dan durasi** mengatur ukuran dan pilihan lama sandbox. Ukuran bisa ditambah, diubah, dihapus, atau dinonaktifkan. Sandbox yang sudah menyala tidak ikut berubah.
+Di halaman yang sama, tiap ukuran dan **durasi sebelum tidur** bisa ditambah, diubah, dihapus, atau dinonaktifkan. Sandbox yang sudah ada tidak ikut berubah.
+
+Sandbox yang tidur melepas vCPU dan RAM, tetapi disknya tetap dihitung. Setelah 7 hari tanpa dibuka ia dihapus; ubah angkanya di **Atur jatah**.
 
 Dua hal khusus untuk admin:
 
-- Ukuran yang nonaktif tetap bisa dipakai admin.
-- Saat membuat sandbox, admin bisa memilih **Tanpa batas**. Sandbox itu menyala sampai dihapus dan memakai jatah selama itu. Isinya tetap hilang bila agent atau host di-restart, dan upgrade agent di host itu menunggu sampai sandbox-nya dihapus.
+- Ukuran dan durasi yang nonaktif tetap bisa dipakai admin.
+- Saat membuat sandbox, admin bisa memilih **Tidak pernah tidur**. Sandbox itu memakai jatah sampai dihapus, dan menyala lagi sendiri setelah agent atau host di-restart.
+
+Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.
 
 ## Memperbarui
 

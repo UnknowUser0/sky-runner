@@ -12,7 +12,7 @@ import (
 
 func TestHostDisks(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.7.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	id := e.scalar(`SELECT id FROM hosts`)
 	host := func() store.HostRow {
 		t.Helper()
@@ -31,7 +31,7 @@ func TestHostDisks(t *testing.T) {
 		if disks != nil {
 			info["disks"] = disks
 		}
-		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"agent_version": "v0.7.0", "vms": []string{},
+		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"agent_version": "v0.8.0", "vms": []string{},
 			"host": map[string]any{"vcpu_total": 32, "memory_mib_total": 65536, "disk_gib_total": 30, "info": info}}, 200, nil)
 	}
 	wanted := func() []string {
@@ -115,10 +115,14 @@ func TestHostDisks(t *testing.T) {
 
 func TestSandboxSizes(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.6.0", "image-v0.6.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
 	e.sql(`INSERT INTO settings (key, value) VALUES ('sandbox', '{"vcpu":8,"memory_mib":65536,"disk_gib":400,"per_user":5,"max_hours":6}')`)
 	c, err := e.st.SandboxSettings(ctx) // disimpan sebelum ukuran dan durasi bisa diatur
-	if err != nil || len(c.Sizes) != 3 || !slices.Equal(c.Hours, []int{1, 4, 6}) {
+	if err != nil || len(c.Sizes) != 3 || !slices.Equal(c.HoursFor(false), []int{1, 4, 12, 24}) || c.SleepDays != 7 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	e.sql(`UPDATE settings SET value = '{"vcpu":8,"memory_mib":65536,"disk_gib":400,"per_user":5,"max_hours":6,"hours":[2,6]}' WHERE key = 'sandbox'`)
+	if c, err = e.st.SandboxSettings(ctx); err != nil || !slices.Equal(c.HoursFor(false), []int{2, 6}) { // sebelum v0.8.0
 		t.Fatalf("%+v %v", c, err)
 	}
 	size := func(name string, vcpu, mib, disk int, off bool) store.SandboxSize {
@@ -126,11 +130,11 @@ func TestSandboxSizes(t *testing.T) {
 	}
 	// medium dan large dihapus, dua ditambah.
 	c.Sizes = []store.SandboxSize{size("small", 3, 1536, 15, false), size(" Uji beban ", 2, 1024, 10, true), size("Kecil sekali", 1, 512, 5, false)}
-	c.Hours = []int{3, 2, 2}
+	c.Durations = []store.SandboxDuration{{Hours: 3}, {Hours: 9, Off: true}, {Hours: 2}}
 	if err := e.st.SetSandboxSettings(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e.st.SandboxSettings(ctx); !slices.Equal(got.Hours, []int{2, 3}) || len(got.SizesFor(false)) != 2 || len(got.SizesFor(true)) != 3 {
+	if got, _ := e.st.SandboxSettings(ctx); !slices.Equal(got.HoursFor(false), []int{2, 3}) || !slices.Equal(got.HoursFor(true), []int{2, 3, 9}) || len(got.SizesFor(false)) != 2 || len(got.SizesFor(true)) != 3 {
 		t.Fatalf("%+v", got)
 	}
 	if b, err := e.st.CreateSandbox(ctx, u, "a", "small", 2); err != nil || b.VCPU != 3 || b.MemoryMiB != 1536 || b.DiskGiB != 15 {
@@ -141,10 +145,13 @@ func TestSandboxSizes(t *testing.T) {
 			t.Fatalf("%s: %v", gone, err)
 		}
 	}
-	// Admin memakai ukuran nonaktif, tanpa batas waktu.
+	if _, err := e.st.CreateSandbox(ctx, u, "b", "small", 9); !errors.Is(err, store.ErrSandboxHours) {
+		t.Fatal(err)
+	}
+	// Admin memakai ukuran nonaktif, dan boleh tidak pernah tidur.
 	e.sql(`UPDATE users SET role = 'admin' WHERE id = $1`, u)
 	b, err := e.st.CreateSandbox(ctx, u, "abadi", "Uji beban", store.SandboxForever)
-	if err != nil || b.ExpiresAt != nil {
+	if err != nil || b.Hours != nil {
 		t.Fatalf("%+v %v", b, err)
 	}
 	e.sql(`UPDATE sandboxes SET claimed_at = now(), status = 'running', created_at = now() - interval '400 days' WHERE id = $1`, b.ID)
@@ -154,21 +161,21 @@ func TestSandboxSizes(t *testing.T) {
 	if b, err = e.st.UserSandbox(ctx, u, b.ID); err != nil || b.Status != "running" {
 		t.Fatalf("%+v %v", b, err)
 	}
-	if err := e.st.ExtendSandbox(ctx, u, b.ID, 1); !errors.Is(err, store.ErrSandboxTime) {
-		t.Fatalf("perpanjang tanpa batas: %v", err)
-	}
 	e.sql(`UPDATE sandboxes SET claimed_at = NULL, status = 'provisioning' WHERE id = $1`, b.ID)
 	e.sql(`UPDATE sandboxes SET claimed_at = now() WHERE id <> $1`, b.ID)
 	if vm, err := e.st.Claim(ctx, e.scalar(`SELECT id FROM hosts`), store.Capacity{VCPU: 8, MemoryMiB: 65536, DiskGiB: 400}); err != nil || vm == nil || vm.ID != b.ID || vm.TimeoutMinutes < 365*24*60 {
 		t.Fatalf("batas waktu di agent: %+v %v", vm, err)
 	}
 	for name, change := range map[string]func(*store.SandboxSettings){
-		"tanpa ukuran":   func(c *store.SandboxSettings) { c.Sizes = []store.SandboxSize{} },
-		"nama kembar":    func(c *store.SandboxSettings) { c.Sizes[1].Name = "SMALL" },
-		"tanpa nama":     func(c *store.SandboxSettings) { c.Sizes[0].Name = " " },
-		"vCPU nol":       func(c *store.SandboxSettings) { c.Sizes[0].VCPU = 0 },
-		"lewat maksimum": func(c *store.SandboxSettings) { c.Hours = []int{1, 7} },
-		"nol jam":        func(c *store.SandboxSettings) { c.Hours = []int{0, 1} },
+		"tanpa ukuran":  func(c *store.SandboxSettings) { c.Sizes = []store.SandboxSize{} },
+		"nama kembar":   func(c *store.SandboxSettings) { c.Sizes[1].Name = "SMALL" },
+		"tanpa nama":    func(c *store.SandboxSettings) { c.Sizes[0].Name = " " },
+		"vCPU nol":      func(c *store.SandboxSettings) { c.Sizes[0].VCPU = 0 },
+		"tanpa durasi":  func(c *store.SandboxSettings) { c.Durations = []store.SandboxDuration{} },
+		"durasi kembar": func(c *store.SandboxSettings) { c.Durations[0].Hours = c.Durations[1].Hours },
+		"lewat 30 hari": func(c *store.SandboxSettings) { c.Durations[0].Hours = 721 },
+		"nol jam":       func(c *store.SandboxSettings) { c.Durations[0].Hours = 0 },
+		"disimpan lama": func(c *store.SandboxSettings) { c.SleepDays = 366 },
 	} {
 		c, _ := e.st.SandboxSettings(ctx)
 		change(&c)

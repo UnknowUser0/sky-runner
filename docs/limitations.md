@@ -55,15 +55,17 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 
 ## Sandbox
 
-- **Isinya tidak pernah disimpan.** Tidak ada snapshot, jeda, atau disk permanen. Restart atau upgrade agent menghentikannya seketika.
+- **Disknya hanya ada di satu host, tanpa cadangan.** Host yang rusak atau dicabut menghilangkan isinya, dan sandbox tidak bisa pindah host.
+- **Tidur mematikan VM.** RAM tidak disimpan, jadi program berhenti. Yang dihitung hanya terminal dan SSH: pengunjung port HTTP atau program yang sibuk tidak menunda tidur.
+- **Base image-nya tetap yang dipakai saat dibuat**, karena isi disknya bergantung pada image itu. Image lama ikut tersimpan sampai sandbox dihapus.
 - **Port HTTP memakai quick tunnel Cloudflare**: tanpa jaminan ketersediaan, alamat acak, dan paling banyak 200 permintaan bersamaan. Server-Sent Events tidak didukung di sana. Alamat baru bisa butuh sampai semenit, kadang beberapa saat lagi sampai semua pengunjung bisa membukanya. Cloudflare juga membatasi pembuatan alamat per IP (`429`), dan semua sandbox di satu host berbagi batas itu. Domain sendiri belum ada.
 - **Sesi berada di memori controller.** Restart controller memutus terminal dan SSH; shell di VM tetap hidup dan terminal menyambung lagi.
-- **Tidak ada antrean.** Bila jatah atau host penuh, pembuatan ditolak. Jatah bukan cadangan, jadi job yang ramai bisa menghabiskan tempatnya.
+- **Tidak ada antrean.** Bila jatah atau host penuh, pembuatan ditolak; yang bangun menunggu selama halamannya terbuka. Jatah bukan cadangan, jadi job yang ramai bisa menghabiskan tempatnya.
 - **`sky-sbx` hanya berbahasa Indonesia** dan tidak memperbarui dirinya sendiri kecuali dipasang lewat apt, Homebrew, atau winget. Repo apt hanya memuat versi terbaru.
 
 ## Operasional
 
-- **Restart agent menghentikan semua VM di host itu.** VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
+- **Restart agent menghentikan semua VM di host itu.** Sandbox hanya ditidurkan. VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
 - **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru. Image yang dilepas dari sebuah host dihapus dari disk setelah satu jam; bila control plane tidak terjangkau, penghapusan ditunda sampai tersambung lagi. Host agent butuh akses keluar ke lokasi base image (default github.com).
 - **Satu controller.** Rate limit dan long-poll berada di memori satu proses (ditandai `ponytail:` di kode). Multi-replika controller belum didukung.
 - **Log konsol VM** dibatasi 16 MiB per VM dan dihapus setelah 7 hari; output job yang sebenarnya ada di GitHub.
@@ -87,7 +89,7 @@ Ringkasan; detail di [security-model.md](security-model.md).
 ## Belum teruji (per tahap 7)
 
 - `sky-agent disk add` di disk fisik: pemeriksaan isinya hanya diuji lewat unit test. VM di dua disk, melepas disk, dan disk yang tercabut sudah diuji dengan microVM sungguhan.
-- Sandbox: host ARM64 dan reverse proxy sungguhan. Terminal, SSH, penerusan port, port HTTP lewat Cloudflare, Docker, jaringan, restart controller, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
+- Sandbox: host ARM64 dan reverse proxy sungguhan. Terminal, SSH, penerusan port, port HTTP lewat Cloudflare, Docker, jaringan, restart controller, tidur, bangun, agent yang mati mendadak, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
 - Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
 - `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image dibangun CI rilis. Integration test (termasuk penempatan dan kapasitas antar-host di `internal/agentapi`) dijalankan di Postgres 16 secara lokal; CI memakai Postgres 18.
 - Penempatan dengan lebih dari satu host nyata dan beberapa VM bersamaan di KVM nyata hanya diuji dengan agent/hypervisor tiruan, belum di mesin KVM (test/e2e).

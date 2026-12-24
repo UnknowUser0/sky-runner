@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,7 @@ type Spec struct {
 	Image     string
 	Disk      string // titik mount disk VM, "" = disk utama
 	Sandbox   bool   // terminal untuk pengguna konsol, bukan runner GitHub
+	Resume    bool   // sandbox yang bangun: pakai disk yang disimpan Sleep
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -42,7 +44,18 @@ type Runtime interface {
 	Exited(id string) <-chan struct{}
 	// Destroy menghapus proses, disk, jaringan, dan cgroup VM. Idempoten.
 	Destroy(id string) error
+	// Sleep mematikan sandbox dengan rapi dan melepas semuanya kecuali disknya. Idempoten.
+	Sleep(id string) error
+	// Asleep: sandbox yang hanya disknya tersimpan di host ini.
+	Asleep() []string
 }
+
+// Sebab VM dihentikan. Sandbox yang berhenti karena sebab lain ditidurkan, bukan dihapus.
+var (
+	errDestroy = errors.New("diminta controller")
+	errSleep   = errors.New("ditidurkan")
+	errAgent   = errors.New("agent berhenti")
+)
 
 // Manager menjalankan loop claim dan heartbeat, dan satu goroutine per VM.
 type Manager struct {
@@ -77,7 +90,8 @@ type Manager struct {
 
 type vmState struct {
 	spec   Spec
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
+	done   chan struct{} // ditutup setelah semua sumber dayanya dilepas
 }
 
 func (m *Manager) defaults() {
@@ -97,7 +111,7 @@ func (m *Manager) defaults() {
 	m.mu.Unlock()
 }
 
-// Run berjalan sampai ctx selesai, lalu menghancurkan semua VM yang masih hidup.
+// Run berjalan sampai ctx selesai, lalu menidurkan semua sandbox dan menghancurkan VM job yang masih hidup.
 func (m *Manager) Run(ctx context.Context) error {
 	m.defaults()
 	if err := m.RT.Prepare(ctx); err != nil {
@@ -108,7 +122,7 @@ func (m *Manager) Run(ctx context.Context) error {
 
 	m.mu.Lock()
 	for _, v := range m.vms {
-		v.cancel()
+		v.cancel(errAgent)
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
@@ -157,7 +171,8 @@ func (m *Manager) claimLoop(ctx context.Context) {
 		// Di loop ini, supaya tidak ada claim yang sedang berjalan saat agent diganti.
 		if m.Upgrade != nil && m.upgrade.Load() {
 			if len(m.Running()) > 0 {
-				sleep(ctx, 2*time.Second)
+				m.sleepSandboxes()
+				sleep(ctx, time.Second)
 				continue
 			}
 			m.runUpgrade(ctx)
@@ -190,6 +205,21 @@ func (m *Manager) claimLoop(ctx context.Context) {
 	}
 }
 
+// sleepSandboxes dipanggil sebelum upgrade: job ditunggu sampai selesai, lalu sandbox ditidurkan karena
+// VM-nya tidak bisa melewati restart agent.
+func (m *Manager) sleepSandboxes() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, v := range m.vms {
+		if !v.spec.Sandbox {
+			return
+		}
+	}
+	for _, v := range m.vms {
+		v.cancel(errSleep)
+	}
+}
+
 func (m *Manager) runUpgrade(ctx context.Context) {
 	m.Log.Info("upgrade agent dimulai", "versi_sekarang", m.Version)
 	err := m.Upgrade(ctx)
@@ -212,26 +242,36 @@ func (m *Manager) runUpgrade(ctx context.Context) {
 
 func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), life)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Disk: j.Disk, Sandbox: j.Kind == "sandbox"}
+	tctx, stopTimer := context.WithTimeout(context.WithoutCancel(parent), life)
+	ctx, cancel := context.WithCancelCause(tctx)
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Disk: j.Disk, Sandbox: j.Kind == "sandbox", Resume: j.Resume}
+	v := &vmState{spec: spec, cancel: cancel, done: make(chan struct{})}
 	m.mu.Lock()
-	m.vms[j.ID] = &vmState{spec: spec, cancel: cancel}
+	prev := m.vms[j.ID]
+	m.vms[j.ID] = v
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		defer cancel()
+		defer close(v.done)
+		defer stopTimer()
+		if prev != nil { // sandbox dibangunkan sebelum proses tidurnya selesai
+			prev.cancel(errSleep)
+			<-prev.done
+		}
 		// Saat agent berhenti, VM juga dihentikan (proses VM anak dari service agent).
-		stop := context.AfterFunc(parent, cancel)
+		stop := context.AfterFunc(parent, func() { cancel(errAgent) })
 		defer stop()
 		m.lifecycle(ctx, spec)
 		m.mu.Lock()
-		delete(m.vms, spec.ID)
+		if m.vms[spec.ID] == v {
+			delete(m.vms, spec.ID)
+		}
 		m.mu.Unlock()
 	}()
 }
 
-// lifecycle: provisioning -> booting -> (JIT) -> ready -> jalan -> destroyed.
+// lifecycle: provisioning -> booting -> (JIT) -> ready -> jalan -> destroyed, atau sleeping untuk sandbox.
 // Status running/stopping diputuskan controller dari webhook GitHub.
 func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 	log := m.Log.With("vm", s.ID)
@@ -260,8 +300,23 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		report("destroyed", "")
 		log.Info("VM dihancurkan")
 	}
+	doze := func(reason string) {
+		if err := m.RT.Sleep(s.ID); err != nil {
+			log.Error("tidur tidak bersih", "err", err)
+		}
+		report("sleeping", reason)
+		log.Info("sandbox tidur")
+	}
 	fail := func(stage string, err error) {
 		log.Error("VM gagal", "stage", stage, "err", err)
+		if cause := context.Cause(ctx); s.Resume && cause != errDestroy { // isinya milik pengguna: jangan dihapus karena gagal boot
+			if cause != nil {
+				doze("") // dihentikan di tengah jalan, bukan gagal
+				return
+			}
+			doze(stage + ": " + err.Error())
+			return
+		}
 		report("failed", stage+": "+err.Error())
 		destroy()
 	}
@@ -314,6 +369,10 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 	case <-ctx.Done():
 		log.Info("VM dihentikan", "reason", context.Cause(ctx))
 	}
+	if s.Sandbox && context.Cause(ctx) != errDestroy {
+		doze("")
+		return
+	}
 	destroy()
 }
 
@@ -359,18 +418,29 @@ func (m *Manager) heartbeatLoop(ctx context.Context) {
 	t := time.NewTicker(m.HeartbeatEvery)
 	defer t.Stop()
 	for {
-		destroy, upgrade, err := m.Ctrl.Heartbeat(ctx, m.Version, m.Running(), m.report())
+		running := m.Running()
+		// Yang sedang ditidurkan ada di kedua daftar sebentar; selama itu ia masih dihitung hidup.
+		asleep := slices.DeleteFunc(m.RT.Asleep(), func(id string) bool { return slices.Contains(running, id) })
+		do, err := m.Ctrl.Heartbeat(ctx, m.Version, running, asleep, m.report())
 		if err == nil {
-			m.upgrade.Store(upgrade)
+			m.upgrade.Store(do.Upgrade)
 		} else if ctx.Err() == nil {
 			m.Log.Warn("heartbeat gagal", "err", err)
 		}
-		for _, id := range destroy {
+		stop := func(id string, why error) bool {
 			m.mu.Lock()
+			defer m.mu.Unlock()
 			v, ok := m.vms[id]
-			m.mu.Unlock()
 			if ok {
-				v.cancel() // lifecycle akan destroy + lapor
+				v.cancel(why) // lifecycle yang membereskan dan melapor
+			}
+			return ok
+		}
+		for _, id := range do.Sleep {
+			stop(id, errSleep)
+		}
+		for _, id := range do.Destroy {
+			if stop(id, errDestroy) {
 				continue
 			}
 			// Tidak dikenal agent ini: sisa dari proses agent sebelumnya.

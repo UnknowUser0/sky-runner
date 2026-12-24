@@ -1,6 +1,6 @@
 # Sandboxes
 
-A sandbox is a disposable Linux VM with a terminal in your browser. Any account can create one on the [Sandbox](/dashboard#/sandboxes) page, as long as the admin has set a quota and there is room.
+A sandbox is a personal Linux VM with a terminal in your browser. Any account can create one on the [Sandbox](/dashboard#/sandboxes) page, as long as the admin has set a quota and there is room.
 
 | Size | vCPU | RAM | Disk |
 |---|---|---|---|
@@ -12,7 +12,16 @@ Those are the defaults. An admin can add, change, or delete sizes, so go by the 
 
 It has the same contents as a job VM: Ubuntu, Docker, Git, and `sudo` without a password. `systemctl` doesn't work.
 
-**Everything in a sandbox is deleted for good when its time runs out.** You can extend it, up to the limit the admin set (24 hours after creation by default). Keep your work outside the sandbox, for example with `git push`.
+## Sleeping and waking
+
+A sandbox goes to sleep on its own once no terminal or SSH session has been connected for the time you picked when creating it. Programs running inside don't count, so keep the terminal open while something still has to finish.
+
+- **While asleep, its VM is off.** Files, packages, and Docker images and containers stay. Running programs stop, and `/tmp` is cleared.
+- **Opening it again wakes it up**, from the sandbox page or over SSH. That usually takes a few seconds. If its host is full, it waits for room.
+- Shared ports go down while it sleeps. Share them again after it wakes; the address changes.
+- Docker containers start again on their own only if you created them with `--restart always`.
+
+**A sandbox that sleeps for 7 days without being opened is deleted for good**, with a notification a day earlier. The admin can change that number. Its disk lives on one host without a backup, so still keep important work elsewhere, for example with `git push`.
 
 ## Terminal
 

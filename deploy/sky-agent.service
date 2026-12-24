@@ -13,8 +13,9 @@ RestartSec=5
 
 # Agent mengatur cgroup VM di bawah cgroup service ini (cgroup v2).
 Delegate=yes
-# Saat service berhenti, semua proses termasuk VM di sub-cgroup ikut dihentikan.
-KillMode=control-group
+# Hanya agent yang diberi tahu lebih dulu, supaya sandbox sempat ditidurkan dengan rapi. Sisanya,
+# termasuk VM di sub-cgroup, dihentikan setelah agent selesai.
+KillMode=mixed
 TimeoutStopSec=60
 
 # Hardening yang masih kompatibel dengan jailer (root, mknod, mount ns, setuid).

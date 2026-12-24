@@ -5,19 +5,16 @@ import { tr } from './i18n.js'
 const PRESET = { small: tr('Kecil'), medium: tr('Sedang'), large: tr('Besar') }
 export const sizeLabel = (name) => PRESET[name] ?? name
 export const sizeName = (label) => Object.keys(PRESET).find((k) => PRESET[k].toLowerCase() === label.trim().toLowerCase()) ?? label.trim()
-export const FOREVER = -1 // pilihan lama khusus admin (store.SandboxForever); expires_at-nya null
+export const FOREVER = -1 // tidak pernah tidur, khusus admin (store.SandboxForever); idle_hours-nya null
 // Keadaan sandbox untuk komponen Status: [kind, teks].
-export const boxState = (b) => ({ running: ['run', tr('Menyala')], stopping: ['off', tr('Sedang dihapus')] })[b.status] ?? ['prep', tr('Menyiapkan VM')]
-export const left = (b, now) => (!b.expires_at ? tr('Tanpa batas waktu') : new Date(b.expires_at) > now ? tr('Sisa {time}', { time: duration(now, b.expires_at) }) : tr('Waktu habis'))
-// Pilihan lama dari admin yang masih muat; bila tidak ada, sisa waktunya sendiri.
-export const hoursFor = (list, max) => {
-  const fit = list.filter((h) => h <= max)
-  return fit.length || max < 1 ? fit : [max]
+export const boxState = (b) => {
+  if (b.waking) return ['prep', tr('Menunggu dibangunkan')]
+  return { running: ['run', tr('Berjalan')], suspending: ['prep', tr('Mulai tidur')], sleeping: ['off', tr('Tidur')], stopping: ['off', tr('Sedang dihapus')] }[b.status] ?? ['prep', tr('Menyiapkan VM')]
 }
-// Isian admin "1, 4 12" menjadi [1, 4, 12]; null bila ada yang bukan bilangan bulat 1 sampai max.
-export const parseHours = (s, max) => {
-  const l = [...new Set(s.split(/[\s,]+/).filter(Boolean).map(Number))].sort((a, b) => a - b)
-  return l.length && l.length <= 8 && l.every((h) => Number.isInteger(h) && h >= 1 && h <= max) ? l : null
+// Yang terjadi bila sandbox dibiarkan; '' selama keadaannya sedang berubah.
+export function left(b, now) {
+  const until = (t) => (new Date(t) - now >= 48 * 3600e3 ? tr('{n} hari', { n: Math.floor((new Date(t) - now) / 864e5) }) : duration(now, t))
+  if (b.status === 'running') return !b.idle_hours ? tr('Tidak pernah tidur') : new Date(b.sleep_at) > now ? tr('Tidur dalam {time}', { time: until(b.sleep_at) }) : tr('Segera tidur')
+  if (b.status !== 'sleeping' || b.waking || !b.delete_at) return ''
+  return new Date(b.delete_at) > now ? tr('Dihapus dalam {time}', { time: until(b.delete_at) }) : tr('Segera dihapus')
 }
-// Jam yang masih bisa ditambahkan, dibulatkan ke atas; server memotongnya tepat di batas.
-export const hoursLeft = (b, max) => !b.expires_at ? 0 : Math.max(0, Math.ceil((+new Date(b.created_at) + max * 3600e3 - new Date(b.expires_at)) / 3600e3 - 0.01))

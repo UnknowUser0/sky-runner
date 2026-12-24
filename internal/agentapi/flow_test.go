@@ -400,6 +400,8 @@ func (r *rtStub) Dial(context.Context, string, int) (net.Conn, error) {
 }
 
 func (r *rtStub) Destroy(string) error { return nil }
+func (r *rtStub) Sleep(string) error   { return nil }
+func (r *rtStub) Asleep() []string     { return nil }
 
 // Agent asli (internal/agent, HTTPClient) melawan controller asli (API + Postgres).
 func TestRealAgentAgainstController(t *testing.T) {

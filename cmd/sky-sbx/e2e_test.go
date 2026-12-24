@@ -44,6 +44,7 @@ type stub struct {
 	dir     string
 	badHost atomic.Bool // melaporkan kunci host yang salah
 	drop    atomic.Bool // memutus sambungan berikutnya
+	asleep  atomic.Bool // permintaan kunci berikutnya: masih dibangunkan
 	conns   atomic.Int32
 }
 
@@ -81,8 +82,13 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /login/poll":
 		reply(map[string]string{"token": "izin"})
 	case "GET /sandboxes":
-		reply(map[string]any{"items": []sandbox{{ID: "sb-uji", Name: "uji", Status: "running", ExpiresAt: new(time.Now().Add(time.Hour))}}})
+		reply(map[string]any{"items": []sandbox{{ID: "sb-uji", Name: "uji", Status: "running", SleepAt: new(time.Now().Add(time.Hour))}}})
 	case "POST /sandboxes/sb-uji/ssh":
+		if s.asleep.CompareAndSwap(true, false) { // jawaban pertama: masih dibangunkan
+			w.WriteHeader(http.StatusTooEarly)
+			reply(map[string]string{"error": "tunggu"})
+			return
+		}
 		b, _ := os.ReadFile(s.dir + "/host_key.pub")
 		if s.badHost.Load() {
 			b = []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA" + "I" + strings.Repeat("A", 43))
@@ -151,6 +157,7 @@ func TestRealSSH(t *testing.T) {
 
 	// Perintah jarak jauh dan kode keluarnya.
 	mark := filepath.Join(s.dir, rand.Text())
+	s.asleep.Store(true)
 	if err := run(ctx, []string{"ssh", "uji", "touch", mark}); err != nil {
 		t.Fatal("ssh:", err)
 	}

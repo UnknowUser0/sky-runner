@@ -162,10 +162,11 @@ exec sleep 60
 		t.Fatal(err)
 	}
 	r := testReaper()
-	live := true
-	k := &control{dir: dir, etc: dir, tunnels: &tunnels{start: r.start, live: func(context.Context, string) bool { return live }, bin: bin, home: filepath.Join(dir, "home")}}
+	live, halted := true, false
+	k := &control{dir: dir, etc: dir, tunnels: &tunnels{start: r.start, live: func(context.Context, string) bool { return live }, bin: bin, home: filepath.Join(dir, "home")}, halt: func() { halted = true }}
 	for _, c := range [][2]string{
 		{`{"op":"ping"}`, `{}`},
+		{`{"op":"halt"}`, `{}`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA a"}`, `{"host_key":"ssh-ed25519 HOST sandbox"}`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA a"}`, `{"host_key":"ssh-ed25519 HOST sandbox"}`},
 		{`{"op":"key","key":"ssh-ed25519 AAAA a","user":"sbx_ab2"}`, `"user":"sbx_ab2"`},
@@ -190,6 +191,9 @@ exec sleep 60
 		if got := ask(k, c[0]); !strings.Contains(got, c[1]) {
 			t.Errorf("%s = %s, mau %s", c[0], got, c[1])
 		}
+	}
+	if !halted {
+		t.Error("halt tidak dijalankan")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "authorized_keys")); string(b) != "ssh-ed25519 AAAA a\n" {
 		t.Fatalf("authorized_keys = %q", b)

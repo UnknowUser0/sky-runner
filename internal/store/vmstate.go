@@ -7,6 +7,8 @@ const (
 	VMBooting      = "booting"
 	VMReady        = "ready"
 	VMRunning      = "running"
+	VMSuspending   = "suspending" // hanya sandbox: controller meminta tidur, VM-nya masih ada
+	VMSleeping     = "sleeping"   // hanya sandbox: VM mati, disknya tersimpan di host
 	VMStopping     = "stopping"
 	VMDestroyed    = "destroyed"
 	VMFailed       = "failed"
@@ -14,10 +16,11 @@ const (
 
 // vmTransitions adalah tabel transisi yang sah. destroyed adalah state akhir.
 var vmTransitions = map[string][]string{
-	VMProvisioning: {VMBooting, VMFailed, VMStopping, VMDestroyed},
-	VMBooting:      {VMReady, VMFailed, VMStopping, VMDestroyed},
+	VMProvisioning: {VMBooting, VMFailed, VMStopping, VMDestroyed, VMSleeping},
+	VMBooting:      {VMReady, VMFailed, VMStopping, VMDestroyed, VMSleeping},
 	VMReady:        {VMRunning, VMFailed, VMStopping, VMDestroyed},
-	VMRunning:      {VMFailed, VMStopping, VMDestroyed},
+	VMRunning:      {VMFailed, VMStopping, VMDestroyed, VMSleeping},
+	VMSuspending:   {VMSleeping, VMFailed, VMStopping, VMDestroyed},
 	VMStopping:     {VMDestroyed, VMFailed},
 	VMFailed:       {VMDestroyed},
 }
@@ -36,7 +39,7 @@ func CanTransition(from, to string) bool {
 // diputuskan controller (dari webhook GitHub dan reconciler).
 func AgentMayReport(status string) bool {
 	switch status {
-	case VMBooting, VMReady, VMFailed, VMDestroyed:
+	case VMBooting, VMReady, VMFailed, VMDestroyed, VMSleeping:
 		return true
 	}
 	return false

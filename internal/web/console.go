@@ -79,7 +79,8 @@ type Admin interface {
 	CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*store.Sandbox, error)
 	UserSandboxes(ctx context.Context, userID int64) ([]store.Sandbox, error)
 	UserSandbox(ctx context.Context, userID int64, id string) (*store.Sandbox, error)
-	ExtendSandbox(ctx context.Context, userID int64, id string, hours int) error
+	WakeSandbox(ctx context.Context, userID int64, id string) error
+	TouchSandbox(ctx context.Context, id string) error
 	StopSandbox(ctx context.Context, userID int64, id string) error
 	SetSandboxPorts(ctx context.Context, id string, ports []store.SandboxPort) error
 	CreateCLIToken(ctx context.Context, userID int64, device, sshKey string) (string, error)
@@ -461,6 +462,8 @@ func (c *Console) fail(w http.ResponseWriter, err error) {
 		jsonErr(w, http.StatusConflict, strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": "))
 	case errors.Is(err, store.ErrInvalidValue):
 		jsonErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrInvalidValue.Error()+": "))
+	case errors.Is(err, store.ErrSandboxWait): // sky-sbx mengulang permintaannya
+		jsonErr(w, http.StatusTooEarly, err.Error())
 	case sandboxRefusal(err):
 		jsonErr(w, http.StatusConflict, err.Error())
 	default:
