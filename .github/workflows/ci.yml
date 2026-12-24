@@ -168,7 +168,8 @@ jobs:
   # Butuh Settings > Pages > Source: GitHub Actions. Pasang ulang: jalankan workflow ini di main.
   site:
     needs: ci-ok
-    if: github.ref == 'refs/heads/main'
+    # go, ui, dan config dilewati di push ke main. Tanpa !cancelled(), GitHub ikut melewati job ini.
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
