@@ -1,9 +1,11 @@
 <script>
   // Si Kubus, maskot konsol. look: arah pandang, -1 kiri sampai 1 kanan.
-  let { look = 1 } = $props()
+  // edge: garis tepi gelap, untuk latar yang sama kuningnya.
+  let { look = 1, edge = false } = $props()
 </script>
 
 <svg viewBox="0 0 64 64" overflow="visible" aria-hidden="true">
+  {#if edge}<path d="M-1 -1h66v64H53v6H11v-6H-1z" fill="#17150f" />{/if}
   <path d="M17 58v8M47 58v8" stroke="#ffc61a" stroke-width="8" />
   <rect x="2" y="2" width="60" height="58" fill="#ffc61a" />
   <rect x="2" y="50" width="60" height="10" fill="#d29e00" />

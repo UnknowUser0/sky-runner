@@ -7,6 +7,9 @@
   import { calm } from './motion.js'
   import { replaceQuery, route } from './router.svelte.js'
   import { num, tr } from './i18n.js'
+  import { tick } from 'svelte'
+  import Hopper from './Hopper.svelte'
+  import { perches } from './blocks.js'
   let { d, by = 'owner' } = $props()
   let on = $state('') // blok yang sedang ditunjuk
   let w = $state(0), h = $state(0)
@@ -16,6 +19,26 @@
   const about = $derived(d.groups.find((o) => o.name === (on || picked)))
   const pct = (n) => { const p = (n / d.all) * 100; return p < 1 ? '<1%' : Math.round(p) + '%' }
   const rest = (n) => by === 'repo' ? (n === d.group_count ? tr('{n} repo', { n }) : tr('{n} repo lain', { n })) : n === d.group_count ? tr('{n} pemilik', { n }) : tr('{n} pemilik lain', { n })
+  // Tempat si Kubus berdiri: lantai tiap blok yang tidak ditempati angka dan nama. Diukur setelah blok selesai bergeser.
+  let el, spots = $state.raw([])
+  const size = $derived(w < 700 ? 44 : 60)
+  $effect(() => {
+    const now = [map, w, h, size]
+    let off = false
+    const t = setTimeout(async () => {
+      await tick()
+      if (off) return
+      const box = el.getBoundingClientRect()
+      const next = perches([...el.querySelectorAll('.block')].map((b) => {
+        const r = b.getBoundingClientRect(), text = document.createRange()
+        const parts = [...b.querySelectorAll('.in > *')].map((n) => (text.selectNodeContents(n), text.getBoundingClientRect())).filter((p) => p.width)
+        return { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height,
+          right: Math.min(r.width, Math.max(0, ...parts.map((p) => p.right - r.left))), bottom: Math.max(0, ...parts.map((p) => p.bottom - r.top)) }
+      }), size)
+      spots = next
+    }, spots.length ? 400 : 0)
+    return () => ((off = true), clearTimeout(t), now)
+  })
   function choose(name) {
     const drop = name === picked
     replaceQuery({ [by]: drop ? '' : name, page: '' })
@@ -25,13 +48,14 @@
 
 {#snippet name(b)}<span class="in"><strong>{num(b.n)}</strong><span>{b.rest ? rest(b.rest) : b.name}</span></span>{/snippet}
 
-<div class="map" role="group" aria-label={by === 'repo' ? tr('Runner menurut repo') : tr('Runner menurut pemilik repo')} bind:clientWidth={w} bind:clientHeight={h}>
+<div class="map" role="group" aria-label={by === 'repo' ? tr('Runner menurut repo') : tr('Runner menurut pemilik repo')} bind:this={el} bind:clientWidth={w} bind:clientHeight={h}>
   {#each map as b, i (b.name)}
     {@const c = b.rest ? NEUTRAL : tone(b.name)}
     {@const pos = `left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%;` + (c === NEUTRAL ? `background:${b.rest ? '#5f583f' : i % 2 ? '#4a4535' : '#38331f'};color:#fff` : `background:${c};color:#17150f`)}
     {#if b.rest}<div class="block" style={pos}>{@render name(b)}</div>
     {:else}<button type="button" class="block" style={pos} aria-pressed={picked === b.name} title={b.name} onclick={() => choose(b.name)} onpointerenter={() => (on = b.name)} onpointerleave={() => (on = '')} onfocus={() => (on = b.name)} onblur={() => (on = '')}>{@render name(b)}</button>{/if}
   {/each}
+  {#if spots.length}<Hopper {spots} {size} cheer={d.all} edge />{/if}
 </div>
 <p class="about">
   {#if about}<b>{about.name}</b><span>{tr('{count} runner', { n: about.n, count: num(about.n) })}</span><span>{tr('{pct} dari semua', { pct: pct(about.n) })}</span><span>{tr('terlama {time}', { time: since(about.start, clock.t) })}</span>
