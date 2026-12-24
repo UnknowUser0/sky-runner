@@ -185,6 +185,6 @@ func (a *API) images(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		BaseImage
 		Wanted []string `json:"wanted"`
-		Disks  []string `json:"disks"` // disk yang harus punya salinan image itu
+		Disks  []string `json:"disks"` // untuk agent sebelum v0.10.0, yang menyalin image ke tiap disk
 	}{a.Base, wanted, disks})
 }

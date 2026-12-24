@@ -305,7 +305,7 @@ Firecracker hanya menerima block device berbasis file raw. Pilihan v1:
 
 Kenapa bukan reflink atau device-mapper snapshot: keduanya bergantung pada filesystem host (XFS/btrfs) atau butuh `dm` + loop device di host. Overlay di dalam guest bekerja di ext4 biasa dan data base image tidak bisa diubah oleh guest karena block device-nya read-only di level hypervisor.
 
-**Beberapa disk per host** (agent v0.7.0, migrasi 0016). Agent melaporkan filesystem yang ter-mount; admin memilih yang boleh dipakai. Tiap VM berada utuh di satu disk karena rootfs-nya hard link, jadi image disalin ke `<titik mount>/sky-runner-vms/images` di tiap disk terpilih. Controller yang memilih disk (paling lega) di bawah kunci baris host dan mencatatnya di `vms.disk` atau `sandboxes.disk`; yang dibandingkan adalah sisa per disk, bukan jumlahnya. Agent lama tidak melaporkan disk dan tetap dihitung seperti satu disk.
+**Beberapa disk per host** (agent v0.7.0, migrasi 0016). Agent melaporkan filesystem yang ter-mount; admin memilih yang boleh dipakai. Data tiap VM berada utuh di satu disk. Base image hanya ada di disk utama (sejak agent v0.10.0): VM di disk lain mendapat hard link sendiri di `<state>/image-pins/<id>`, yang di-bind mount hanya-baca ke chroot-nya dan ikut terbawa jailer. Hard link itu menjaga image asal sandbox yang tidur. Akibatnya semua VM membaca sistemnya dari disk utama. Controller yang memilih disk (paling lega) di bawah kunci baris host dan mencatatnya di `vms.disk` atau `sandboxes.disk`; yang dibandingkan adalah sisa per disk, bukan jumlahnya. Agent lama tidak melaporkan disk dan tetap dihitung seperti satu disk.
 
 ### 10.3 Jaringan
 

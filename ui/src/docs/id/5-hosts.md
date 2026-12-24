@@ -30,7 +30,7 @@ Host menyisihkan 1 vCPU, 1 GiB RAM, dan 5 GiB di tiap disk untuk sistemnya sendi
 Di halaman host, bagian **Disk**, centang disk yang boleh dipakai VM. Awalnya hanya disk utama. Host butuh agent v0.7.0 atau lebih baru.
 
 - Satu VM berada utuh di satu disk, yaitu yang paling lega. Sisa dua disk tidak digabung: VM 80 GiB butuh satu disk dengan 80 GiB kosong.
-- Image disalin dulu ke disk yang baru dicentang, sekitar 2,4 GB per image. VM masuk ke sana setelah statusnya **Dipakai VM**.
+- Image cukup satu untuk semua disk, dan disimpan di disk utama. Pakai disk tercepat sebagai disk utama, karena semua VM membaca sistemnya dari sana. Agent sebelum v0.10.0 masih menyalin image ke tiap disk, sekitar 2,4 GB per image.
 - Disk yang dilepas tidak menerima VM baru. VM di sana berjalan sampai selesai.
 - Disk harus ext4, XFS, atau btrfs, dan berukuran sedikitnya 10 GiB.
 

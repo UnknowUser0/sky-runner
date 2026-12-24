@@ -16,7 +16,7 @@ type Mount struct {
 }
 
 // StateDirOn adalah direktori kerja VM di sebuah disk: StateDir di disk utama,
-// <titik mount>/sky-runner-vms di disk lain. Susunannya sama (images/, jailer/). Namanya khusus karena
+// <titik mount>/sky-runner-vms di disk lain. Isinya jailer/; image hanya ada di StateDir. Namanya khusus karena
 // agent menghapus isinya.
 func StateDirOn(stateDir, disk string) string {
 	if disk == "" {

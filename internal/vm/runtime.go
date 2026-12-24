@@ -97,6 +97,10 @@ func (f *Firecracker) vmDir(dir, id string) string {
 }
 func (f *Firecracker) root(id string) string { return filepath.Join(f.vmDir(f.dirOf(id), id), "root") }
 
+// pins memuat hard link base image untuk VM yang chroot-nya di disk lain. Tetap ada selama disknya ada, supaya
+// sandbox yang tidur bangun dengan image yang sama walau image itu sudah diperbarui.
+func (f *Firecracker) pins(id string) string { return filepath.Join(f.cfg.StateDir, "image-pins", id) }
+
 // run menjalankan perintah host dan menyertakan output saat gagal.
 func run(stdin string, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
@@ -117,6 +121,12 @@ func run(stdin string, name string, args ...string) error {
 func (f *Firecracker) Prepare(ctx context.Context) error {
 	for _, p := range []string{"images", "jailer", "logs"} {
 		if err := os.MkdirAll(filepath.Join(f.cfg.StateDir, p), 0o750); err != nil {
+			return err
+		}
+	}
+	// Agent sebelum v0.10.0 menyalin image ke tiap disk. VM memegang hard link sendiri, jadi salinannya boleh dihapus.
+	for _, dir := range f.stateDirs()[1:] {
+		if err := os.RemoveAll(filepath.Join(dir, "images")); err != nil {
 			return err
 		}
 	}
@@ -161,6 +171,11 @@ func (f *Firecracker) cleanupOrphans() {
 			for _, e := range es {
 				ids[e.Name()] = true
 			}
+		}
+	}
+	if es, err := os.ReadDir(f.pins("")); err == nil {
+		for _, e := range es {
+			ids[e.Name()] = true
 		}
 	}
 	if es, err := os.ReadDir("/var/run/netns"); err == nil {
@@ -362,30 +377,82 @@ func (f *Firecracker) wakeDisk(id string, slot Slot) error {
 			}
 		}
 	}
+	if err := f.mountPins(id, root); err != nil {
+		return err
+	}
 	if err := os.Chown(filepath.Join(root, scratchName), slot.UID, slot.GID); err != nil {
 		return err
 	}
 	return os.Chown(root, slot.UID, slot.GID)
 }
 
+// mountPins menampilkan image di pins(id) di dalam chroot, hanya-baca. Jailer membawa mount di bawah chroot
+// (MS_BIND|MS_REC). Tanpa pins (VM di disk utama, atau dari agent lama) tidak ada yang dilakukan.
+func (f *Firecracker) mountPins(id, root string) error {
+	es, err := os.ReadDir(f.pins(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		dst := filepath.Join(root, e.Name())
+		fh, err := os.OpenFile(dst, os.O_CREATE|os.O_RDONLY, 0o444)
+		if err != nil {
+			return err
+		}
+		fh.Close()
+		if err := run("", "mount", "-o", "bind,ro", filepath.Join(f.pins(id), e.Name()), dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Firecracker) unmountPins(id string) {
+	es, _ := os.ReadDir(f.pins(id))
+	for _, dir := range f.stateDirs()[1:] {
+		for _, e := range es {
+			// Gagal berarti tidak ter-mount. Bila ternyata masih, penghapusan chroot gagal dengan EBUSY dan
+			// image-nya tidak tersentuh.
+			if p := filepath.Join(f.vmDir(dir, id), "root", e.Name()); exists(p) {
+				_ = run("", "umount", "-l", p)
+			}
+		}
+	}
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
 func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
 	if s.Resume {
 		return f.wakeDisk(s.ID, slot)
 	}
-	root, imagesDir := f.root(s.ID), filepath.Join(f.dirOf(s.ID), "images")
+	root := f.root(s.ID)
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return err
 	}
-	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM.
-	// Butuh images/ dan jailer/ di filesystem yang sama, jadi tiap disk punya salinan image.
+	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM. Hard link tidak bisa
+	// menyeberang filesystem, jadi untuk chroot di disk lain dibuat di pins lalu di-bind mount.
+	links := root
+	if s.Disk != "" {
+		links = f.pins(s.ID)
+		if err := os.MkdirAll(links, 0o750); err != nil {
+			return err
+		}
+	}
 	if images.Arch(s.Image) == "" { // dari controller; dipakai sebagai path
 		return fmt.Errorf("image tidak dikenal: %q", s.Image)
 	}
 	for _, name := range []string{"vmlinux", "rootfs.ext4", guestDisk} {
-		err := os.Link(filepath.Join(imagesDir, s.Image, name), filepath.Join(root, name))
+		err := os.Link(filepath.Join(f.cfg.StateDir, "images", s.Image, name), filepath.Join(links, name))
 		if err != nil && !(name == guestDisk && errors.Is(err, os.ErrNotExist)) {
 			return fmt.Errorf("hard link %s: %w", name, err)
 		}
+	}
+	if err := f.mountPins(s.ID, root); err != nil {
+		return err
 	}
 	scratch := filepath.Join(root, scratchName)
 	fh, err := os.OpenFile(scratch, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -546,8 +613,14 @@ func (f *Firecracker) Destroy(id string) error {
 	}
 	errs := []error{f.stop(id)}
 	// id sudah divalidasi regex, jadi path ini pasti di bawah chroot base.
+	found := false
 	for _, dir := range f.stateDirs() {
+		found = found || exists(f.vmDir(dir, id))
 		errs = append(errs, os.RemoveAll(f.vmDir(dir, id)))
+	}
+	// Disk sandbox yang sedang terlepas bisa dipasang lagi, jadi image-nya disimpan.
+	if found || !strings.HasPrefix(id, "sb-") {
+		errs = append(errs, os.RemoveAll(f.pins(id)))
 	}
 	return errors.Join(errs...)
 }
@@ -585,6 +658,7 @@ func (f *Firecracker) stop(id string) error {
 			}
 		}
 	}
+	f.unmountPins(id)
 	if slot, ok := f.slots.Lookup(id); ok {
 		_ = run(delVMRule(slot, strings.HasPrefix(id, "sb-")), "nft", "-f", "-")
 	}

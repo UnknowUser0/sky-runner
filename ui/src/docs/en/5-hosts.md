@@ -30,7 +30,7 @@ A host keeps 1 vCPU, 1 GiB of RAM, and 5 GiB on each disk for its own system. VM
 On the host page, under **Disks**, tick the disks VMs may use. At first that's only the main disk. The host needs agent v0.7.0 or newer.
 
 - Each VM lives entirely on one disk, the one with the most room. Free space isn't pooled: an 80 GiB VM needs a single disk with 80 GiB free.
-- Images are copied to a newly ticked disk first, about 2.4 GB per image. VMs go there once its status is **Used for VMs**.
+- One copy of each image serves every disk, and it stays on the main disk. Use your fastest disk as the main disk, because every VM reads its system from there. Agents older than v0.10.0 still copy images to each disk, about 2.4 GB per image.
 - A disk you untick takes no new VMs. VMs already on it run until they finish.
 - Disks must be ext4, XFS, or btrfs, and at least 10 GiB.
 

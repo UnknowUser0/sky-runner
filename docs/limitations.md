@@ -60,6 +60,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: se
 - **Tidur mematikan VM.** RAM tidak disimpan, jadi program berhenti. Yang dihitung hanya terminal dan SSH: pengunjung port HTTP atau program yang sibuk tidak menunda tidur.
 - **Ubuntu 24.04 tidak tersedia lagi** untuk job dan sandbox baru sejak image-v0.8.0.
 - **Base image-nya tetap yang dipakai saat dibuat**, karena isi disknya bergantung pada image itu. Image lama ikut tersimpan sampai sandbox dihapus.
+- **Semua VM membaca base image dari disk utama**, termasuk VM di disk lain (agent v0.10.0). Disk utama yang lambat atau rusak berdampak ke semua VM di host itu. Jangan turunkan agent ke versi sebelum v0.10.0 selama ada sandbox di disk lain: agent lama tidak bisa membangunkannya.
 - **Port HTTP memakai quick tunnel Cloudflare**: tanpa jaminan ketersediaan, alamat acak, dan paling banyak 200 permintaan bersamaan. Server-Sent Events tidak didukung di sana. Alamat baru bisa butuh sampai semenit, kadang beberapa saat lagi sampai semua pengunjung bisa membukanya. Cloudflare juga membatasi pembuatan alamat per IP (`429`), dan semua sandbox di satu host berbagi batas itu. Domain sendiri belum ada.
 - **Sesi berada di memori controller.** Restart controller memutus terminal dan SSH; shell di VM tetap hidup dan terminal menyambung lagi.
 - **Tidak ada antrean.** Bila jatah atau host penuh, pembuatan ditolak; yang bangun menunggu selama halamannya terbuka. Jatah bukan cadangan, jadi job yang ramai bisa menghabiskan tempatnya.
