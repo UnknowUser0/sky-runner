@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: lengkap untuk semua komponen, tetapi alur host agent + guest image **belum diuji di mesin KVM nyata**. Laporkan langkah yang tidak cocok lewat issue.
+Status: sesuai v0.9.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
 
 ## 0. Garis besar
 
@@ -9,7 +9,7 @@ Seluruh pengaturan dilakukan di browser; di server hanya ada dua langkah (jalank
 1. **Server**: jalankan control plane dengan Docker Compose. Nilai yang wajib hanya `SKY_PUBLIC_URL` (alamat yang kamu buka di browser) dan `POSTGRES_PASSWORD` (skrip pemasang mengisinya acak).
 2. **Browser, pertama kali**: buka `SKY_PUBLIC_URL`. Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
 3. **Browser, menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah disediakan, lalu tempel App ID dan private key. Tersimpan terenkripsi di database (§4).
-4. **Tambah host** (mesin ber-KVM): satu perintah dari modal **Hosts → Tambah** (§5b). Tambah host sebanyak yang dibutuhkan (§5d).
+4. **Tambah host** (mesin ber-KVM): satu perintah dari **Mesin → Host → Tambah host** (§5b), lalu pilih image yang boleh dijalankan. Tambah host sebanyak yang dibutuhkan (§5d).
 5. **Pengguna** memasang GitHub App itu di akun/organisasinya dan menulis `runs-on: sky-runner-medium`.
 
 Tidak ada file secret yang diisi manual, tidak ada skrip secret, dan tidak ada CLI yang wajib dipakai. CLI (`sky ...`) tetap tersedia untuk otomasi dan pemeriksaan cepat ([operations.md](operations.md)).
@@ -144,7 +144,7 @@ Klik **Create GitHub App**.
 
 Di halaman App yang baru dibuat: catat **App ID** (angka di bagian atas, bukan Client ID), lalu **Private keys → Generate a private key** (browser mengunduh `.pem`). Kembali ke dashboard, isi **App ID** dan tempel isi file `.pem`, lalu klik **Simpan dan hubungkan**.
 
-Controller memeriksa pasangan App ID + private key ke GitHub (`GET /app`) sebelum menyimpan. Bila salah, pesan error tampil di halaman dan tidak ada yang tersimpan. Private key dan webhook secret disimpan **terenkripsi** (AES-256-GCM) di Postgres; kuncinya (`master_key`) ada di volume secret terpisah, jadi dump database saja tidak cukup untuk membacanya. Hapus file `.pem` hasil unduhan setelah ini (`shred -u`).
+Controller memeriksa pasangan App ID + private key ke GitHub (`GET /app`) sebelum menyimpan. Bila salah, pesan error tampil di halaman dan tidak ada yang tersimpan. Private key dan webhook secret disimpan **terenkripsi** (AES-256-GCM) di Postgres; kuncinya diturunkan dari `SKY_MASTER_KEY`, atau dari `POSTGRES_PASSWORD` bila itu kosong, jadi dump database saja tidak cukup untuk membacanya. Hapus file `.pem` hasil unduhan setelah ini (`shred -u`).
 
 Mengganti kunci (rotasi) atau App: kembali ke halaman yang sama dan isi ulang.
 
@@ -230,7 +230,14 @@ Asal-usul artefak rilis bisa dicek dengan GitHub CLI: `gh attestation verify oci
 
 Dari dashboard kamu bisa menghubungkan GitHub App (§4), melihat antrean dan job, menambah, mengosongkan, dan mencabut host, serta mengubah kuota tenant. Lupa password? Lihat [operations.md](operations.md) (reset akun).
 
-Base image kustom (misalnya setelah mengubah `image/packages.txt`; base image normal dibangun CI rilis, tidak ada service Compose untuk itu): bangun dengan `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .`, (x64 saja; untuk ARM lihat langkah "kompres rootfs" di `.github/workflows/ci.yml`), lalu `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`. Taruh isi `out/` di server HTTPS mana pun, lalu set `SKY_BASE_IMAGE_VERSION` (nama versi baru) dan `SKY_BASE_IMAGE_URL` (boleh memuat `{version}`) di `.env` (opsi lanjutan, dikomentari di `.env.example`) dan jalankan `docker compose up -d controller`. Semua agent mengunduh versi baru dalam semenit.
+**Base image kustom** (misalnya setelah mengubah `image/packages.txt`) butuh image controller sendiri, karena alamat unduhannya ditetapkan di kode:
+
+1. Bangun: `docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .` (Ubuntu x64; untuk Debian dan ARM64 lihat job `base-image` di `.github/workflows/ci.yml`).
+2. Kemas: `gzip -9 out/rootfs.ext4 && (cd out && sha256sum vmlinux rootfs.ext4.gz software-list.txt > SHA256SUMS)`, lalu taruh isi `out/` di server HTTPS.
+3. Ubah `BaseImageURL` di `internal/config/config.go` ke alamat itu (boleh memuat `{version}`) dan isi `image/VERSION` dengan nama versi baru.
+4. Bangun controller dengan `docker build --build-arg VERSION=<versi-anda> -t sky-runner-controller:<versi-anda> .`, lalu isi `SKY_IMAGE` dan `SKY_VERSION`. Versi yang memuat `dev` tidak mengatur base image.
+
+Agent mengunduh versi baru dalam semenit.
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
@@ -240,7 +247,7 @@ Di konsol web buka **Host → Tambah host**. Isi **nama host** (nama inilah yang
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
 ```
 
-Salin, jalankan di mesin ber-KVM, dan biarkan modal terbuka. Modal memeriksa statusnya tiap 3 detik: **menunggu perintah dijalankan** → **host terdaftar** → **agent online**. Setelah online, tekan **Pilih image** dan centang image yang boleh dijalankan di mesin itu; host belum menerima job sebelum image-nya selesai diunduh. Token di perintah itu sekali pakai, berlaku 1 jam, dan tidak bisa ditampilkan lagi setelah modal ditutup. Tanpa JavaScript, tombol yang sama membuka halaman berisi perintah yang sama; status host lalu terlihat di halaman Host.
+Salin, jalankan di mesin ber-KVM, dan biarkan modal terbuka. Modal memeriksa statusnya tiap 3 detik: **menunggu perintah dijalankan** → **host terdaftar** → **agent online**. Setelah online, tekan **Pilih image** dan centang image yang boleh dijalankan di mesin itu; host belum menerima job sebelum image-nya selesai diunduh. Token di perintah itu sekali pakai, berlaku 1 jam, dan tidak bisa ditampilkan lagi setelah modal ditutup.
 
 Token juga bisa dibuat dari CLI di mesin control plane, lalu dipakai dengan perintah di atas:
 
@@ -257,13 +264,13 @@ Skrip pemasang (`/install/agent.sh` disajikan controller, isinya sama dengan `sc
 5. mengunduh `sky-agent` **dari control plane** (`/agent/v1/artifacts`, diautentikasi join token atau token host, sha256 diverifikasi). Yang terpasang selalu versi yang dibawa controller itu. Docker tidak dibutuhkan di mesin ini;
 6. memasang unit systemd, mendaftarkan host, dan menjalankan agent. Bila dijalankan ulang dan tidak ada yang berubah, agent tidak di-restart.
 
-**Pilihan image** ada di halaman host pada konsol. Agent menjemputnya dalam belasan detik, lalu mengunduh image itu (x64 sekitar 480 MB, ARM64 sekitar 410 MB, plus 33 MB untuk emulator di host x86; masing-masing sekitar 2,2 GB setelah diekstrak) dari rilis GitHub (atau `SKY_BASE_IMAGE_URL`), memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images/<image>`. Unduhan hanya terjadi sekali per versi; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
+**Pilihan image** ada di halaman host pada konsol. Agent menjemputnya dalam belasan detik, lalu mengunduh image itu (x64 sekitar 580 MB; ARM64 sekitar 480 MB, plus emulator 34 MB di host x86; masing-masing lebih dari 2 GB setelah diekstrak) dari rilis GitHub, memverifikasi `SHA256SUMS`, dan menyimpannya di `/var/lib/sky-runner/images/<image>`. Unduhan hanya terjadi sekali per versi; versi baru diunduh di latar belakang dan VM yang sedang berjalan tetap memakai image lama.
 
-- Host x86_64 bisa menjalankan `Linux x64` dan `Linux ARM64` (lewat emulasi, jauh lebih lambat; [limitations.md](limitations.md#image-arm64)). Host aarch64 hanya `Linux ARM64`.
+- Tersedia Ubuntu 26.04 dan Debian 13, masing-masing x64 dan ARM64. Debian butuh agent v0.9.0. Host x86_64 bisa menjalankan semuanya, tetapi ARM64 lewat emulasi yang jauh lebih lambat ([limitations.md](limitations.md#image-arm64)). Host aarch64 hanya ARM64.
 - Image yang dilepas dihapus dari disk **satu jam** kemudian. Jam hapusnya tampil di halaman host; centang lagi sebelum itu untuk membatalkannya.
 - Image sebuah label dipilih di halaman **Label**. Job menunggu di antrean sampai ada host yang dipilih untuk image itu.
 
-Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 10) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
+Konfigurasi agent ada di `/etc/sky-runner/agent.env` (contoh: [`deploy/agent.env.example`](../deploy/agent.env.example)): cadangan CPU/RAM/disk untuk host, subnet VM, DNS guest, dan allowlist/denylist egress. Setelah mengubahnya: `sudo systemctl restart sky-agent`. Di mesin uji dengan disk kecil, turunkan `SKY_RESERVED_DISK_GIB` (default 5) supaya label terkecil (scratch 20 GiB) muat; scratch disk dibuat sparse.
 
 Upgrade agent: tekan **Upgrade agent** di halaman host pada konsol, atau jalankan `sudo sky-agent upgrade` di mesinnya ([operations.md §3.2](operations.md#32-host-agent)). Untuk agent sebelum v0.5.0 (tanpa `--join`; alamat control plane dan token host dibaca dari pendaftaran sebelumnya):
 
@@ -279,7 +286,7 @@ Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); pe
 
 Tidak ada batas jumlah host di kode. Setiap host adalah mesin ber-KVM yang menjalankan `sky-agent`; menambah kapasitas berarti mengulangi §5b di mesin baru (satu join token per host, sekali pakai). Control plane yang membagi pekerjaan, bukan kamu:
 
-- **Banyak VM per mesin.** Satu host menjalankan beberapa VM sekaligus selama vCPU, RAM, dan disknya cukup (batas atas `SKY_MAX_VMS`, default 64). Host 32 vCPU dengan cadangan 2 menjalankan 15 VM `small`, 7 `medium`, atau 3 `large` bersamaan, atau campurannya.
+- **Banyak VM per mesin.** Satu host menjalankan beberapa VM sekaligus selama vCPU, RAM, dan disknya cukup (batas atas `SKY_MAX_VMS`, default 64). Host 32 vCPU dan 128 GiB RAM dengan cadangan bawaan menjalankan 15 VM `small`, 7 `medium`, atau 3 `large` bersamaan, atau campurannya.
 - **Controller yang menempatkan.** Ia menghitung sisa kapasitas tiap host dari VM yang masih hidup, tidak menerima klaim yang melebihi total host, dan memberi job baru ke host yang paling lengang lebih dulu (host yang sibuk mengalah 3 detik, lalu siapa pun yang muat boleh mengambil). Detailnya di [architecture.md §6](architecture.md#6-scheduler).
 - **Tanpa konfigurasi di controller.** Host baru langsung ikut menerima job begitu agent online.
 - **Mengosongkan host** sebelum diperbarui atau dihapus: `sky hosts drain <nama>` (tidak ada job baru, VM berjalan dibiarkan selesai), tunggu `sky hosts` menunjukkan 0 VM, lalu upgrade atau `sky hosts revoke <nama>`. `sky hosts undrain <nama>` membuka lagi. Alias `sky` ada di [operations.md](operations.md).
@@ -348,12 +355,12 @@ Dynamic Memory sebaiknya dimatikan untuk VM ini.
 
 | Provider | Catatan |
 |---|---|
-| Google Compute Engine | Buat instance dengan `--enable-nested-virtualization` (hanya CPU Intel, seri tertentu) |
-| Microsoft Azure | Seri yang mendukung nested virtualization (umumnya Dv3/Ev3 ke atas) |
-| AWS EC2 | Instance `*.metal` adalah bare metal dan paling aman. Dukungan nested virtualization di instance non-metal: perlu dicek ulang |
+| Google Compute Engine | Buat instance dengan `--enable-nested-virtualization`. Tidak bisa di E2, ARM, AMD selain N4D, dan memory-optimized selain M4/M4N ([dokumentasi](https://cloud.google.com/compute/docs/instances/nested-virtualization/overview)) |
+| Microsoft Azure | Pilih ukuran yang baris "Nested Virtualization"-nya *Supported* di halaman ukuran VM, misalnya [Dv5](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/dv5-series) |
+| AWS EC2 | Instance `*.metal` adalah bare metal dan paling aman. Instance biasa bisa bila seri Intel-nya didukung (antara lain M7i, C7i, R7i, M8i, C8i, R8i) dan dibuat dengan `--cpu-options "NestedVirtualization=enabled"` ([dokumentasi](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html)) |
 | Hetzner, OVH, dll. | Server dedicated = bare metal (disarankan). VPS biasanya tidak meneruskan VT-x |
 
-Semua nama seri dan flag di tabel ini perlu dicek ulang ke dokumentasi provider, karena sering berubah.
+Dicocokkan dengan dokumentasi provider pada 24 Desember 2026; sky-runner sendiri belum diuji di cloud ini. Seri yang didukung sering bertambah, jadi cek lagi sebelum menyewa.
 
 ### 6.5 Penalti performa
 
@@ -367,7 +374,7 @@ Angka pastinya bergantung hypervisor dan CPU; ukur sendiri dengan workflow nyata
 
 ### 6.6 WSL2
 
-WSL2 adalah VM Hyper-V dengan kernel Linux sendiri, jadi `/dev/kvm` bisa tersedia (WSL1 tidak bisa). Preflight, jaringan VM, dan cgroup sudah diuji di Ubuntu 26.04 dengan `networkingMode=Mirrored`; job nyata di WSL2 **belum diuji**.
+WSL2 adalah VM Hyper-V dengan kernel Linux sendiri, jadi `/dev/kvm` bisa tersedia (WSL1 tidak bisa). Preflight, jaringan VM, dan cgroup sudah diuji di Ubuntu 26.04 dengan `networkingMode=Mirrored`, begitu juga microVM dan sandbox. Job GitHub di WSL2 **belum tercatat diuji**.
 
 1. Di WSL, `/etc/wsl.conf` harus berisi:
 
@@ -410,11 +417,11 @@ Batasannya:
 | Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
 | Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
 | Lupa password super admin | - | `docker compose exec -T controller /sky-runner users set-password <email>` (password baru dari stdin) |
-| Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller | grep job`; alasan penolakan tercatat di field `reason` |
+| Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller \| grep job`; alasan penolakan tercatat di field `reason` |
 | `generate-jitconfig gagal` 403 | Izin App kurang, atau App belum di-install di repo/org itu | Cek §4.2, lalu terima permintaan izin baru di halaman instalasi |
 | `generate-jitconfig gagal` 404 | Repo/org tidak bisa dijangkau App | Pastikan repo termasuk dalam instalasi |
 | Host online tetapi tidak menerima job, tulisannya "Belum ada image" atau "Menunggu image" | Image belum dipilih, atau masih diunduh | Pilih image di halaman host dan lihat keadaannya di sana |
-| Halaman host: `Unduhan gagal`, log agent: `unduh image gagal` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION`/`SKY_BASE_IMAGE_*` di control plane dan koneksi keluar mesin agent |
+| Halaman host: `Unduhan gagal`, log agent: `unduh image gagal` | rilis versi itu belum ada, URL salah, atau mesin agent tidak bisa menjangkau github.com | cek `SKY_VERSION` di control plane dan koneksi keluar mesin agent |
 | Skrip pemasang agent: `401` saat mengunduh artefak | join token salah, kedaluwarsa (1 jam), atau sudah dipakai | buat token baru dari konsol |
 | Skrip pemasang agent: `--controller harus https://` | `SKY_PUBLIC_URL` berisi http:// | Pakai alamat https dari reverse proxy. Untuk uji lokal saja: tambahkan `--allow-http` |
 | `sky-agent`: `pindah ke cgroup leaf` | Unit tanpa `Delegate=yes` atau cgroup v1 | Pasang ulang unit dari `deploy/`; host harus cgroup v2 |

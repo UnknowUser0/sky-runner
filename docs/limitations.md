@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: diperbarui setelah v0.2.0 (layanan bersama, penempatan VM, tanpa image-builder di Compose).
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.9.0.
 
 ## Non-goals v1
 
@@ -25,8 +25,8 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 | OS | Mengikuti versi `ubuntu-latest` | Ubuntu 26.04, atau Debian 13 untuk label yang memakai image Debian |
 | systemd | Ada | **Tidak ada**; init adalah `sky-guest`. `systemctl` tidak berfungsi |
 | IPv6 | Ada | **Mati** |
-| Label | `ubuntu-latest` | `sky-runner-*` sesuai daftar di Pengaturan → Label runs-on |
-| Service containers (`services:`) | Didukung | Seharusnya berjalan karena Docker ada di VM; **belum diuji** |
+| Label | `ubuntu-latest` | `sky-runner-*` sesuai daftar di Mesin → Label |
+| Service containers (`services:`) | Didukung | Didukung; CI proyek ini memakainya untuk Postgres dan Redis |
 
 ## Image ARM64
 
@@ -50,7 +50,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - **Cache konsol untuk satu controller.** Bila tidak ada browser yang tersambung lewat SSE, data di halaman publik bisa terlambat sampai 5 detik. Jumlah job per status dihitung dari seluruh tabel job (sekitar 0,1 detik untuk 500 ribu job, setengah detik saat mencari).
 - **Pengunjung pertama menjadi super admin.** Halaman setup tidak dilindungi kode undangan; buat akun segera setelah deploy (docs/install.md §5).
 - **Penempatan sederhana.** Job baru ke host dengan proporsi vCPU bebas terbesar, FIFO global, tanpa prioritas atau round-robin antar-tenant (tenant besar bisa menunda tenant kecil, dibatasi `max_parallel`). Request besar bisa menunggu lama saat host nyaris penuh karena request kecil di belakangnya boleh mendahului.
-- **Polling per host.** Setiap agent yang menunggu memicu satu query claim per detik. Nyaman untuk puluhan sampai ratusan host; di atas itu ganti dengan `LISTEN/NOTIFY` (`ponytail` di kode).
+- **Polling per host.** Setiap agent yang menunggu memicu satu query claim per detik. Nyaman untuk puluhan sampai ratusan host; di atas itu ganti dengan `LISTEN/NOTIFY`.
 - **Host milik tenant (BYO) belum ada.** Butuh token host yang terikat tenant dan filter claim per tenant (ADR-0006).
 - **Tidak ada penagihan.** Kuota per tenant diatur operator lewat CLI/konsol. Bila pendaftaran dibuka, satu orang bisa memakai beberapa akun GitHub untuk mendapat kuota lebih.
 
@@ -69,10 +69,9 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 
 - **Restart agent menghentikan semua VM di host itu.** Sandbox hanya ditidurkan. VM tidak diambil alih lintas restart; job yang sedang berjalan gagal. Lakukan upgrade agent saat sepi.
 - **Upgrade base image** tidak memengaruhi VM yang sedang berjalan (hard link ke inode lama); VM baru memakai image baru. Image yang dilepas dari sebuah host dihapus dari disk setelah satu jam; bila control plane tidak terjangkau, penghapusan ditunda sampai tersambung lagi. Host agent butuh akses keluar ke lokasi base image (default github.com).
-- **Satu controller.** Rate limit dan long-poll berada di memori satu proses (ditandai `ponytail:` di kode). Multi-replika controller belum didukung.
+- **Satu controller.** Rate limit dan long-poll berada di memori satu proses. Multi-replika controller belum didukung.
 - **Log konsol VM** dibatasi 16 MiB per VM dan dihapus setelah 7 hari; output job yang sebenarnya ada di GitHub.
 - **Ubuntu 24.04 (kernel 6.8)** bukan host kernel yang divalidasi Firecracker. Debian 12 (6.1) disarankan untuk produksi.
-
 - **Satu VM tidak bisa membentang di dua disk.** Label 80 GiB tidak muat di dua disk yang masing-masing tersisa 50 GiB. Hanya ext4, XFS, dan btrfs yang dikenali; ZFS belum.
 - **`sky-agent disk add` belum punya kebalikan.** Untuk melepas disk: hapus centangnya di konsol, tunggu VM-nya selesai, lalu `umount` dan hapus barisnya dari `/etc/fstab`.
 - **Di WSL, disk yang baru di-mount bisa tidak terlihat** sampai `sudo sky-agent restart`, karena root WSL tidak meneruskan mount ke layanan.
@@ -83,15 +82,15 @@ Ringkasan; detail di [security-model.md](security-model.md).
 
 - Bug 0-day di KVM, Firecracker, atau kernel host dapat menembus isolasi. Mitigasi: update cepat.
 - Egress internet publik terbuka: job bisa mengirim data keluar atau dipakai untuk penyalahgunaan atas nama IP host.
-- Bandwidth per VM belum dibatasi.
+- Bandwidth VM job belum dibatasi (sandbox dibatasi 100 Mbit/s per arah), begitu juga I/O disk semua VM.
 - Data scratch disk yang dihapus bisa tersisa di blok disk host sampai tertimpa (hanya terbaca root host). Enkripsi disk host disarankan.
 - Izin GitHub App **Administration: write** (dibutuhkan untuk instalasi di akun pribadi) cukup luas.
 - Checksum kernel guest diverifikasi lewat TLS, belum lewat tanda tangan GPG.
 
-## Belum teruji (per tahap 7)
+## Belum teruji
 
 - `sky-agent disk add` di disk fisik: pemeriksaan isinya hanya diuji lewat unit test. VM di dua disk, melepas disk, dan disk yang tercabut sudah diuji dengan microVM sungguhan.
 - Sandbox: host ARM64 dan reverse proxy sungguhan. Terminal, SSH, penerusan port, port HTTP lewat Cloudflare, Docker, jaringan, restart controller, tidur, bangun, agent yang mati mendadak, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
-- Belum ada uji e2e di mesin KVM nyata. Daftar hal yang ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md) §10.1 dan §10.4.
-- `docker compose up`, Postgres 18, Prometheus, Grafana, deploy lewat Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md belum dijalankan di lingkungan pengembangan (tidak ada Docker daemon). Image controller dan base image dibangun CI rilis. Integration test (termasuk penempatan dan kapasitas antar-host di `internal/agentapi`) dijalankan di Postgres 16 secara lokal; CI memakai Postgres 18.
-- Penempatan dengan lebih dari satu host nyata dan beberapa VM bersamaan di KVM nyata hanya diuji dengan agent/hypervisor tiruan, belum di mesin KVM (test/e2e).
+- **Uji e2e resmi** ([test/e2e](../test/e2e/README.md)) belum tercatat, termasuk uji isolasi antar-VM dengan dua tenant bersamaan. Yang sudah terbukti adalah pemakaian nyata: job Go dan UI pada CI proyek ini, dengan Docker dan service container, berjalan di sky-runner. Hal yang masih ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md).
+- Belum ada catatan uji untuk Prometheus, Grafana, langkah Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md. Integration test berjalan di CI dengan Postgres 18.
+- Penempatan dengan lebih dari satu host hanya diuji dengan agent tiruan.

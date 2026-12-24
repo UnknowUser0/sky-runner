@@ -6,7 +6,7 @@ Terima kasih sudah mau membantu. Dokumen ini singkat; detail desain ada di [docs
 
 - Laporan keamanan: lewat [SECURITY.md](SECURITY.md), bukan issue publik.
 - Perubahan besar (fitur baru, mengubah model keamanan, hypervisor lain, platform baru): buka issue dulu untuk diskusi. Keputusan arsitektur dicatat sebagai ADR di `docs/adr/`.
-- Non-goal saat ini: arm64, macOS, Windows, GitLab, menjalankan agent di container. PR untuk ini kemungkinan ditolak sampai ada ADR yang disetujui.
+- Non-goal saat ini: macOS, Windows, GitLab, menjalankan agent di container. PR untuk ini kemungkinan ditolak sampai ada ADR yang disetujui.
 
 ## Lingkungan pengembangan
 
@@ -36,7 +36,7 @@ Bagian yang butuh KVM (agent nyata, guest image) diuji manual dengan [test/e2e](
 ## Aturan kode
 
 - **Minimal dulu.** Pakai yang sudah ada di repo, lalu standard library, baru dependency baru (perlu alasan di PR). Hindari abstraksi untuk kebutuhan yang belum ada.
-- Penyederhanaan yang punya batas ditandai komentar `// ponytail: <batas> -> <cara upgrade>`.
+- Penyederhanaan yang punya batas ditandai komentar `// shortcut: <batas>, <kapan perlu ditingkatkan>`. Komentar lama memakai kata `ponytail:` untuk hal yang sama.
 - Komentar menjelaskan **kenapa**, bukan apa.
 - Logika non-trivial wajib punya test. Bug fix datang dengan test yang gagal sebelum perbaikan.
 - Migrasi database hanya maju (`internal/db/migrations/NNNN_nama.sql`); jangan ubah migrasi yang sudah dirilis.
@@ -48,7 +48,7 @@ Bagian yang butuh KVM (agent nyata, guest image) diuji manual dengan [test/e2e](
 PR yang melanggar ini ditolak:
 
 - tidak ada service yang me-mount `/var/run/docker.sock` atau berjalan `privileged` (dicek `test/static`);
-- secret tidak masuk ke VM, env global, atau log; dibaca dari file mode 0400;
+- secret tidak masuk ke VM atau log; kredensial GitHub App hanya disimpan terenkripsi di database, kredensial infrastruktur hanya di `.env`;
 - JIT config hanya lewat vsock ke VM yang bersangkutan, sekali pakai;
 - default jaringan VM tetap deny ke host, VM lain, jaringan privat, dan metadata cloud;
 - versi image, binary, dan unduhan dipin dan diverifikasi checksum bila memungkinkan.
@@ -56,6 +56,8 @@ PR yang melanggar ini ditolak:
 ## Pull request
 
 - Satu topik per PR, deskripsi berisi **Sebelum / Sesudah** dan cara menguji.
-- Semua pemeriksaan di atas lulus. CI repo ini sengaja hemat dan hanya jalan bila kode berubah.
+- Semua pemeriksaan di atas lulus. CI hanya jalan bila kode berubah, dan untuk PR dari luar baru jalan setelah disetujui pemelihara karena memakai mesin milik proyek.
+- `main` hanya bisa diubah lewat PR dengan `ci-ok` hijau.
+- Bila isi agent atau base image berubah, naikkan `cmd/sky-agent/VERSION` atau `image/VERSION`; CI menolak bila lupa.
 - Commit kecil dan jelas; squash saat merge.
 - Dengan mengirim PR, kamu setuju kontribusimu dilisensikan di bawah Apache-2.0 (lihat [LICENSE](LICENSE)).

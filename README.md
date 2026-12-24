@@ -12,7 +12,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.9.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.9.0) (pra-produksi).** Controller, host agent, guest image, CLI, dan konsol web sudah ada, tetapi **belum diuji end-to-end di mesin KVM nyata**. Prosedur uji: [test/e2e](test/e2e/README.md). Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.9.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.9.0) (pra-produksi).** Job Go dan UI pada [CI proyek ini](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) berjalan di sky-runner sejak 21 Desember 2026. **Uji end-to-end resmi**, termasuk uji isolasi antar-VM ([test/e2e](test/e2e/README.md)), **belum tercatat**, dan image ARM64 belum pernah dijalankan di mesin ARM. Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -68,7 +68,7 @@ sudo ./scripts/install-controller.sh     # Docker, control plane di 127.0.0.1:80
 
 3. **Buka `https://runner.contoh.com`** (atau `http://localhost:8080` untuk mencoba). Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
 4. **Menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah tersedia, lalu isi App ID dan tempel private key. Tersimpan terenkripsi di database ([docs/install.md §4](docs/install.md#4-menghubungkan-github-app-dari-dashboard)).
-5. **Hosts → Tambah**: modal menampilkan satu perintah untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online:
+5. **Mesin → Host → Tambah host**: modal menampilkan satu perintah untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online. Setelah itu pilih image yang boleh dijalankan; tanpa image, host tidak menerima job:
 
 ```bash
 curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_...
@@ -84,7 +84,7 @@ Panduan lengkap (peran, GitHub App, reverse proxy, Dokploy, banyak host, nested 
 
 ## Label
 
-Label `runs-on` dan ukuran VM-nya diatur di konsol (halaman Label): tambah, ubah, atau hapus tanpa rebuild. [`config/labels.yaml`](config/labels.yaml) hanya mengisi daftar awal.
+Label `runs-on`, ukuran VM, dan OS-nya (Ubuntu 26.04 atau Debian 13) diatur di konsol (Mesin → Label): tambah, ubah, atau hapus tanpa rebuild. [`config/labels.yaml`](config/labels.yaml) hanya mengisi daftar awal.
 
 | Label | vCPU | RAM | Disk scratch |
 |---|---|---|---|
@@ -128,14 +128,14 @@ sky doctor                     # cek secret, labels, database, host, GitHub App
 - **Sandbox (opsional, mati secara bawaan):** pengguna membuat VM Linux yang tidur sendiri saat tidak dipakai, dengan terminal di browser, membagikan port HTTP lewat Cloudflare, dan masuk lewat SSH dengan `sky-sbx`. Admin mengatur jatahnya di Mesin → Sandbox.
 - **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap menit (tiap lima menit bila GitHub App belum dipasang di akun mana pun). Bila ada versi baru, konsol yang terbuka langsung menandai menu Pengaturan; halaman Pembaruan memuat detail versi, catatan perubahan, dan cara memperbarui. Tidak ada yang dipasang otomatis.
 - **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).
-- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password dari `GRAFANA_ADMIN_PASSWORD` di `.env``. Dashboard "sky-runner" sudah terpasang.
+- **Prometheus + Grafana (opsional):** `docker compose --profile monitoring up -d`. Grafana hanya mendengarkan di `127.0.0.1:3000`; buka lewat `ssh -L 3000:127.0.0.1:3000 <host>`, user `admin`, password dari `GRAFANA_ADMIN_PASSWORD` di `.env`. Dashboard "sky-runner" sudah terpasang.
 
 ## Keamanan singkat
 
 - Satu job = satu microVM baru; batas isolasi adalah hypervisor, bukan container.
 - Tidak ada service yang me-mount `docker.sock`. Docker di workflow memakai dockerd milik VM.
 - VM tidak bisa menjangkau host, VM lain, jaringan privat, atau metadata cloud (`169.254.169.254`).
-- Secret GitHub App hanya ada di controller, disimpan sebagai file mode 0400.
+- Secret GitHub App hanya dipegang controller dan disimpan terenkripsi di database. Kuncinya ada di `.env`.
 - Job dari fork PR di repo publik ditolak secara default.
 
 Laporkan kerentanan lewat [SECURITY.md](SECURITY.md), bukan issue publik.
@@ -150,7 +150,7 @@ SKY_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/skytest?sslmode=disab
 shellcheck scripts/*.sh
 ```
 
-Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `develop`: feature branch → PR → `ci-ok` hijau → squash merge ke `main`; tag `v*` → CI dijalankan ulang → build controller dan `sky-agent`, plus base image VM hanya bila `image/VERSION` baru → rilis GitHub lengkap dengan checksum dan attestation. PR yang hanya mengubah dokumen melewati CI; jadikan `ci-ok` satu-satunya required check. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
+Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `develop`: feature branch → PR → `ci-ok` hijau → squash merge ke `main`; tag `v*` → CI dijalankan ulang → build controller dan `sky-agent`, plus base image VM hanya bila `image/VERSION` baru → rilis GitHub lengkap dengan checksum dan attestation. PR yang hanya mengubah dokumen melewati CI. `main` hanya bisa diubah lewat PR dengan `ci-ok` hijau, dan CI untuk PR dari luar menunggu persetujuan pemelihara. Panduan kontribusi: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
@@ -159,11 +159,12 @@ Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `devel
 | 1 | Desain, security model, ADR | selesai |
 | 2 | Skeleton repo, preflight, Compose, skema Postgres, README awal | selesai |
 | 3 | Controller: webhook, antrean, scheduler, JIT config, kuota | selesai |
-| 4 | Host agent + lifecycle microVM | kode selesai |
-| 5 | Guest image + base image (dibangun CI rilis) | kode selesai, uji e2e KVM belum |
+| 4 | Host agent + lifecycle microVM | selesai |
+| 5 | Guest image + base image (dibangun CI rilis) | selesai |
 | 6 | CLI, konsol web, observability | selesai |
-| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e KVM nyata belum |
-| 8 | Layanan bersama: GitHub App milik operator, install cukup `.env` ringkas (compose tanpa path host), penempatan VM oleh controller, drain host | selesai (belum dirilis); belum ada host milik tenant |
+| 7 | Hardening, uji isolasi, dokumentasi final, release checklist | selesai; uji e2e resmi belum tercatat |
+| 8 | Layanan bersama: GitHub App milik operator, install cukup `.env` ringkas (compose tanpa path host), penempatan VM oleh controller, drain host | selesai (v0.3.1); belum ada host milik tenant |
+| 9 | Image ARM64 dan Debian, beberapa disk per host, sandbox, `sky-sbx` | selesai (v0.4.7 sampai v0.9.0); ARM64 belum diuji di mesin ARM |
 
 ## FAQ
 
@@ -184,7 +185,7 @@ Satu pipeline (`.github/workflows/ci.yml`), alur trunk-based tanpa branch `devel
 - [Batasan dan perbedaan dengan ubuntu-latest](docs/limitations.md)
 - [Uji e2e](test/e2e/README.md)
 - [Operasional: monitoring, backup, upgrade, rollback, kapasitas, runbook](docs/operations.md)
-- [Kebijakan keamanan](SECURITY.md) dan [panduan kontribusi](CONTRIBUTING.md)
+- [Kebijakan keamanan](SECURITY.md), [panduan kontribusi](CONTRIBUTING.md), dan [cara menerjemahkan konsol](docs/translating.md)
 
 ## Lisensi
 

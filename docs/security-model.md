@@ -1,6 +1,6 @@
 # Security model sky-runner
 
-Status: direview di tahap 7 (2026-12-21) terhadap kode yang ada. Review berikutnya wajib setelah uji isolasi nyata di host KVM (`scripts/verify-isolation.sh`).
+Status: direview di tahap 7 (2026-12-21) terhadap kode yang ada. Klaimnya dicocokkan lagi dengan kode v0.9.0 pada 2026-12-24. Review berikutnya wajib setelah uji isolasi resmi di host KVM (`scripts/verify-isolation.sh`), yang belum tercatat.
 
 ## 1. Asumsi dan penyerang
 
@@ -61,7 +61,7 @@ flowchart TB
 | B1: Internet → reverse proxy → controller | Webhook, API agent, konsol web, skrip pemasang agent | TLS di reverse proxy milik operator (controller sendiri hanya HTTP, dipublikasikan ke 127.0.0.1 atau jaringan Docker), batas body (proxy + `MaxBytesReader`), rate limit per IP di controller (`X-Forwarded-For` hanya dipercaya dari CIDR `SKY_TRUSTED_PROXIES`, default loopback + jaringan privat), HMAC (webhook), token host (agent), konsol web: password admin, cookie sesi HttpOnly + Secure + SameSite=Strict + HMAC, cek Origin untuk POST (CSRF, terhadap Host atau `SKY_PUBLIC_URL`), CSP `self` tanpa aset eksternal, rate limit login. `/metrics` di listener `:9100` yang tidak dipublikasikan. `/install/*` publik dan berisi skrip yang sama dengan di repo, tanpa token. CLI admin tidak lewat jaringan: hanya `docker compose exec` di host controller |
 | B2: agent ↔ controller | Claim, JIT config, laporan | TLS, token host (dari join token sekali pakai, disimpan hash di DB) |
 | B3: guest → hypervisor | Semua yang dilakukan job | KVM + Firecracker (device model minimal) + seccomp Firecracker |
-| B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, pid ns, netns, cgroup v2, rlimit |
+| B4: proses firecracker → host | Kalau firecracker berhasil di-escape | Jailer: chroot, uid/gid unik non-root, mount ns, netns, cgroup v2, rlimit |
 | B5: guest → jaringan | Paket keluar | netns per VM, nftables default-deny ke privat/host/metadata/VM lain |
 
 ## 4. Kontrol utama
@@ -70,7 +70,7 @@ flowchart TB
 
 - Satu job = satu microVM baru. Tidak ada reuse VM, tidak ada disk writable bersama. Rootfs base dipasang read-only di level block device; perubahan masuk ke scratch disk milik VM itu dan dihapus saat destroy.
 - Firecracker selalu lewat **jailer**. Setiap VM memakai uid/gid berbeda dari pool, sehingga escape dari satu proses firecracker tidak otomatis memberi akses ke file VM lain.
-- cgroup v2 per VM: `cpu.max`, `memory.max`, `pids.max`, dan batas I/O disk. Ukuran scratch disk dibatasi oleh ukuran file (sparse dengan batas tetap).
+- cgroup v2 per VM: `cpu.max`, `memory.max`, `memory.swap.max=0`, dan `pids.max`. I/O disk **belum** dibatasi. Ukuran scratch disk dibatasi oleh ukuran file (sparse dengan batas tetap).
 - Timeout maksimum job dipaksakan agent dengan SIGKILL, tidak bergantung pada GitHub.
 
 ### 4.2 Docker
@@ -124,7 +124,7 @@ Default-deny untuk semua tujuan non-publik:
 - Spoofing: aturan memastikan paket dari veth VM memakai alamat sumber milik VM itu.
 - IPv6 guest dimatikan di v1.
 
-Risiko tersisa yang jujur: egress publik terbuka berarti job bisa mengirim data keluar (exfiltrasi) atau dipakai untuk penyalahgunaan (spam, scan, crypto mining). Itu sama dengan runner GitHub-hosted. Mitigasi: kuota menit, batas bandwidth per VM via `tc` (belum ada, kandidat setelah v1), dan log koneksi per VM (opsional).
+Risiko tersisa yang jujur: egress publik terbuka berarti job bisa mengirim data keluar (exfiltrasi) atau dipakai untuk penyalahgunaan (spam, scan, crypto mining). Itu sama dengan runner GitHub-hosted. Mitigasi: kuota menit, batas bandwidth VM job (belum ada; sandbox sudah dibatasi 100 Mbit/s per arah), dan log koneksi per VM (opsional).
 
 ## 7. Kebijakan fork PR (repo publik)
 
@@ -135,7 +135,7 @@ Masalahnya lebih halus dari kelihatannya, dan ini harus dipahami operator:
 1. Payload `workflow_job` tidak langsung menyatakan "ini dari fork". Controller membaca workflow run (`GET /repos/{owner}/{repo}/actions/runs/{run_id}`) dan membandingkan `head_repository` dengan `repository` untuk event `pull_request*`. **(perlu dicek ulang: field persis dan event mana saja yang relevan, termasuk `pull_request_target` dan `workflow_run`)**
 2. Menolak provisioning untuk job fork **tidak cukup**. Runner JIT mengambil job mana pun yang cocok labelnya (architecture §3). Kalau job fork dan job tepercaya antre bersamaan, runner yang dibuat untuk job tepercaya bisa mengambil job fork.
 3. Karena itu ada lapis kedua di dalam guest: hook `ACTIONS_RUNNER_HOOK_JOB_STARTED` yang membaca `GITHUB_EVENT_PATH` dan menggagalkan job sebelum langkah pertama kalau berasal dari fork. **(perlu dicek ulang: perilaku hook job-started pada runner versi yang dipin)**
-4. Lapis ketiga, disarankan di dokumentasi: aktifkan "Require approval for all outside collaborators" di setting Actions repo publik, dan untuk org gunakan runner group yang dibatasi ke repo tertentu.
+4. Lapis ketiga, disarankan di dokumentasi: aktifkan "Require approval for all external contributors" di setting Actions repo publik, dan untuk org gunakan runner group yang dibatasi ke repo tertentu.
 
 Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOKEN` dan cache, bisa meracuni cache Actions, menghabiskan kuota, dan memakai egress host untuk penyalahgunaan yang tercatat atas IP operator.
 
@@ -146,19 +146,19 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Webhook palsu | HMAC, body limit, rate limit | Kalau webhook secret bocor, penyerang bisa memicu VM sampai batas kuota |
 | Replay webhook | Idempotency GUID | Replay dengan GUID baru butuh secret |
 | Escape guest → firecracker | Device model minimal Firecracker, seccomp bawaan Firecracker | Bug KVM/Firecracker 0-day. Mitigasi: update cepat (operations runbook) |
-| Escape firecracker → host | Jailer: chroot, uid unik, ns, cgroup | Bug kernel host. Jailer sendiri berjalan sebagai root sebelum drop privilege |
+| Escape firecracker → host | Jailer: chroot, uid unik, mount ns, netns, cgroup. PID namespace belum dipakai (architecture §10.1) | Bug kernel host. Jailer sendiri berjalan sebagai root sebelum drop privilege |
 | VM A menyerang VM B lewat jaringan | netns per VM, drop antar-subnet VM | Tidak ada |
 | VM menyerang host/LAN/metadata | nftables default-deny | Salah konfigurasi allowlist oleh operator |
 | Data tersisa antar-job | Scratch disk baru per job, rootfs read-only, file dihapus | Data di file sparse yang dihapus bisa tersisa di blok disk host; hanya terbaca oleh root host. Enkripsi disk host disarankan |
-| DoS kapasitas oleh satu tenant | Kuota paralel/harian/menit, cgroup, timeout | Bandwidth belum dibatasi di v1 |
+| DoS kapasitas oleh satu tenant | Kuota paralel/harian/menit, cgroup, timeout | Bandwidth VM job dan I/O disk semua VM belum dibatasi |
 | Job membanjiri serial console untuk memenuhi disk host | Log konsol per VM dibatasi 16 MiB di agent, dihapus setelah 7 hari (tmpfiles) | Tidak ada |
-| Tebak password admin web | PBKDF2-HMAC-SHA256 600.000 iterasi, perbandingan waktu-konstan (termasuk untuk username yang tidak ada), rate limit login dan setup 10/menit per IP, password minimal 8 karakter (huruf kecil, kapital, angka, simbol) | Kalau password bocor, penyerang bisa melihat repo/tenant/host, membuat join token, mencabut host, dan mengubah kuota (bukan membaca secret GitHub). Ganti password = semua sesi batal. Konsol bisa dimatikan |
+| Tebak password admin web | PBKDF2-HMAC-SHA256 600.000 iterasi, perbandingan waktu-konstan (termasuk untuk username yang tidak ada), rate limit login dan setup 10/menit per IP, password minimal 8 karakter (huruf kecil, kapital, angka, simbol) | Kalau password bocor, penyerang bisa melihat repo/tenant/host, membuat join token, mencabut host, dan mengubah kuota (bukan membaca secret GitHub). Ganti password = semua sesi batal |
 | Pengunjung pertama mengklaim akun super admin | Halaman setup hanya ada selama tabel `users` kosong (transaksi dengan kunci advisory, jadi dua setup bersamaan tidak sama-sama berhasil); setelah itu endpoint selalu 409 | **Siapa pun yang mencapai control plane lebih dulu menjadi super admin.** Buat akun segera setelah deploy, atau batasi akses ke proxy dulu (docs/install.md §5) |
 | Sesi dicuri/dipakai ulang | Token acak 256-bit, hanya hash SHA-256 yang disimpan, cookie HttpOnly + SameSite=Strict + Secure di balik https, logout dan reset password mencabut sesi di server, kedaluwarsa 7 hari | Token yang bocor valid sampai logout atau kedaluwarsa |
 | Webhook sebelum App dikonfigurasi | Secret kosong ditolak 503 (HMAC dengan kunci kosong tidak boleh dianggap valid) | Tidak ada |
 | CSRF terhadap konsol | Cookie SameSite=Strict, POST ditolak bila `Origin`/`Sec-Fetch-Site` lintas situs, form-action `self` | Tidak ada |
 | Base image dipalsukan | Agent hanya mengunduh lewat HTTPS dari URL yang ditetapkan control plane dan memverifikasi setiap file terhadap `SHA256SUMS` rilis; rilis dibangun CI dengan attestation asal-usul (`gh attestation verify`) | `SHA256SUMS` diambil dari lokasi yang sama dengan file, jadi agent mempercayai GitHub dan TLS (sama seperti unduhan Firecracker). Verifikasi attestation di agent sendiri belum ada |
-| Cek pembaruan dimanipulasi | Controller hanya membaca `GET /repos/<repo>/releases/latest` (tanpa token, tanpa data tenant), tidak mengunduh atau memasang apa pun; catatan rilis di-escape seluruhnya (tanpa tautan/HTML dari sumber); tautan rilis dipaksa ke github.com | Pemberitahuan palsu hanya bisa mengajak admin upgrade; perintah upgrade tetap dijalankan admin sendiri dari tag git. Bisa dimatikan dengan `SKY_UPDATE_CHECK=off` |
+| Cek pembaruan dimanipulasi | Controller hanya membaca `GET /repos/<repo>/releases/latest` (tanpa token, tanpa data tenant), tidak mengunduh atau memasang apa pun; catatan rilis di-escape seluruhnya (tanpa tautan/HTML dari sumber); tautan rilis dipaksa ke github.com | Pemberitahuan palsu hanya bisa mengajak admin upgrade; perintah upgrade tetap dijalankan admin sendiri dari tag git. Pengecekan ini tidak bisa dimatikan |
 | Artefak agent dipalsukan atau dicuri | Unduhan hanya lewat HTTPS dengan join token yang masih berlaku atau token host; installer memverifikasi sha256 dari manifest controller; nama file allowlist | Artefak tidak berisi secret, jadi pencurian berdampak kecil. Bila controller disusupi, ia bisa menyajikan agent palsu; ini sama dengan risiko "controller disusupi" |
 | Log atau nama repo privat terlihat pengguna lain | Detail repo privat dibuang di query SQL, bukan di UI. Log privat hanya untuk pemilik akun, atau anggota organisasi yang izinnya atas repo itu dicek ke GitHub saat dibuka; repo publik dicek ulang karena bisa dijadikan privat. Jawaban "tidak boleh" sama dengan "tidak ada" (404). Job dari sebelum migrasi 0013 dianggap privat | Halaman runner aktif dan kapasitas publik di internet (120 permintaan/menit per IP): nama akun GitHub pemilik repo privat, waktu runnernya, dan total kapasitas terlihat siapa saja. Nama repo publik yang baru dijadikan privat masih bisa terlihat sampai job itu selesai |
 | Pendaftaran terbuka disalahgunakan | Mati secara bawaan, hanya admin yang bisa membuka (dengan konfirmasi). Akun baru selalu berperan pengguna, limit global berlaku per instalasi, dan log dibatasi 30 permintaan/menit per pengguna | Orang asing menjalankan kode di host Anda, dengan isolasi microVM. Satu orang bisa punya banyak akun GitHub |
@@ -169,7 +169,7 @@ Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOK
 | Token host agent dicuri | Token unik per host, bisa dicabut (`sky-runner hosts revoke`), hanya bisa claim/lapor | Pencuri bisa menerima JIT config untuk VM yang di-claim atas nama host itu |
 | Agent melaporkan kapasitas palsu untuk menyedot job | Controller memakai yang lebih kecil antara laporan agent dan hitungannya sendiri (total terdaftar − VM aktif), dan hanya host `active` yang mendapat pekerjaan (architecture §6) | Host terdaftar yang jahat tetap bisa mengambil job selama kapasitas terdaftarnya muat; mitigasi: cabut host |
 | Host bersama untuk banyak tenant | Setiap job satu microVM baru; tidak ada VM, disk, atau cache yang dipakai ulang antar-tenant; runner JIT hanya terdaftar di scope tenant-nya | Isolasi antar-tenant = hypervisor (lihat Side-channel CPU). Host milik tenant tertentu belum ada |
-| Controller disusupi | Container non-root, read-only rootfs, secret file 0400 | Controller = semua tenant, dan sejak agent v0.5.0 juga root di setiap host agent: tombol Upgrade agent membuat agent menjalankan installer dari controller sebagai root. Siapa pun yang memegang akun admin konsol hanya bisa memicu versi yang dibawa controller, bukan memilih isinya. Ini titik paling sensitif |
+| Controller disusupi | Container non-root, read-only rootfs, tanpa capability, kredensial GitHub App terenkripsi di database | Controller = semua tenant, dan sejak agent v0.5.0 juga root di setiap host agent: tombol Upgrade agent membuat agent menjalankan installer dari controller sebagai root. Siapa pun yang memegang akun admin konsol hanya bisa memicu versi yang dibawa controller, bukan memilih isinya. Ini titik paling sensitif |
 | Sandbox dipakai untuk phishing, spam, atau scan | Mati secara bawaan, jatah diatur admin, port 25 diblokir, VM mati saat tidak dipakai, dan admin bisa menghapus sandbox mana pun | Egress publik terbuka seperti pada job, atas nama IP host. Alamat trycloudflare.com bisa dibuka siapa pun |
 | Korban ditipu menyetujui login CLI orang lain | Halaman persetujuan menampilkan nama perangkat dan kode, dengan peringatan; kode sekali pakai dan berlaku 10 menit | Pengguna yang tetap menyetujui memberi akses SSH ke semua sandbox-nya sampai izinnya dicabut |
 | Fork PR | §7 | Lihat §7 |
