@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sky-runner: mesin bersih untuk setiap job GitHub Actions</title>
+<meta name="description" content="Runner GitHub Actions di mesin sendiri dengan microVM Firecracker. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="sky-runner: mesin bersih untuk setiap job GitHub Actions">
+<meta property="og:description" content="Runner GitHub Actions di mesin sendiri dengan microVM Firecracker. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../img/favicon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Langsung ke isi</a>
+<div class="ground">
+<header>
+<a class="brand" href="../id/"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Utama">
+<a href="../id/how-it-works/">Cara kerja</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/README.id.md#dokumentasi">Dokumen</a>
+<a href="../id/support/">Dukungan</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<a class="lang" href="../" hreflang="en" lang="en">English</a>
+</header>
+<div class="lead">
+<h1>Mesin bersih untuk setiap job GitHub Actions</h1>
+<div class="sub">
+<p>Runner di mesin sendiri dengan microVM Firecracker. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.</p>
+<div class="acts"><a class="btn main" href="https://github.com/UnknowUser0/sky-runner/blob/main/README.id.md#quickstart">Pasang</a><a class="btn" href="https://runner.skyxserver.com">Lihat yang berjalan</a></div>
+</div>
+</div>
+</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="k" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="62" fill="#ffc61a"/><rect x="2" y="54" width="60" height="10" fill="#d29e00"/><rect x="24" y="17" width="9" height="16" fill="#17150f"/><rect x="45" y="17" width="9" height="16" fill="#17150f"/><path d="M33 41h12" stroke="#17150f" stroke-width="4"/></symbol></svg>
+<div class="yard">
+<div class="lot" aria-hidden="true">
+<span style="--s:104px;--t:11s;--d:-3s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:8s;--d:-6.6s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:148px;--t:17s;--d:-9s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:9s;--d:-1.2s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:104px;--t:13s;--d:-7s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:148px;--t:19s;--d:-3.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:7s;--d:-4.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:104px;--t:12s;--d:-10.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+</div>
+<div class="cap"><p>Tiap balok adalah satu VM. Ia muncul untuk satu job, lalu dihapus.</p><label><input type="checkbox"> Jeda animasi</label></div>
+</div>
+<main id="main">
+<section>
+<h2>Cukup ubah satu baris di workflow</h2>
+<div>
+<pre><code> jobs:
+   build:
+<del>-    runs-on: ubuntu-latest</del>
+<ins>+    runs-on: sky-runner-medium</ins></code></pre><p>Ukuran VM dipilih lewat label. Small, medium, dan large sudah tersedia, dan operator bisa menambah ukuran lain.</p><p class="soft">“Lihat yang berjalan” membuka instalasi milik pemelihara. Papan yang kosong berarti sedang tidak ada job.</p>
+</div>
+</section>
+<section>
+<h2>Kenapa</h2>
+<div>
+<p>Runner self-hosted biasa tetap hidup di antara job. Berkas, container, dan kredensial dari satu job bisa masih ada saat job berikutnya dimulai. sky-runner memberi tiap job VM sendiri lalu menghapusnya, jadi job berikutnya mulai dari image bersih yang sama.</p>
+</div>
+</section>
+<section>
+<h2>Untuk siapa</h2>
+<div>
+<div class="two"><div><h3>Anda punya mesin Linux dengan KVM</h3><p>Jalankan control plane, hubungkan satu GitHub App, lalu tambah mesin sebanyak yang Anda mau. Satu perintah per mesin.</p></div><div><h3>Orang lain yang menjalankannya</h3><p>Pasang GitHub App mereka di akun Anda, pilih repo, lalu tulis <code>runs-on</code>. Anda tidak mengurus server.</p></div></div>
+</div>
+</section>
+<section>
+<h2>Yang tidak dikerjakan</h2>
+<div>
+<ul>
+<li>Runner macOS dan Windows</li>
+<li>Job yang butuh GPU</li>
+<li>GitLab, Gitea, atau CI selain GitHub Actions</li>
+<li>Salinan persis <code>ubuntu-latest</code>. Image-nya kecil, jadi pasang bahasa pemrograman lewat action seperti <code>setup-node</code>.</li>
+</ul>
+</div>
+</section>
+<section>
+<h2>Status</h2>
+<div>
+<p>sky-runner adalah proyek open source tahap awal dengan satu pemelihara. CI proyek ini berjalan di sky-runner sejak 21 Desember 2026.</p><p>Uji end-to-end resmi belum tercatat, dan image ARM64 belum pernah dijalankan di mesin ARM. Baca <a href="https://github.com/UnknowUser0/sky-runner/blob/main/docs/limitations.md">daftar batasannya</a> sebelum mengandalkannya.</p>
+</div>
+</section>
+</main>
+<footer>
+<p>sky-runner adalah perangkat lunak bebas berlisensi Apache-2.0.</p>
+<nav aria-label="Tautan proyek">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Rilis</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/SECURITY.md">Keamanan</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donasi</a>
+</nav>
+</footer>
+</body>
+</html>

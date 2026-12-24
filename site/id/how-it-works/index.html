@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Cara kerja sky-runner</title>
+<meta name="description" content="Bagian-bagian sky-runner, perjalanan satu VM, apa yang tidak bisa dijangkau VM, dan cara memeriksa rilis.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/how-it-works/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/how-it-works/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/how-it-works/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Cara kerja sky-runner">
+<meta property="og:description" content="Bagian-bagian sky-runner, perjalanan satu VM, apa yang tidak bisa dijangkau VM, dan cara memeriksa rilis.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/how-it-works/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../../img/favicon.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Langsung ke isi</a>
+<div class="ground page">
+<header>
+<a class="brand" href="../../id/"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Utama">
+<a href="../../id/how-it-works/" aria-current="page">Cara kerja</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/README.id.md#dokumentasi">Dokumen</a>
+<a href="../../id/support/">Dukungan</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<a class="lang" href="../../how-it-works/" hreflang="en" lang="en">English</a>
+</header>
+<div class="lead">
+<h1>Satu job, satu VM, dari awal sampai akhir</h1>
+<div class="sub">
+<p>Control plane menerima job dari GitHub. Mesin Anda mengambilnya dan menjalankan tiap job di microVM Firecracker sendiri.</p>
+</div>
+</div>
+</div>
+<main id="main">
+<section>
+<h2>Bagian-bagiannya</h2>
+<div>
+<figure><div class="map"><div><h3>GitHub</h3><p>Mengirim pemberitahuan untuk tiap job yang antre.</p></div><div class="to">webhook</div><div><h3>Control plane</h3><p>Antrean, kuota, dan konsol. Butuh Docker, tidak butuh KVM.</p></div><div class="to back">meminta pekerjaan</div><div><h3>Mesin host</h3><p>Agent membuat dan menghapus VM. Butuh KVM, tidak butuh Docker.</p><div class="vms"><span>VM untuk job A</span><span>VM untuk job B</span></div></div></div><figcaption>Host yang menghubungi control plane, jadi tidak perlu membuka port. Tiap VM berbicara langsung dengan GitHub selama job berjalan.</figcaption></figure>
+</div>
+</section>
+<section>
+<h2>Perjalanan satu VM</h2>
+<div>
+<ol class="steps">
+<li><h3>Job masuk antrean</h3><p>GitHub mengirim webhook bertanda tangan. Control plane memeriksa tanda tangan, label, dan kuotanya.</p></li>
+<li><h3>Satu host mengambilnya</h3><p>Control plane mencatat vCPU, memori, dan disk kosong di tiap host dan mendahulukan yang paling lengang. Tidak ada overcommit.</p></li>
+<li><h3>VM menyala</h3><p>Base image hanya bisa dibaca. Perubahan ditulis ke disk sementara milik VM itu saja.</p></li>
+<li><h3>Runner menjalankan satu job</h3><p>Ia menerima konfigurasi dari GitHub yang berlaku untuk satu job. Docker berjalan di dalam VM.</p></li>
+<li><h3>VM dihapus</h3><p>Disk, jaringan, dan batas prosesnya ikut dihapus.</p></li>
+</ol>
+</div>
+</section>
+<section>
+<h2>Yang tidak bisa dijangkau VM</h2>
+<div>
+<div class="wrap"><table>
+<thead><tr><th scope="col">Tujuan</th><th scope="col">Yang menghentikannya</th></tr></thead>
+<tbody>
+<tr><th scope="row">Host</th><td>Semua lalu lintas dari VM ke alamat host dibuang. Firecracker berjalan tanpa root, di dalam chroot, dengan user ID sendiri.</td></tr>
+<tr><th scope="row">VM lain</th><td>Tiap VM punya network namespace sendiri, dan lalu lintas antar-subnet VM dibuang.</td></tr>
+<tr><th scope="row">Jaringan privat</th><td>Rentang IPv4 privat diblokir, kecuali yang diizinkan operator.</td></tr>
+<tr><th scope="row">Metadata cloud</th><td><code>169.254.169.254</code> diblokir.</td></tr>
+<tr><th scope="row">Kredensial GitHub App</th><td>Tetap di control plane. VM hanya menerima konfigurasi runner untuk satu job.</td></tr>
+</tbody></table></div><p><strong>Yang bisa dijangkau:</strong> internet publik, karena job perlu mengunduh paket. Artinya job juga bisa mengirim data keluar. Bandwidth jaringan dan I/O disk VM job belum dibatasi.</p><p><a href="https://github.com/UnknowUser0/sky-runner/blob/main/docs/security-model.md">Model keamanan</a> memuat semua risiko tersisa yang diketahui.</p>
+</div>
+</section>
+<section>
+<h2>Periksa rilisnya sendiri</h2>
+<div>
+<p>Rilis dibangun GitHub Actions dan membawa catatan bertanda tangan tentang commit dan workflow pembuatnya. Unduh satu berkas dari <a href="https://github.com/UnknowUser0/sky-runner/releases/latest">rilis terbaru</a>, lalu periksa dengan GitHub CLI:</p><pre><code>gh attestation verify sky-agent --repo UnknowUser0/sky-runner</code></pre>
+</div>
+</section>
+<section>
+<h2>CI proyek ini berjalan di sky-runner</h2>
+<div>
+<p>Sampai 24 Desember 2026, 77 job CI selesai di sky-runner: 67 berhasil, 4 gagal, dan 6 dibatalkan. Isinya build Go dan UI dengan Docker dan service container. Semuanya bisa dibaca di <a href="https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml">halaman Actions</a>.</p><p>Ini menunjukkan sky-runner dipakai sehari-hari, tetapi tidak menggantikan <a href="https://github.com/UnknowUser0/sky-runner/blob/main/test/e2e/README.md">uji end-to-end resmi</a> yang masih harus dikerjakan.</p>
+</div>
+</section>
+</main>
+<footer>
+<p>sky-runner adalah perangkat lunak bebas berlisensi Apache-2.0.</p>
+<nav aria-label="Tautan proyek">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Rilis</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/SECURITY.md">Keamanan</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donasi</a>
+</nav>
+</footer>
+</body>
+</html>

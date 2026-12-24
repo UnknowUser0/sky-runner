@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>How sky-runner works</title>
+<meta name="description" content="The parts of sky-runner, the life of one VM, what a VM cannot reach, and how to verify a release.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/how-it-works/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/how-it-works/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/how-it-works/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="How sky-runner works">
+<meta property="og:description" content="The parts of sky-runner, the life of one VM, what a VM cannot reach, and how to verify a release.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/how-it-works/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="../img/favicon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="ground page">
+<header>
+<a class="brand" href="../"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Main">
+<a href="../how-it-works/" aria-current="page">How it works</a>
+<a href="https://github.com/UnknowUser0/sky-runner#documentation">Docs</a>
+<a href="../support/">Support</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<a class="lang" href="../id/how-it-works/" hreflang="id" lang="id">Bahasa Indonesia</a>
+</header>
+<div class="lead">
+<h1>One job, one VM, start to finish</h1>
+<div class="sub">
+<p>A control plane receives jobs from GitHub. Your machines pick them up and run each one in its own Firecracker microVM.</p>
+</div>
+</div>
+</div>
+<main id="main">
+<section>
+<h2>The parts</h2>
+<div>
+<figure><div class="map"><div><h3>GitHub</h3><p>Sends an event for each queued job.</p></div><div class="to">webhook</div><div><h3>Control plane</h3><p>Queue, quotas, and console. Needs Docker, not KVM.</p></div><div class="to back">asks for work</div><div><h3>Host machine</h3><p>An agent creates and deletes VMs. Needs KVM, not Docker.</p><div class="vms"><span>VM for job A</span><span>VM for job B</span></div></div></div><figcaption>Hosts connect out to the control plane, so they need no open port. Each VM talks to GitHub directly while its job runs.</figcaption></figure>
+</div>
+</section>
+<section>
+<h2>The life of one VM</h2>
+<div>
+<ol class="steps">
+<li><h3>A job is queued</h3><p>GitHub sends a signed webhook. The control plane checks the signature, the label, and the quota.</p></li>
+<li><h3>A host takes it</h3><p>The control plane tracks the free vCPU, memory, and disk of every host and prefers the least busy one. Nothing is overcommitted.</p></li>
+<li><h3>A VM starts</h3><p>The base image is read-only. Changes go to a scratch disk that belongs to this VM alone.</p></li>
+<li><h3>The runner runs one job</h3><p>It receives a config from GitHub that is valid for one job. Docker runs inside the VM.</p></li>
+<li><h3>The VM is deleted</h3><p>Its disk, network, and process limits are removed with it.</p></li>
+</ol>
+</div>
+</section>
+<section>
+<h2>What a VM cannot reach</h2>
+<div>
+<div class="wrap"><table>
+<thead><tr><th scope="col">Target</th><th scope="col">What stops it</th></tr></thead>
+<tbody>
+<tr><th scope="row">The host</th><td>All traffic from the VM to host addresses is dropped. Firecracker runs without root, in a chroot, under its own user ID.</td></tr>
+<tr><th scope="row">Other VMs</th><td>Each VM has its own network namespace, and traffic between VM subnets is dropped.</td></tr>
+<tr><th scope="row">Private networks</th><td>Private IPv4 ranges are blocked unless the operator allows one.</td></tr>
+<tr><th scope="row">Cloud metadata</th><td><code>169.254.169.254</code> is blocked.</td></tr>
+<tr><th scope="row">GitHub App credentials</th><td>They stay on the control plane. The VM only gets its one-job runner config.</td></tr>
+</tbody></table></div><p><strong>What it can reach:</strong> the public internet, because jobs need it to download packages. A job can therefore also send data out. Network bandwidth and disk I/O of job VMs are not limited yet.</p><p>The <a href="https://github.com/UnknowUser0/sky-runner/blob/main/docs/security-model.md">security model</a> (in Indonesian) lists every known remaining risk.</p>
+</div>
+</section>
+<section>
+<h2>Check a release yourself</h2>
+<div>
+<p>Releases are built by GitHub Actions and carry a signed record of the commit and workflow that produced them. Download a file from the <a href="https://github.com/UnknowUser0/sky-runner/releases/latest">latest release</a> and check it with the GitHub CLI:</p><pre><code>gh attestation verify sky-agent --repo UnknowUser0/sky-runner</code></pre>
+</div>
+</section>
+<section>
+<h2>This project’s own CI runs on it</h2>
+<div>
+<p>By 24 December 2026, 77 CI jobs had finished on sky-runner: 67 succeeded, 4 failed, and 6 were cancelled. They run Go and UI builds with Docker and service containers. You can read them on the <a href="https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml">Actions page</a>.</p><p>This shows that it works in daily use. It does not replace the <a href="https://github.com/UnknowUser0/sky-runner/blob/main/test/e2e/README.md">formal end-to-end test</a>, which is still to be done.</p>
+</div>
+</section>
+</main>
+<footer>
+<p>sky-runner is free software under the Apache-2.0 license.</p>
+<nav aria-label="Project links">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Releases</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/SECURITY.md">Security</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donate</a>
+</nav>
+</footer>
+</body>
+</html>
