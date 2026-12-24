@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: sesuai v0.9.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
+Status: sesuai v0.10.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
 
 ## 0. Garis besar
 

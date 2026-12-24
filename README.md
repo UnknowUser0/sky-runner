@@ -12,7 +12,7 @@ jobs:
 
 There is no `config.sh`, no registration token to copy, and no runner that stays alive between jobs. Jobs on sky-runner don't use GitHub-hosted runner minutes.
 
-> **Status: early stage, release [v0.9.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.9.0).** The Go and UI jobs of [this project's own CI](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) have run on sky-runner since 21 December 2026. The [formal end-to-end test](test/e2e/README.md), which includes isolation between VMs, **has not been recorded yet**, and the ARM64 images have never run on ARM hardware. See [limitations](docs/limitations.md).
+> **Status: early stage, release [v0.10.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.10.0).** The Go and UI jobs of [this project's own CI](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) have run on sky-runner since 21 December 2026. The [formal end-to-end test](test/e2e/README.md), which includes isolation between VMs, **has not been recorded yet**, and the ARM64 images have never run on ARM hardware. See [limitations](docs/limitations.md).
 
 sky-runner is free and has no paid tier. If it helps you, you can [sponsor the maintainer](https://github.com/sponsors/UnknowUser0).
 
