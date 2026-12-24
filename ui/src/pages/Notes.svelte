@@ -40,7 +40,7 @@
       <Pager d={list.d} label={tr('Halaman notifikasi')} link={(page) => href('/notifications', { page })} />
     </section>
   {:else if items}<Empty title={tr('Belum ada notifikasi')} text={tr('Kabar tentang job yang gagal, kuota, dan runner muncul di sini.')} />
-  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !list.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>
 
 <style>

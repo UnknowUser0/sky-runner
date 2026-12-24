@@ -52,7 +52,7 @@
       </div>
       <Pager d={list.d} label={tr('Halaman daftar host')} link={(page) => href('/hosts', { q, sort, page })} />
     </section>
-  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !list.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>
 
 {#if route.q.add}<AddHost onclose={() => replaceQuery({ add: '' })} onadded={() => (list.reload(), reload())} />{/if}

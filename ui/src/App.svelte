@@ -38,7 +38,7 @@
     <Empty title={tr('Tidak bisa menghubungi server')} text={tr('{failed}. Periksa apakah control plane menyala, lalu coba lagi.', { failed })}><button class="btn main" onclick={load}>{tr('Coba lagi')}</button></Empty>
   </div>
 {:else if !st || move}
-  <div class="boot soft">{tr('Memuat…')}</div>
+  <div class="boot soft wait">{tr('Memuat…')}</div>
 {:else if at === 'public'}
   <Public {st} />
 {:else if route.seg[0] === 'invite' && route.seg[1] && !st.authenticated}

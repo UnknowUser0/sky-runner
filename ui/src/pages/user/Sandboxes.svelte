@@ -122,7 +122,7 @@
       </section>
     {/each}
     {#if d?.items.length && full}<p class="soft">{tr('Batas {n} sandbox per pengguna sudah terpakai.', { n: d.per_user })}</p>{/if}
-    {#if !d && !err}<p class="soft">{tr('Memuat…')}</p>{/if}
+    {#if !d && !err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
   {/if}
 </div>
 

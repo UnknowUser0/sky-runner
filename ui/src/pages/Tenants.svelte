@@ -34,5 +34,5 @@
       {:else}<p class="soft">{tr('Tidak ada tenant bernama “{q}”.', { q })}</p>{/each}
       <Pager d={list.d} label={tr('Halaman daftar tenant')} link={(page) => href('/tenants', { q, page })} />
     </section>
-  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !list.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>

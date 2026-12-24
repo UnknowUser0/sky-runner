@@ -25,7 +25,7 @@
 </script>
 
 {#if failed}<div class="body"><p class="error" role="alert">{tr('Dokumentasi tidak bisa dimuat.')}</p><div class="acts"><button class="btn" onclick={load}>{tr('Coba lagi')}</button></div></div>
-{:else if !pages}<div class="body soft">{tr('Memuat…')}</div>
+{:else if !pages}<div class="body soft wait">{tr('Memuat…')}</div>
 {:else if !page}<NotFound back={['#/docs', tr('Ke awal dokumentasi')]} />
 {:else}
   <div class="docs">

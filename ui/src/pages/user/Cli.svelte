@@ -27,5 +27,5 @@
     </section>
   {:else if state === 'done'}<Empty title={tr('Perangkat sudah masuk')} text={tr('Kembali ke terminal Anda. Izin ini bisa dicabut kapan saja di halaman Akun.')}><a class="btn main" href="#/sandboxes">{tr('Buka sandbox')}</a></Empty>
   {:else if state === 'gone'}<Empty title={tr('Kode ini tidak berlaku')} text={tr('Kode hanya berlaku 10 menit dan sekali pakai. Jalankan perintah login lagi.')} />
-  {:else if !err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>

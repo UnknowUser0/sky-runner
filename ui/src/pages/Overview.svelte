@@ -70,7 +70,7 @@
 <div class="body">
   {#if now}
     <Head title={now.title} sub={now.text}><a class="btn main" href={href('/hosts', { add: 1 })}><Icon name="plus" />{tr('Tambah host')}</a></Head>
-  {:else if !fleet.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !fleet.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
   {#if fleet.err || err}<div class="note bad" role="alert"><p><b>{tr('Data tidak bisa dimuat.')}</b> {fleet.err || err}. {tr('Mencoba lagi otomatis.')}</p></div>{/if}
   {#if !st.github_configured}<div class="note bad"><p>{@html trh('<b>GitHub App belum terhubung.</b> Tanpa itu, sky-runner tidak menerima job apa pun.')}</p><a class="btn sm" href="#/settings/github">{tr('Hubungkan GitHub')}</a></div>{/if}
   {#if f?.down}<div class="note bad"><p><b>{f.down > 1 ? tr('{n} host terputus.', { n: f.down }) : tr('{name} terputus.', { name: f.first_down.name })}</b> {tr('Kabar terakhir pukul {last_heartbeat}.', { last_heartbeat: hhmm(f.first_down.last_heartbeat) })} {tr('Periksa daya dan jaringannya, lalu cek layanan sky-agent.')}</p><a class="btn sm" href={f.down > 1 ? '#/hosts' : '#/hosts/' + f.first_down.id}>{tr('Periksa host')}</a></div>{/if}

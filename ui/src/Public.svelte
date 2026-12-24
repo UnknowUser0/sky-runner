@@ -15,7 +15,10 @@
   let main
   $effect(() => {
     page
-    tick().then(() => enter(main?.children ?? []))
+    let stop
+    let gone = false
+    tick().then(() => gone || (stop = enter(main)))
+    return () => ((gone = true), stop?.())
   })
 </script>
 

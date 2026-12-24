@@ -1,5 +1,8 @@
 // Router hash berbasis path: #/hosts/h-123?add=1. Rincian (host, job, tenant) adalah
 // halaman sendiri, jadi bisa dibagikan lewat tautan dan tombol Kembali bekerja.
+import { tick } from 'svelte'
+import { leave } from './motion.js'
+
 function parse() {
   const raw = location.hash.replace(/^#/, '') || '/'
   const [path, qs = ''] = raw.split('?')
@@ -8,12 +11,28 @@ function parse() {
 }
 
 export const route = $state(parse())
-window.addEventListener('hashchange', () => {
+let turn = 0
+window.addEventListener('hashchange', async () => {
+  const n = ++turn
   const r = parse()
-  if (r.seg.join('/') !== route.seg.join('/')) scrollTo(0, 0)
+  let show
+  if (r.seg.join('/') !== route.seg.join('/')) {
+    show = await leave()
+    if (n !== turn) return show() // sudah pindah lagi selagi memudar
+    scrollTo(0, 0)
+  }
   route.seg = r.seg
   route.q = r.q
+  await tick()
+  show?.()
 })
+
+// Pindah seketika, tanpa memudar: dipakai saat seluruh kerangka halaman ikut berganti.
+export function jump(hash) {
+  location.hash = hash
+  Object.assign(route, parse())
+  scrollTo(0, 0)
+}
 
 // href membangun tautan: href('/jobs', { status: 'failed' }) -> '#/jobs?status=failed'
 export function href(path, q = {}) {

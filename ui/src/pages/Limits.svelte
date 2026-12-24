@@ -52,5 +52,5 @@
       {#if err}<p class="error" role="alert">{err}</p>{/if}
       <div class="acts"><button class="btn main" disabled={busy}>{busy ? tr('Menyimpan…') : tr('Simpan limit')}</button><span role="status">{ok}</span></div>
     </form>
-  {:else if err}<p class="error" role="alert">{err}</p>{:else}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if err}<p class="error" role="alert">{err}</p>{:else}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>

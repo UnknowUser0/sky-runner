@@ -76,6 +76,6 @@
   {:else if section === 'logs' && id}<Log {id} />
   {:else if section === 'notifications'}<Notes {admin} />
   {:else if ['account', 'settings'].includes(section)}<div class="body"><Head title={tr('Akun saya')} /><Account {st} onlogout={logout} user /></div>
-  {:else if ['', 'labels', 'repos'].includes(section)}{#if !err}<div class="body soft">{tr('Memuat…')}</div>{/if}
+  {:else if ['', 'labels', 'repos'].includes(section)}{#if !err}<div class="body soft wait">{tr('Memuat…')}</div>{/if}
   {:else}<NotFound />{/if}
 </Frame>

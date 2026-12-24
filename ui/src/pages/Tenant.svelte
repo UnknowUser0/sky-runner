@@ -88,4 +88,4 @@
   </div>
 {:else if data.missing}
   <NotFound title={tr('Tenant tidak ditemukan')} text={tr('Tidak ada tenant dengan ID {id}.', { id })} back={['#/tenants', tr('Semua tenant')]} />
-{:else}<div class="body {data.err ? 'error' : 'soft'}">{data.err || tr('Memuat…')}</div>{/if}
+{:else}<div class="body {data.err ? 'error' : 'soft wait'}">{data.err || tr('Memuat…')}</div>{/if}

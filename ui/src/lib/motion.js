@@ -50,9 +50,31 @@ export function flow(node) {
   return { destroy: () => o.disconnect() }
 }
 
-// Bagian halaman naik berurutan saat halaman dibuka.
-export function enter(els) {
-  if (els.length) animate([...els], { opacity: [0, 1], y: [16, 0] }, { duration: 0.35, delay: stagger(0.045), ease: [0.2, 0.7, 0.2, 1] })
+// Bagian halaman naik berurutan saat halaman dibuka, begitu juga bagian yang baru muncul setelah datanya tiba.
+// Mengembalikan fungsi pembersih.
+export function enter(main) {
+  const rise = (els) => {
+    els = els.filter((el) => el.isConnected && !el.matches('dialog, .flash, .wait'))
+    if (els.length) animate(els, { opacity: [0, 1], y: [14, 0] }, { duration: 0.42, delay: stagger(0.04), ease: [0.22, 1, 0.36, 1] })
+  }
+  const o = new MutationObserver((list) => open(list.flatMap((m) => [...m.addedNodes]).filter((n) => n.nodeType === 1)))
+  const open = (els) => rise(els.flatMap((el) => {
+    if (!el.matches('.body')) return el
+    o.observe(el, { childList: true })
+    return [...el.children]
+  }))
+  o.observe(main, { childList: true })
+  open([...main.children])
+  return () => o.disconnect()
+}
+
+// Halaman lama memudar sebelum diganti. Mengembalikan fungsi yang menampilkan <main> lagi.
+export async function leave() {
+  const main = document.querySelector('main')
+  if (!main || calm()) return () => {}
+  const a = main.animate({ opacity: 0 }, { duration: 110, easing: 'ease-in', fill: 'forwards' })
+  await new Promise((r) => setTimeout(r, 110)) // bukan a.finished: tidak pernah selesai di tab yang tersembunyi
+  return () => a.cancel()
 }
 
 // use:fold={open}: isi grup menu membuka dan menutup. Saat tertutup display none, jadi tidak terjangkau Tab.

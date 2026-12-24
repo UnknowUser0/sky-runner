@@ -16,7 +16,7 @@
 </dialog>
 
 <style>
-  dialog { width: calc(100% - 32px); margin: clamp(16px, 9vh, 80px) auto auto; max-height: calc(100dvh - 32px); padding: 0; border: 0; background: var(--bg); color: var(--ink); overflow: auto; }
+  dialog { --top: clamp(16px, 9dvh, 80px); width: calc(100% - 32px); margin: var(--top) auto auto; max-height: calc(100dvh - var(--top) - 16px); overscroll-behavior: contain; padding: 0; border: 0; background: var(--bg); color: var(--ink); overflow: auto; }
   dialog::backdrop { background: rgb(23 21 15 / 0.6); }
   .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 26px clamp(20px, 5vw, 32px) 32px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
