@@ -77,7 +77,10 @@
   $effect(() => {
     path
     untrack(() => drawer && shut())
-    tick().then(() => enter(main?.querySelectorAll('.body > *') ?? []))
+    let stop
+    let gone = false
+    tick().then(() => gone || (stop = enter(main)))
+    return () => ((gone = true), stop?.())
   })
 
   const me = $derived([

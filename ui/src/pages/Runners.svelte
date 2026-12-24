@@ -16,7 +16,7 @@
   const link = (r) => (r.private || !authed ? null : '/dashboard#/logs/' + r.job_id)
 </script>
 
-{#if !d}<div class="body {live.err ? 'error' : 'soft'}" role={live.err ? 'alert' : undefined}>{live.err || tr('Memuat…')}</div>
+{#if !d}<div class="body {live.err ? 'error' : 'soft wait'}" role={live.err ? 'alert' : undefined}>{live.err || tr('Memuat…')}</div>
 {:else if !d.all}
   <section class="ground top idle">
     <div class="head">

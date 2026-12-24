@@ -126,7 +126,7 @@
       {#each people.d.items as u (u.id)}{@render urow(u)}{:else}<p class="soft">{q ? tr('Tidak ada yang cocok dengan “{q}”.', { q }) : tr('Belum ada pengguna. Undang lewat email, lalu mereka membuat password sendiri dan mengaitkan GitHub.')}</p>{/each}
       <Pager d={people.d} label={tr('Halaman daftar pengguna')} link={link('user')} />
     </section>
-  {:else if !failed}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !failed}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>
 
 {#if mode}

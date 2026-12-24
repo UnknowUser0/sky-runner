@@ -10,7 +10,7 @@
   const v = $derived(s?.latest?.version?.replace(/^v/, ''))
 </script>
 
-{#if err}<p class="error" role="alert">{err}</p>{:else if !d}<p class="soft">{tr('Memuat…')}</p>{:else}
+{#if err}<p class="error" role="alert">{err}</p>{:else if !d}<p class="soft wait">{tr('Memuat…')}</p>{:else}
   <section class="stack narrow" style="gap: 24px">
     <h2>{s?.err ? tr('Rilis terbaru tidak bisa diperiksa') : s?.available ? tr('Versi {v} tersedia', { v }) : s?.latest ? tr('Anda memakai versi terbaru') : tr('Belum diperiksa')}</h2>
     {#if s?.err}<p class="error">{trs(s.err)}</p>{/if}

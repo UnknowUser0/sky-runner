@@ -23,7 +23,7 @@ ls -l /dev/kvm
 
 ## Capacity
 
-A host keeps 2 vCPUs, 2 GiB of RAM, and 10 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there's really enough vCPU, RAM, and disk.
+A host keeps 1 vCPU, 1 GiB of RAM, and 5 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there's really enough vCPU, RAM, and disk.
 
 ## More than one disk
 

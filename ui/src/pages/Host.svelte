@@ -211,7 +211,7 @@
   {/if}
 {:else if data.missing}
   <NotFound title={tr('Host tidak ditemukan')} text={tr('Tidak ada host dengan ID {id}. Mungkin sudah dicabut dan dihapus.', { id })} back={['#/hosts', tr('Semua host')]} />
-{:else}<div class="body {data.err ? 'error' : 'soft'}">{data.err || tr('Memuat…')}</div>{/if}
+{:else}<div class="body {data.err ? 'error' : 'soft wait'}">{data.err || tr('Memuat…')}</div>{/if}
 
 <style>
   .scroll { overflow-x: auto; }

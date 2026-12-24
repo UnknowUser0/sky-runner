@@ -18,7 +18,7 @@
   $effect(() => {
     const term = new Terminal({
       fontFamily: "'IBM Plex Mono', ui-monospace, monospace", fontSize: 15, lineHeight: 1.25, scrollback: 10000, cursorBlink: !calm(),
-      theme: { background: '#17150f', foreground: '#ffffff', cursor: '#ffc61a', cursorAccent: '#17150f', selectionBackground: '#6b6040', black: '#4a4535', brightBlack: '#a79f86', red: '#ff9a85', brightRed: '#ffb5a5', green: '#9ddb8b', brightGreen: '#b9ecaa', yellow: '#ffc61a', brightYellow: '#ffdc6b', blue: '#9cc3ff', brightBlue: '#bdd7ff', magenta: '#e8b0f0', brightMagenta: '#f3cdf8', cyan: '#86dcd8', brightCyan: '#b0ecea', white: '#e9e2c8', brightWhite: '#ffffff' },
+      theme: { background: '#17150f', foreground: '#ffffff', cursor: '#ffc61a', cursorAccent: '#17150f', selectionBackground: '#6b6040', scrollbarSliderBackground: '#8f8872', scrollbarSliderHoverBackground: '#ffc61a', scrollbarSliderActiveBackground: '#ffc61a', black: '#4a4535', brightBlack: '#a79f86', red: '#ff9a85', brightRed: '#ffb5a5', green: '#9ddb8b', brightGreen: '#b9ecaa', yellow: '#ffc61a', brightYellow: '#ffdc6b', blue: '#9cc3ff', brightBlue: '#bdd7ff', magenta: '#e8b0f0', brightMagenta: '#f3cdf8', cyan: '#86dcd8', brightCyan: '#b0ecea', white: '#e9e2c8', brightWhite: '#ffffff' },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)

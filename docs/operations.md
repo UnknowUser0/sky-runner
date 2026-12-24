@@ -167,9 +167,9 @@ Base image kustom: lihat [install.md §5](install.md#5-jalankan-control-plane-do
 
 Kapasitas satu host dihitung agent saat start dan tiap heartbeat (10 detik):
 
-- vCPU untuk VM = jumlah CPU host − `SKY_RESERVED_VCPU` (default 2);
-- RAM untuk VM = RAM host, dibulatkan ke GiB terdekat, − `SKY_RESERVED_MEMORY_MIB` (default 2048 MiB);
-- disk untuk VM = ruang kosong di `SKY_STATE_DIR` + yang sudah ditulis VM berjalan − `SKY_RESERVED_DISK_GIB` (default 10 GiB; host yang dipasang sebelum agent v0.5.1 tetap 20 sampai `/etc/sky-runner/agent.env` diubah). Dengan beberapa disk, hitungan dan cadangan ini berlaku per disk, dan satu VM harus muat di satu disk;
+- vCPU untuk VM = jumlah CPU host − `SKY_RESERVED_VCPU` (default 1);
+- RAM untuk VM = RAM host, dibulatkan ke GiB terdekat, − `SKY_RESERVED_MEMORY_MIB` (default 1024 MiB);
+- disk untuk VM = ruang kosong di `SKY_STATE_DIR` + yang sudah ditulis VM berjalan − `SKY_RESERVED_DISK_GIB` (default 5 GiB; host yang sudah terpasang tetap memakai angka di `/etc/sky-runner/agent.env` sampai Anda mengubahnya: 2 vCPU, 2048 MiB, dan 10 GiB sebelum agent v0.7.1, atau 20 GiB sebelum v0.5.1). Dengan beberapa disk, hitungan dan cadangan ini berlaku per disk, dan satu VM harus muat di satu disk;
 - maksimal `SKY_MAX_VMS` VM (default 64).
 
 Tidak ada overcommit: scheduler hanya memberi VM bila vCPU **dan** RAM **dan** disk masih cukup, dan angka yang dipakai adalah hitungan **controller** (total host terdaftar dikurangi VM yang belum `destroyed`), bukan sekadar klaim agent. Banyak VM boleh berjalan bersamaan di satu host selama sumber dayanya cukup. Contoh, host 32 vCPU / 128 GiB / 1 TB NVMe dengan default label:

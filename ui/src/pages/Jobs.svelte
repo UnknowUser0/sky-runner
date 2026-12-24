@@ -44,5 +44,5 @@
       </div>
       <Pager {d} label={tr('Halaman riwayat job')} link={(page) => href('/jobs', { status, q, page })} />
     </section>
-  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !list.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>

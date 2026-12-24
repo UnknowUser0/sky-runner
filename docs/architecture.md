@@ -202,7 +202,7 @@ Catatan:
 - Repo publik dengan fork dilarang: request ditahan (`admitted = false`) sampai reconciler mengecek workflow run ke API GitHub (security-model §7).
 - VM yang gagal sebelum boot membuat request diantrekan ulang, maksimal 3 percobaan.
 - Claim punya **lease 90 detik**. Kalau agent tidak melaporkan VM `booting` sebelum lease habis, reconciler mengembalikan request ke `pending`.
-- Overcommit: v1 **tidak** overcommit vCPU/RAM/disk. Kapasitas host = total dikurangi cadangan host (default 2 vCPU, 2 GiB RAM, 10 GiB disk), dapat dikonfigurasi di agent.
+- Overcommit: v1 **tidak** overcommit vCPU/RAM/disk. Kapasitas host = total dikurangi cadangan host (default 1 vCPU, 1 GiB RAM, 5 GiB disk), dapat dikonfigurasi di agent.
 
 ## 7. Kuota
 
@@ -302,7 +302,7 @@ Firecracker hanya menerima block device berbasis file raw. Pilihan v1:
 
 - **Rootfs base** ext4 dipasang **read-only** (`is_read_only: true`) dan dibagi semua VM.
 - **Scratch disk** ext4 baru per job (sparse, dihapus saat destroy).
-- Di dalam guest, init `sky-guest` memasang `overlayfs` (lower = rootfs, upper = scratch) lalu `switch_root`. `/var/lib/docker` dan `_work` runner berada di scratch.
+- Di dalam guest, init `sky-guest` memasang `overlayfs` (lower = rootfs, upper = scratch) lalu `switch_root`. `/var/lib/docker` dan `_work` runner berada di scratch. Program runner ada di `/opt/actions-runner`; folder kerja job tetap `/home/runner/actions-runner/_work` karena isi `actions/cache` disimpan relatif terhadapnya.
 
 Kenapa bukan reflink atau device-mapper snapshot: keduanya bergantung pada filesystem host (XFS/btrfs) atau butuh `dm` + loop device di host. Overlay di dalam guest bekerja di ext4 biasa dan data base image tidak bisa diubah oleh guest karena block device-nya read-only di level hypervisor.
 

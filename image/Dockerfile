@@ -94,7 +94,8 @@ RUN useradd -m -u 1001 -s /bin/bash -p '*' runner \
  && usermod -aG docker runner \
  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner
-WORKDIR /home/runner/actions-runner
+# Di luar home supaya tidak terlihat pengguna sandbox. Lokasinya sama dengan runnerDir di cmd/sky-guest.
+WORKDIR /opt/actions-runner
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) arch=x64; sha=$RUNNER_SHA256_AMD64 ;; \
       arm64) arch=arm64; sha=$RUNNER_SHA256_ARM64 ;; \
@@ -105,7 +106,7 @@ RUN case "${TARGETARCH:-amd64}" in \
  && tar -xzf runner.tgz && rm runner.tgz \
  && ./bin/installdependencies.sh \
  && rm -rf /var/lib/apt/lists/* \
- && chown -R runner:runner /home/runner
+ && chown -R runner:runner /opt/actions-runner
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) arch=amd64; sha=$CLOUDFLARED_SHA256_AMD64 ;; \
       arm64) arch=arm64; sha=$CLOUDFLARED_SHA256_ARM64 ;; \

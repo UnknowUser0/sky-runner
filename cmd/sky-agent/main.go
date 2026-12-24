@@ -142,8 +142,8 @@ func capacity(disks []hoststats.Disk) (agent.Capacity, error) {
 		return agent.Capacity{}, err
 	}
 	c := agent.Capacity{
-		VCPU:      runtime.NumCPU() - envInt("SKY_RESERVED_VCPU", 2),
-		MemoryMiB: nominalMiB(memMiB) - envInt("SKY_RESERVED_MEMORY_MIB", 2048),
+		VCPU:      runtime.NumCPU() - envInt("SKY_RESERVED_VCPU", 1),
+		MemoryMiB: nominalMiB(memMiB) - envInt("SKY_RESERVED_MEMORY_MIB", 1024),
 		DiskGiB:   1, // disk utama boleh penuh asal ada disk lain yang cukup
 	}
 	best := 0

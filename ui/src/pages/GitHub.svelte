@@ -111,7 +111,7 @@
       </form>
     </div></li>
   </ol>
-{:else if err}<p class="error" role="alert">{err}</p>{:else}<p class="soft">{tr('Memuat…')}</p>{/if}
+{:else if err}<p class="error" role="alert">{err}</p>{:else}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 
 <style>
   .steps { display: grid; gap: 48px; }

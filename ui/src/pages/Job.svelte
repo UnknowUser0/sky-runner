@@ -91,6 +91,6 @@
         </section>
       </div>
       {#if j.status !== 'rejected'}<div class="note"><p>{tr('VM hanya dipakai untuk satu job. Setelah job selesai, VM beserta seluruh isinya dihapus.')}</p></div>{/if}
-    {:else if !err}<p class="soft">{tr('Memuat…')}</p>{/if}
+    {:else if !err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
   </div>
 {/if}

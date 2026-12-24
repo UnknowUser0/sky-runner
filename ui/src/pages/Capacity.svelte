@@ -39,7 +39,7 @@
     {/each}
     {#if err}<p class="error" role="alert">{err}</p>{/if}
   </Board>
-{:else}<div class="body {err ? 'error' : 'soft'}" role={err ? 'alert' : undefined}>{err || tr('Memuat…')}</div>{/if}
+{:else}<div class="body {err ? 'error' : 'soft wait'}" role={err ? 'alert' : undefined}>{err || tr('Memuat…')}</div>{/if}
 
 <style>
   h2 { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 3px solid var(--ink); }

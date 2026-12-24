@@ -28,35 +28,56 @@
 
   const PARTS = [['vcpu', 'vCPU', 1], ['memory_mib', tr('RAM (GiB)'), 1024], ['disk_gib', tr('Disk (GiB)'), 1]]
   const edit = () => ((ferr = ''), (f = { ...d.settings }))
-  // Ukuran dan pilihan lama yang ditawarkan ke pengguna. on = tidak dinonaktifkan.
+  // Ukuran dan durasi diubah langsung di daftarnya, satu per satu. o.old: nama ukuran yang diubah,
+  // '' untuk ukuran baru, null untuk pilihan durasi.
   let o = $state(null)
-  let form = $state()
-  const offer = () => ((ferr = ''), (o = { hours: d.settings.hours.join(', '), sizes: d.settings.sizes.map((s) => ({ ...s, name: sizeLabel(s.name), on: !s.off })) }))
-  async function addSize() {
-    o.sizes.push({ name: '', vcpu: 2, memory_mib: 4096, disk_gib: 20, on: true })
+  let sec = $state()
+  async function open(draft) {
+    ferr = ''
+    o = draft
     await tick()
-    form.querySelector('.size:last-of-type input')?.focus()
+    sec.querySelector('form input')?.focus()
+  }
+  async function shut() {
+    const old = o.old
+    o = null
+    await tick()
+    ;[...sec.querySelectorAll('[data-row]')].find((b) => b.dataset.row === String(old))?.focus()
   }
   function saveQuota(e) {
     e.preventDefault()
     const hours = d.settings.hours.filter((h) => h <= f.max_hours)
     save({ ...f, hours: hours.length ? hours : [f.max_hours] })
   }
-  function saveOffer(e) {
+  // Yang dikirim selalu setelan terbaru dengan satu perubahan.
+  const saveSizes = (sizes) => save({ ...d.settings, sizes })
+  async function saveSize(e) {
+    e.preventDefault()
+    const s = { name: sizeName(o.name), vcpu: o.vcpu, memory_mib: Math.round(o.memory_mib), disk_gib: o.disk_gib, off: o.off }
+    const all = d.settings.sizes
+    if (all.some((x) => x.name !== o.old && x.name.toLowerCase() === s.name.toLowerCase())) return (ferr = tr('Dua ukuran tidak boleh bernama sama.'))
+    if (await saveSizes(o.old ? all.map((x) => (x.name === o.old ? s : x)) : [...all, s])) (o.old = s.name), shut()
+  }
+  async function saveHours(e) {
     e.preventDefault()
     const hours = parseHours(o.hours, d.settings.max_hours)
-    const names = o.sizes.map((s) => sizeName(s.name))
-    if (new Set(names.map((n) => n.toLowerCase())).size < names.length) return (ferr = tr('Dua ukuran tidak boleh bernama sama.'))
     if (!hours) return (ferr = tr('Isi satu sampai delapan pilihan, masing-masing 1 sampai {n} jam.', { n: d.settings.max_hours }))
-    save({ ...d.settings, hours, sizes: o.sizes.map((s, i) => ({ name: names[i], vcpu: s.vcpu, memory_mib: Math.round(s.memory_mib), disk_gib: s.disk_gib, off: !s.on })) })
+    if (await save({ ...d.settings, hours })) shut()
+  }
+  async function toggle(s, el) {
+    if (!(await saveSizes(d.settings.sizes.map((x) => (x.name === s.name ? { ...x, off: !el.checked } : x))))) el.checked = !s.off
+  }
+  async function removeSize(s) {
+    if (await confirmDialog({ title: tr('Hapus ukuran {name}?', { name: sizeLabel(s.name) }), message: tr('Ukuran ini tidak bisa dipilih lagi. Sandbox yang sudah menyala tidak terpengaruh.'), action: tr('Hapus ukuran'), danger: true })) saveSizes(d.settings.sizes.filter((x) => x.name !== s.name))
   }
   async function save(next) {
     ferr = ''
     busy = true
     try {
       await api('PUT', '/sandboxes/settings', { ...next, memory_mib: Math.round(next.memory_mib) })
-      f = o = null
+      f = null
       await list.reload()
+      return true
     } catch (x) {
       ferr = x.message
     } finally {
@@ -95,12 +116,34 @@
       </div>
       <p class="soft" style="margin-top: 16px">{tr('Tiap pengguna paling banyak {n} sandbox, masing-masing sampai {hours} jam.', { n: d.settings.per_user, hours: d.settings.max_hours })}</p>
     </section>
-    <section>
-      <div class="sec"><h2>{tr('Ukuran dan durasi')}</h2><button class="btn sm" onclick={offer}>{tr('Ubah')}</button></div>
+    <section bind:this={sec}>
+      <div class="sec"><h2>{tr('Ukuran dan durasi')}</h2></div>
+      <p class="soft" style="margin-bottom: 12px">{tr('Yang bisa dipilih saat membuat sandbox. Ukuran yang nonaktif hanya bisa dipakai admin. Perubahan tidak menyentuh sandbox yang sudah menyala.')}</p>
+      {#if ferr && !o && !f}<p class="error" role="alert">{ferr}</p>{/if}
       {#each d.settings.sizes as s (s.name)}
-        <div class="tr" style="--cols: minmax(0, 1fr) auto"><span><b>{sizeLabel(s.name)}</b><small>{s.vcpu} vCPU, {gibs(s.memory_mib)} RAM, {s.disk_gib} GiB disk</small></span><Status kind={s.off ? 'off' : 'ok'} label={s.off ? tr('Hanya admin') : tr('Aktif')} /></div>
+        {@const name = sizeLabel(s.name)}
+        {#if o?.old === s.name}{@render sizeForm()}
+        {:else}
+          <div class="tr fold" style="--cols: minmax(0, 1fr) auto auto">
+            <span class="lead"><b>{name}</b><small>{s.vcpu} vCPU, {gibs(s.memory_mib)} RAM, {s.disk_gib} GiB disk</small></span>
+            <label class="check"><input type="checkbox" checked={!s.off} disabled={busy} onchange={(e) => toggle(s, e.currentTarget)} /><span>{tr('Aktif untuk pengguna')}<span class="sr">, {name}</span></span></label>
+            <span class="end">
+              <button class="btn text sm" data-row={s.name} onclick={() => open({ ...s, old: s.name, name })} aria-label={tr('Ubah {name}', { name })}>{tr('Ubah')}</button>
+              <button class="btn text sm danger" disabled={busy || d.settings.sizes.length < 2} onclick={() => removeSize(s)} aria-label={tr('Hapus {name}', { name })}>{tr('Hapus')}</button>
+            </span>
+          </div>
+        {/if}
       {/each}
-      <div class="tr" style="--cols: minmax(0, 1fr)"><span><b>{tr('Pilihan durasi')}</b><small>{join(d.settings.hours.map((h) => tr('{n} jam', { n: h })))}</small></span></div>
+      {#if o?.old === ''}{@render sizeForm()}
+      {:else if d.settings.sizes.length < 20}<div class="tr" style="--cols: auto"><button class="btn sm add" data-row="" onclick={() => open({ old: '', name: '', vcpu: 2, memory_mib: 4096, disk_gib: 20, off: false })}><Icon name="plus" />{tr('Tambah ukuran')}</button></div>{/if}
+      {#if o?.old === null}
+        <form class="edit" onsubmit={saveHours} onkeydown={(e) => e.key === 'Escape' && shut()}>
+          <label class="field all">{tr('Pilihan durasi (jam)')}<input class="input" bind:value={o.hours} required autocomplete="off" /><span class="hint">{tr('Pisahkan dengan koma, misalnya 1, 4, 12. Paling lama {n} jam, mengikuti lama maksimum di Atur jatah.', { n: d.settings.max_hours })}</span></label>
+          {@render formEnd()}
+        </form>
+      {:else}
+        <div class="tr" style="--cols: minmax(0, 1fr) auto"><span><b>{tr('Pilihan durasi')}</b><small>{join(d.settings.hours.map((h) => tr('{n} jam', { n: h })))}</small></span><button class="btn text sm" data-row="null" onclick={() => open({ old: null, hours: d.settings.hours.join(', ') })} aria-label={tr('Ubah {name}', { name: tr('Pilihan durasi') })}>{tr('Ubah')}</button></div>
+      {/if}
     </section>
     {#if d.all}
       <Search value={route.q.q ?? ''} label={tr('Cari nama, pemilik, atau host')} onsearch={(q) => replaceQuery({ q, page: '' })} />
@@ -118,7 +161,7 @@
         <Pager {d} label={tr('Halaman daftar sandbox')} link={(page) => href('/sandboxes', { ...route.q, page })} />
       </section>
     {:else if on}<p class="soft">{tr('Belum ada sandbox yang menyala.')}</p>{/if}
-  {:else if !list.err}<p class="soft">{tr('Memuat…')}</p>{/if}
+  {:else if !list.err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>
 
 {#if f}
@@ -141,34 +184,27 @@
   </Modal>
 {/if}
 
-{#if o}
-  <Modal title={tr('Ukuran dan durasi')} onclose={() => (o = null)}>
-    <form class="stack" bind:this={form} onsubmit={saveOffer}>
-      <p>{tr('Yang bisa dipilih saat membuat sandbox. Ukuran yang nonaktif hanya bisa dipakai admin. Perubahan tidak menyentuh sandbox yang sudah menyala.')}</p>
-      {#each o.sizes as s, i (s)}
-        <fieldset class="size">
-          <legend class="sr">{s.name || tr('Ukuran baru')}</legend>
-          <label class="field name">{tr('Nama')}<input class="input" bind:value={s.name} maxlength="24" pattern=".*\S.*" required autocomplete="off" /></label>
-          <button type="button" class="btn text danger" disabled={o.sizes.length < 2} onclick={() => o.sizes.splice(i, 1)} aria-label={tr('Hapus {name}', { name: s.name || tr('Ukuran baru') })}>{tr('Hapus')}</button>
-          <label class="field">vCPU<input class="input" type="number" min="1" max="32" bind:value={s.vcpu} required /></label>
-          <label class="field">{tr('RAM (GiB)')}<input class="input" type="number" min="0.5" step="any" bind:value={() => toUnit(s.memory_mib, 1024), (v) => (s.memory_mib = fromUnit(v, 1024))} required /></label>
-          <label class="field">{tr('Disk (GiB)')}<input class="input" type="number" min="5" bind:value={s.disk_gib} required /></label>
-          <label class="check"><input type="checkbox" bind:checked={s.on} /><span>{tr('Aktif untuk pengguna')}</span></label>
-        </fieldset>
-      {/each}
-      {#if o.sizes.length < 20}<button type="button" class="btn add" onclick={addSize}><Icon name="plus" />{tr('Tambah ukuran')}</button>{/if}
-      <label class="field">{tr('Pilihan durasi (jam)')}<input class="input" bind:value={o.hours} required autocomplete="off" /><span class="hint">{tr('Pisahkan dengan koma, misalnya 1, 4, 12. Paling lama {n} jam, mengikuti lama maksimum di Atur jatah.', { n: d.settings.max_hours })}</span></label>
-      {#if ferr}<p class="error" role="alert">{ferr}</p>{/if}
-      <div class="acts end"><button type="button" class="btn" onclick={() => (o = null)}>{tr('Batal')}</button><button class="btn main" disabled={busy}>{busy ? tr('Menyimpan…') : tr('Simpan')}</button></div>
-    </form>
-  </Modal>
-{/if}
+{#snippet sizeForm()}
+  <form class="edit" aria-label={o.old ? tr('Ubah {name}', { name: sizeLabel(o.old) }) : tr('Ukuran baru')} onsubmit={saveSize} onkeydown={(e) => e.key === 'Escape' && shut()}>
+    <label class="field name">{tr('Nama')}<input class="input" bind:value={o.name} maxlength="24" pattern=".*\S.*" required autocomplete="off" /></label>
+    <label class="field">vCPU<input class="input" type="number" min="1" max="32" bind:value={o.vcpu} required /></label>
+    <label class="field">{tr('RAM (GiB)')}<input class="input" type="number" min="0.5" step="any" bind:value={() => toUnit(o.memory_mib, 1024), (v) => (o.memory_mib = fromUnit(v, 1024))} required /></label>
+    <label class="field">{tr('Disk (GiB)')}<input class="input" type="number" min="5" bind:value={o.disk_gib} required /></label>
+    {@render formEnd()}
+  </form>
+{/snippet}
+{#snippet formEnd()}
+  {#if ferr}<p class="error all" role="alert">{ferr}</p>{/if}
+  <div class="acts all"><button class="btn main sm" disabled={busy}>{busy ? tr('Menyimpan…') : tr('Simpan')}</button><button type="button" class="btn sm" onclick={shut}>{tr('Batal')}</button></div>
+{/snippet}
 
 <style>
-  .size { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-  .size .name { grid-column: span 2; }
-  .size .btn { justify-self: end; }
-  .size .check { grid-column: 1 / -1; }
+  .edit { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0 -22px; padding: 18px 22px 20px; background: var(--fill); }
+  .edit .all { grid-column: 1 / -1; }
   .add { justify-self: start; }
+  @container main (max-width: 760px) {
+    .edit { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 -16px; padding: 16px; }
+    .edit .name { grid-column: 1 / -1; }
+  }
   .m { display: grid; gap: 4px; align-content: start; }
 </style>

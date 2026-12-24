@@ -56,7 +56,7 @@ func hostDisks() []hoststats.Disk {
 			continue
 		}
 		// Disk VM dibaca sesudah statfs: VM yang baru terhapus di antaranya tidak terhitung dua kali.
-		d.VMGiB = max(0, int((free+scratchBytes(vm.StateDirOn(stateDir(), m.Path)))>>30)-envInt("SKY_RESERVED_DISK_GIB", 10))
+		d.VMGiB = max(0, int((free+scratchBytes(vm.StateDirOn(stateDir(), m.Path)))>>30)-envInt("SKY_RESERVED_DISK_GIB", 5))
 		switch {
 		case m.Path == "":
 			d.Ready = true
