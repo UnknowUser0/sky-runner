@@ -53,6 +53,22 @@ export const blocked = (p, x, z, pad = 0.45) => Math.max(Math.abs(x), Math.abs(z
 // Rak yang sedang dihadapi dari lorong di depannya, -1 bila tidak ada.
 export const facing = (p, x, z) => p.racks.findIndex((r) => Math.abs(x - r.x) <= RACK.w / 2 && z > r.z && z - r.z < RACK.d / 2 + 2.2)
 
+// Teknisi: dua untuk ruangan kecil, bertambah satu tiap delapan rak.
+export const crewSize = (p) => Math.min(14, 2 + Math.floor(p.racks.length / 8))
+
+// Tempat kerja teknisi berikutnya: rak dengan server mati lebih dulu, lalu rak acak. Rak milik teknisi lain (taken)
+// dan rak di dekat pengunjung (me) dilewati. Bila tidak ada rak tersisa, ia memeriksa sisi samping barisan rak.
+export function post(p, servers, taken, me, random = Math.random) {
+  const open = (o) => !taken.has(o.rack) && !(me && Math.hypot(me.x - o.x, me.z - o.z) < 2.6)
+  let free = p.racks.map((r, rack) => ({ rack, x: r.x + 0.3, z: r.z + RACK.d / 2 + 0.75, face: Math.PI })).filter(open)
+  if (!free.length) free = p.solids.filter((s) => s.h === RACK.h).flatMap((s, i) => [
+    { rack: `kiri ${i}`, x: s.x0 - 0.9, z: s.z0 + 0.4, face: Math.PI / 2 }, { rack: `kanan ${i}`, x: s.x1 + 0.9, z: s.z0 + 0.4, face: -Math.PI / 2 },
+  ]).filter(open)
+  const broken = free.filter((o) => servers.slice(o.rack * PER_RACK, (o.rack + 1) * PER_RACK).some((s) => s.status === 'down'))
+  const from = broken.length && random() < 0.7 ? broken : free
+  return from[Math.floor(random() * from.length)]
+}
+
 const clear = (p, a, b) => {
   const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.15)
   for (let i = 1; i <= n; i++) if (blocked(p, a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n)) return false

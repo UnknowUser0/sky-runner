@@ -7,6 +7,7 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { blocked, facing, PER_RACK, plan, RACK, route, slot, UNIT } from './datacenter.js'
+import { createCrew } from './crew.js'
 import { drawScreen, screenLayout } from './screen.js'
 
 export const LED = { running: '#8be04e', idle: '#ffc61a', down: '#ff5a3c' }
@@ -59,6 +60,8 @@ export function createWorld(el, { calm, onnear, onview, onlock, onlost }) {
   const sun = new DirectionalLight('#ffffff', 1.5)
   sun.position.set(3, 9, 7)
   scene.add(sun)
+
+  const crew = createCrew(scene, calm)
 
   const paint = (w, h, draw) => {
     const c = document.createElement('canvas')
@@ -495,10 +498,10 @@ export function createWorld(el, { calm, onnear, onview, onlock, onlost }) {
     raf = requestAnimationFrame(frame)
     const dt = Math.min(0.15, (t - last) / 1000 || 0)
     last = t
-    const a = walk(dt), b = follow(dt), c = pose(dt, t), d = blink(t)
+    const a = walk(dt), b = follow(dt), c = pose(dt, t), d = blink(t), f = crew.tick(t, servers, me, camera.position, view.mode === 'above' ? Math.max(1, p.side / 24) : 1)
     if (a) tell()
     // Tidak ada yang berubah: tidak menggambar, supaya baterai awet.
-    if (a || b || c || d || dirty) renderer.render(scene, camera)
+    if (a || b || c || d || f || dirty) renderer.render(scene, camera)
     dirty = false
   }
   const run = (on) => {
@@ -657,6 +660,7 @@ export function createWorld(el, { calm, onnear, onview, onlock, onlost }) {
         }
         near = ' '
         build()
+        crew.update(p, servers, me)
         tell()
       } else status()
       dirty = true

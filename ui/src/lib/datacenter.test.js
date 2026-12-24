@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { screenLayout } from './screen.js'
-import { PER_ROW, RACK, blocked, facing, plan, route, slot } from './datacenter.js'
+import { PER_ROW, RACK, blocked, crewSize, facing, plan, post, route, slot } from './datacenter.js'
 
 test('denah: 8 server per rak, 8 rak per baris, semua di dalam ruang persegi', () => {
   for (const [n, racks] of [[0, 1], [1, 1], [8, 1], [9, 2], [64, 8], [65, 9], [1000, 125]]) {
@@ -53,4 +53,21 @@ test('layar: melebar mengikuti jumlah server, petak baru mengecil setelah dindin
     last = L.w
   }
   expect(screenLayout(40, 99).w).toBeGreaterThan(screenLayout(20, 99).w * 1.8)
+})
+
+test('teknisi: mendahulukan rak yang servernya mati, tidak berebut rak, dan memberi jalan', () => {
+  const p = plan(200), servers = Array.from({ length: 200 }, (_, i) => ({ status: i === 100 ? 'down' : 'idle' }))
+  expect(post(p, servers, new Set(), null, () => 0).rack).toBe(12)
+  expect(post(p, servers, new Set([12]), null, () => 0).rack).toBe(0)
+  expect(post(p, servers, new Set(), p.racks[12], () => 0).rack).not.toBe(12)
+  const one = plan(1)
+  for (const r of [0, 0.9]) { // ruangan satu rak: masih ada tempat di samping
+    const at = post(one, [], new Set(), one.start, () => r)
+    expect(typeof at.rack === 'string' && !blocked(one, at.x, at.z) && route(one, one.start, at).length > 0).toBe(true)
+  }
+  for (let i = 0; i < 25; i++) {
+    const at = post(p, servers, new Set(), null, () => 0.71 + i / 90)
+    expect(blocked(p, at.x, at.z)).toBe(false)
+  }
+  expect([1, 200, 5000].map((n) => crewSize(plan(n)))).toEqual([2, 5, 14])
 })
