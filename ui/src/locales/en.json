@@ -1001,7 +1001,10 @@
     "{n} hari": {
       "one": "{n} day",
       "other": "{n} days"
-    }
+    },
+    "Donasi": "Donate",
+    "Gratis untuk semua": "Free for everyone",
+    "Donasi Anda membantu proyek ini terus berkembang.": "Your donation keeps this project going."
   },
   "server": {
     "endpoint tidak ada": "endpoint not found",

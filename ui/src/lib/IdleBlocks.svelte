@@ -3,6 +3,7 @@
   // sebentar. Hiasan saja, jadi tidak terbaca pembaca layar; keadaannya ditulis halaman pemakainya.
   import { animate, inView } from 'motion'
   import { calm } from './motion.js'
+  import Kubus from './Kubus.svelte'
   const TOPS = [0.3, 0.46, 0.36, 0.56, 0.42, 0.26, 0.5, 0.34, 0.44, 0.6, 0.38, 0.28, 0.48, 0.32]
   const TONES = ['#38331f', '#2b2717', '#4a4535', '#322d1c']
   let w = $state(0), h = $state(0)
@@ -81,15 +82,7 @@
     <i class:lit={i === at} style="left: {(i / n) * 100}%; width: {100 / n}%; height: {TOPS[i] * 100}%; --tone: {TONES[i % 4]}"></i>
   {/each}
   <div class="kubus" style="width: {size}px; height: {size}px" use:play={{ w, h }}>
-    <svg viewBox="0 0 64 64" overflow="visible">
-      <path d="M17 58v8M47 58v8" stroke="#ffc61a" stroke-width="8" />
-      <rect x="2" y="2" width="60" height="58" fill="#ffc61a" />
-      <rect x="2" y="50" width="60" height="10" fill="#d29e00" />
-      <g class="eyes" style="transform: translateX({look * 7}px)">
-        <rect x="17" y="17" width="9" height="16" fill="#17150f" /><rect x="38" y="17" width="9" height="16" fill="#17150f" />
-        <path d="M26 41h12" stroke="#17150f" stroke-width="4" />
-      </g>
-    </svg>
+    <Kubus {look} />
   </div>
 </div>
 
@@ -98,10 +91,6 @@
   i { position: absolute; bottom: 0; background: var(--tone); border: 2px solid #17150f; border-bottom: 0; transition: background-color 1.6s; }
   i.lit { background: #ffc61a; transition-duration: 80ms; }
   .kubus { position: absolute; left: 0; top: 0; }
-  svg { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; }
-  .eyes { transition: transform 180ms; }
-  .eyes rect { transform-box: fill-box; transform-origin: center; animation: blink 4.2s infinite; }
-  @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(0.1); } }
-  @media (prefers-reduced-motion: reduce) { .eyes, i { transition: none; } .eyes rect { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { i { transition: none; } }
   @container main (max-width: 760px) { .map { height: min(420px, var(--map, 420px)); margin-top: 18px; } }
 </style>

@@ -13,6 +13,7 @@
   import Menu from './Menu.svelte'
   import Pill from './Pill.svelte'
   import Prefs from './Prefs.svelte'
+  import Donate from './Donate.svelte'
   import Logo from './Logo.svelte'
   import { tr } from './i18n.js'
 
@@ -118,6 +119,7 @@
       {/if}
     {/each}
   </nav>
+  <Donate {rail} />
   <a class="row fit" href="/#/docs" title={rail ? tr('Dokumentasi') : undefined} aria-label={rail ? tr('Dokumentasi') : undefined}><Icon name="book" size={22} />{#if !rail}<span class="grow">{tr('Dokumentasi')}</span>{/if}</a>
 {/snippet}
 
