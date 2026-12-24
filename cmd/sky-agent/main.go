@@ -299,12 +299,7 @@ func runAgent() error {
 	// Image diunduh agent sendiri dari rilis, hanya yang dipilih admin di konsol.
 	// Controller baru mengirim job untuk image yang sudah dilaporkan terpasang.
 	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
-		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log,
-		OnDisks: func(ctx context.Context, selected []string) {
-			dirs, want := prepareDisks(selected)
-			mirror.Sync(ctx, dirs, want)
-		}}
-	mirror.Log = log
+		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log}
 	go keep.Run(ctx, 15*time.Second)
 	go relay.Serve(ctx, ctrl.Dial, rt.Dial, log)
 	m := &agent.Manager{

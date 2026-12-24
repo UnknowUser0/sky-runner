@@ -36,7 +36,7 @@ Hasilnya secara praktis setara `privileged: true` (CAP_SYS_ADMIN + host network 
 ```bash
 # control plane (satu kali):
 cp .env.example .env && $EDITOR .env        # SKY_PUBLIC_URL (+ POSTGRES_PASSWORD)
-sudo ./scripts/install-controller.sh /path/ke/app.private-key.pem
+sudo ./scripts/install-controller.sh
 # tiap host agent: satu perintah, disalin dari konsol web (modal "Tambah host")
 ```
 

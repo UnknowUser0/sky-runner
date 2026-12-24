@@ -1,5 +1,5 @@
-# Label runs-on yang dilayani sky-runner. Ubah, tambah, atau hapus di sini lalu
-# reload controller (docker compose kill -s HUP controller, atau restart).
+# Daftar awal label runs-on, hanya dibaca saat tabel label di database masih kosong.
+# Setelah itu label diatur di konsol (Mesin, Label) dan berkas ini tidak dipakai lagi.
 # Semua nama wajib diawali "sky-runner". disk_gib = ukuran scratch disk per job.
 # image (opsional): linux-x64 (Ubuntu, default), linux-arm64, debian-x64, atau debian-arm64.
 labels:

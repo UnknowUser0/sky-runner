@@ -1,6 +1,6 @@
 # ADR-0004: Lisensi Apache-2.0
 
-- Status: diusulkan
+- Status: diterima
 - Tanggal: 2026-12-20
 
 ## Konteks

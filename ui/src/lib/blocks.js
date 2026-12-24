@@ -54,3 +54,16 @@ export function blocks(owners, w, h, total = sum(owners), count = owners.length)
   while (k && l.some((b) => b.w < W || b.h < H)) l = lay(owners, --k, w, h, total, count)
   return l.map((b) => ({ ...b, x: (b.x / w) * 100, y: (b.y / h) * 100, w: (b.w / w) * 100, h: (b.h / h) * 100 }))
 }
+
+// Tempat berdiri selebar size px di lantai tiap blok, tanpa menutupi tulisannya. l: [{ x, y, w, h, right, bottom }];
+// right dan bottom: tepi tulisan di dalam blok.
+export function perches(l, size) {
+  const out = []
+  for (const b of l) {
+    const y = b.h - size - 2
+    const from = b.bottom + 4 <= y ? 8 : b.right + 8
+    if (y < 2) continue
+    for (let x = b.w - size - 10; x >= from; x -= size * 2.4) out.push({ x: Math.round(b.x + x), y: Math.round(b.y + y) })
+  }
+  return out
+}

@@ -1,6 +1,6 @@
 # Arsitektur sky-runner
 
-Status: **sesuai kode** (disinkronkan setelah v0.2.0: tanpa image-builder di Compose, penempatan VM oleh controller, GitHub App milik operator). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum teruji di KVM nyata.
+Status: **sesuai kode** (v0.10.0). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
 
 ## 1. Ringkasan
 
@@ -50,7 +50,7 @@ flowchart LR
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
 | guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 26.04 atau Debian 13 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
 | base image | `image/Dockerfile`, dibangun **CI rilis** (bukan service Compose) | Membangun kernel + rootfs lewat multi-stage Docker build, tanpa Docker socket. Hasilnya aset GitHub Release yang diunduh langsung oleh setiap host agent, sekali per versi. Tidak ada image-builder di `docker-compose.yml` |
-| CLI `sky-runner` | Binary yang sama dengan controller (subcommand), dijalankan dengan `docker compose exec controller` | `status`, `jobs`, `hosts [revoke]`, `tenants [set]`, `doctor`, `logs <job>`, `host join-token`. Membaca Postgres langsung; tidak ada API admin di jaringan |
+| CLI `sky-runner` | Binary yang sama dengan controller (subcommand), dijalankan dengan `docker compose exec controller` | `status`, `jobs`, `hosts` (juga `drain`, `undrain`, `revoke`), `tenants [set]`, `users`, `doctor`, `logs <job>`, `host join-token`. Membaca Postgres langsung; tidak ada API admin di jaringan |
 | Prometheus + Grafana | Compose profile `monitoring` | Opsional |
 
 Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada service mesh antar-komponen. Scheduler, reconciler, dan webhook handler berbagi transaksi Postgres yang sama, jadi konsistensinya mudah dijaga.
@@ -179,7 +179,7 @@ Aturan yang dipakai `Claim`, berurutan:
 
 1. **Host `draining` tidak mendapat pekerjaan baru.** Status ini diatur admin (`sky-runner hosts drain <host>`) untuk mengosongkan host sebelum diperbarui atau dicabut; VM yang berjalan dibiarkan selesai.
 2. **Kapasitas dihitung controller.** Kapasitas bebas = yang lebih kecil antara laporan agent dan (total host terdaftar − jumlah vCPU/RAM/disk semua VM milik host itu yang belum `destroyed`). VM `failed`/`stopping` tetap dihitung sampai agent melaporkan `destroyed`, karena sumber dayanya baru lepas saat itu. Agent yang salah hitung (atau berbohong) tidak bisa membuat host kelebihan beban. Baris host dikunci (`FOR UPDATE`) selama claim, jadi dua claim dari host yang sama tidak melihat kapasitas lama.
-3. **Banyak VM per host.** Tidak ada batas "satu VM per OS". Selama vCPU **dan** RAM **dan** disk masih cukup, claim berikutnya dari host yang sama tetap berhasil, sampai `SKY_MAX_VMS` di agent (default 64). Contoh: host 32 vCPU dengan cadangan 2 menjalankan 15 VM `small` sekaligus.
+3. **Banyak VM per host.** Tidak ada batas "satu VM per OS". Selama vCPU **dan** RAM **dan** disk masih cukup, claim berikutnya dari host yang sama tetap berhasil, sampai `SKY_MAX_VMS` di agent (default 64). Contoh: host 32 vCPU dengan cadangan 1 menjalankan 15 VM `small` sekaligus.
 4. **Host paling lengang dulu.** Request yang masih muda (< 3 detik) ditahan bagi host lain yang hidup (heartbeat < 30 detik), berstatus `active`, muat untuk request itu, dan punya proporsi vCPU bebas **lebih besar** daripada host yang sedang meminta. Hasilnya host yang masih menganggur menerima job lebih dulu dan beban menyebar. Setelah 3 detik siapa pun yang muat boleh mengambil, jadi host lengang yang lambat polling atau tidak menjawab tidak pernah membuat antrean macet. Proporsi yang sama berarti siapa cepat dia dapat.
 5. **Kuota tenant.** Baris tenant dikunci; `max_parallel` dan status `suspended` dihormati walau dua host claim bersamaan.
 
@@ -196,9 +196,9 @@ FOR UPDATE SKIP LOCKED;
 Catatan:
 
 - Kenapa pull: tidak butuh koneksi controller → host (host di balik NAT tetap bisa), tidak ada daftar kapasitas yang bisa basi di controller, dan agent yang mati otomatis berhenti menerima kerja. Penempatan terbaik didapat tanpa controller menghubungi siapa pun: ia hanya menolak host yang kurang cocok untuk sementara.
-- Menambah host tidak butuh perubahan di controller: host baru mendaftar dengan join token dan langsung ikut claim. Biaya per host adalah satu long-poll terbuka dan satu query claim per detik (`// ponytail: polling 1 detik per agent -> bila host mencapai ratusan, ganti dengan LISTEN/NOTIFY`).
+- Menambah host tidak butuh perubahan di controller: host baru mendaftar dengan join token dan langsung ikut claim. Biaya per host adalah satu long-poll terbuka dan satu query claim per detik (bila host mencapai ratusan, ganti dengan `LISTEN/NOTIFY`).
 - Saat VM masih berjalan, agent memakai long-poll 5 detik (bukan 25) supaya kapasitas yang baru lepas cepat terpakai.
-- Fairness antar-tenant: FIFO global + batas `max_parallel` per tenant. Kandidat dibatasi 10 per claim, dan request yang tidak muat dilewati (request kecil di belakang tidak terhalang request besar yang belum muat, tetapi request besar bisa menunggu lama saat host nyaris penuh). `// ponytail: FIFO global bisa membuat tenant besar menunda tenant kecil -> ganti ORDER BY dengan round-robin per tenant (window function) bila ada keluhan.`
+- Fairness antar-tenant: FIFO global + batas `max_parallel` per tenant. Kandidat dibatasi 10 per claim, dan request yang tidak muat dilewati (request kecil di belakang tidak terhalang request besar yang belum muat, tetapi request besar bisa menunggu lama saat host nyaris penuh). FIFO global bisa membuat tenant besar menunda tenant kecil; bila ada keluhan, ganti `ORDER BY` dengan round-robin per tenant.
 - Repo publik dengan fork dilarang: request ditahan (`admitted = false`) sampai reconciler mengecek workflow run ke API GitHub (security-model §7).
 - VM yang gagal sebelum boot membuat request diantrekan ulang, maksimal 3 percobaan.
 - Claim punya **lease 90 detik**. Kalau agent tidak melaporkan VM `booting` sebelum lease habis, reconciler mengembalikan request ke `pending`.
@@ -239,7 +239,7 @@ Aturan validasi:
 - Job dengan beberapa label (`runs-on: [self-hosted, sky-runner-medium]`) diterima selama tepat satu label `sky-runner*` dan sisanya hanya `self-hosted`, `linux`, dan arsitektur image label itu (`x64` atau `arm64`). Label lain → `rejected: unsupported label`.
 - Label `sky-runner*` yang tidak ada di konfigurasi → `rejected: unknown label`.
 - Runner JIT didaftarkan dengan label itu saja. **(perlu dicek ulang)**: apakah runner JIT otomatis mendapat label default `self-hosted`, `linux`, `x64` atau hanya label yang dikirim. Ini menentukan apakah `runs-on: [self-hosted, sky-runner-medium]` tetap cocok.
-- Reload konfigurasi: kirim `SIGHUP` ke controller atau restart container. Request yang sudah `pending` memakai ukuran saat dibuat.
+- Perubahan label di konsol langsung berlaku untuk job berikutnya. Request yang sudah `pending` memakai ukuran saat dibuat.
 
 ## 9. Integrasi GitHub
 
@@ -258,7 +258,7 @@ Event webhook: **Workflow job** saja.
 
 Instalasi di **org** memakai endpoint org (runner group default `id=1`, bisa dikonfigurasi per tenant). Instalasi di **akun user** memakai endpoint repo per repo, karena akun personal tidak punya runner level akun.
 
-Token: controller membuat JWT App (RS256, `exp` ≤ 10 menit) dari private key, lalu menukar dengan installation access token (berlaku 1 jam, di-cache di memori sampai 5 menit sebelum kedaluwarsa). Header `X-GitHub-Api-Version` diisi dari konfigurasi; dokumentasi saat ini menampilkan `2026-03-10` **(perlu dicek ulang saat implementasi)**.
+Token: controller membuat JWT App (RS256, `exp` ≤ 10 menit) dari private key, lalu menukar dengan installation access token (berlaku 1 jam, di-cache di memori sampai 5 menit sebelum kedaluwarsa). Header `X-GitHub-Api-Version` diisi dari konfigurasi; saat ini `2026-03-10`, ditetapkan di `internal/config/config.go` dan dicek tiap rilis.
 
 ### 9.2 Webhook
 
@@ -266,7 +266,7 @@ Token: controller membuat JWT App (RS256, `exp` ≤ 10 menit) dari private key, 
 - Urutan: batasi body (1 MiB, `http.MaxBytesReader` di controller, ditambah batas di reverse proxy) → hitung HMAC dari body mentah → `hmac.Equal` → baru parse JSON.
 - Idempotency: `INSERT INTO webhook_deliveries (guid) ... ON CONFLICT DO NOTHING` dalam transaksi yang sama dengan efeknya. Redelivery dari GitHub tidak menggandakan VM.
 - Respon cepat (< 1 detik): webhook hanya menulis ke DB. Semua kerja berat (JIT, VM) asinkron. GitHub menganggap delivery gagal kalau respon lambat.
-- Field `workflow_job` yang dipakai: `id`, `run_id`, `labels`, `status`, `conclusion`, `runner_name`, `started_at`, `completed_at`, plus `repository` dan `installation.id` di level payload. **(perlu dicek ulang terhadap skema resmi saat implementasi tahap 3)**.
+- Field `workflow_job` yang dipakai: `id`, `run_id`, `labels`, `status`, `conclusion`, `runner_name`, `started_at`, `completed_at`, plus `repository` dan `installation.id` di level payload.
 
 ### 9.3 JIT runner
 
@@ -294,7 +294,6 @@ Catatan implementasi:
 - **Docker di host yang sama**: Docker memasang policy DROP di chain FORWARD iptables. Agent menambahkan pengecualian `srh+` di chain `DOCKER-USER`; filter sebenarnya tetap di tabel nftables `sky_runner` yang berjalan lebih dulu (prioritas `filter - 1`). **(perlu dicek ulang di host nyata)**
 - **Restart agent**: VM tidak diambil alih. Saat service berhenti, agent menidurkan sandbox lebih dulu (`KillMode=mixed`), lalu systemd menghentikan sisa cgroup service termasuk VM job. Saat start, agent menghapus semua sisa VM (netns, chroot, cgroup) kecuali disk sandbox, dan controller menandai VM yang hilang lewat heartbeat.
 - **`--new-pid-ns` belum dipakai**: dengan opsi itu jailer melakukan fork, sehingga agent tidak lagi bisa menunggu proses VM secara langsung. Kandidat hardening setelah uji KVM nyata (perlu cara menunggu proses VM lewat pidfd atau file pid jailer).
-- Perilaku jailer terhadap direktori chroot yang sudah dibuat agent sebelumnya: **perlu dicek ulang** pada uji e2e KVM.
 
 ### 10.2 Disk: copy-on-write tanpa fitur filesystem khusus
 
@@ -306,7 +305,7 @@ Firecracker hanya menerima block device berbasis file raw. Pilihan v1:
 
 Kenapa bukan reflink atau device-mapper snapshot: keduanya bergantung pada filesystem host (XFS/btrfs) atau butuh `dm` + loop device di host. Overlay di dalam guest bekerja di ext4 biasa dan data base image tidak bisa diubah oleh guest karena block device-nya read-only di level hypervisor.
 
-**Beberapa disk per host** (agent v0.7.0, migrasi 0016). Agent melaporkan filesystem yang ter-mount; admin memilih yang boleh dipakai. Tiap VM berada utuh di satu disk karena rootfs-nya hard link, jadi image disalin ke `<titik mount>/sky-runner-vms/images` di tiap disk terpilih. Controller yang memilih disk (paling lega) di bawah kunci baris host dan mencatatnya di `vms.disk` atau `sandboxes.disk`; yang dibandingkan adalah sisa per disk, bukan jumlahnya. Agent lama tidak melaporkan disk dan tetap dihitung seperti satu disk.
+**Beberapa disk per host** (agent v0.7.0, migrasi 0016). Agent melaporkan filesystem yang ter-mount; admin memilih yang boleh dipakai. Data tiap VM berada utuh di satu disk. Base image hanya ada di disk utama (sejak agent v0.10.0): VM di disk lain mendapat hard link sendiri di `<state>/image-pins/<id>`, yang di-bind mount hanya-baca ke chroot-nya dan ikut terbawa jailer. Hard link itu menjaga image asal sandbox yang tidur. Akibatnya semua VM membaca sistemnya dari disk utama. Controller yang memilih disk (paling lega) di bawah kunci baris host dan mencatatnya di `vms.disk` atau `sandboxes.disk`; yang dibandingkan adalah sisa per disk, bukan jumlahnya. Agent lama tidak melaporkan disk dan tetap dihitung seperti satu disk.
 
 ### 10.3 Jaringan
 
@@ -328,7 +327,7 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
   3. Runner keluar → `reboot` → Firecracker keluar (boot arg `reboot=k`) → agent membersihkan.
   4. Sebagai PID 1, `sky-guest` memungut semua proses yatim (reaper).
 - **Hook `job-started`** (`image/job-started.sh`): menggagalkan job dari fork kecuali tenant `allow_fork_jobs` (diteruskan lewat boot arg `sky.allow_fork=1`).
-- Perlu dicek ulang di uji e2e: mount ulang `/dev/vda` saat ia sudah menjadi root, perilaku exit code hook job-started pada runner yang dipin, dan apakah xattr/file capability (misalnya `ping`) bertahan lewat `mkfs.ext4 -d`.
+- Perlu dicek ulang di uji e2e: perilaku exit code hook job-started pada runner yang dipin, dan apakah xattr/file capability (misalnya `ping`) bertahan lewat `mkfs.ext4 -d`.
 
 ### 10.5 Sandbox
 
@@ -364,9 +363,9 @@ docker buildx build -f image/Dockerfile --target artifacts --platform linux/amd6
 
 Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container yang me-mount `docker.sock`. Di host, `sky-agent` yang memasang artefak: ia memverifikasi `SHA256SUMS`, menulis ke `images/` secara atomik, dan menyimpan versi sebelumnya sebagai `*.prev` (`internal/agent/baseimage.go`). Versi yang diminta datang dari controller (default `image/VERSION` yang ditanam di controller).
 
-**Image per host.** Tiap image punya direktori sendiri (`images/linux-x64/`, `images/linux-arm64/`). Admin memilih image untuk tiap host di konsol (`hosts.images`; host baru mulai tanpa image). Tiap 15 detik agent melapor lewat `POST /agent/v1/images` dan menerima daftar pilihan itu (`internal/agent/imagekeeper.go`): yang dipilih diunduh, yang dilepas diberi berkas `.remove-at` dan dihapus satu jam kemudian. Memilihnya lagi menghapus berkas itu. Label menentukan image job (`labels.image`), dan claim hanya memberi job ke host yang dipilih untuk image itu **dan** sudah melaporkannya terpasang.
+**Image per host.** Tiap image punya direktori sendiri (`images/linux-x64/`, `images/debian-arm64/`, dan seterusnya; `linux-*` adalah Ubuntu). Admin memilih image untuk tiap host di konsol (`hosts.images`; host baru mulai tanpa image). Tiap 15 detik agent melapor lewat `POST /agent/v1/images` dan menerima daftar pilihan itu (`internal/agent/imagekeeper.go`): yang dipilih diunduh, yang dilepas diberi berkas `.remove-at` dan dihapus satu jam kemudian. Memilihnya lagi menghapus berkas itu. Label menentukan image job (`labels.image`), dan claim hanya memberi job ke host yang dipilih untuk image itu **dan** sudah melaporkannya terpasang.
 
-| Host | `linux-x64` | `linux-arm64` |
+| Host | `linux-x64`, `debian-x64` | `linux-arm64`, `debian-arm64` |
 |---|---|---|
 | x86_64 | langsung (KVM) | emulasi |
 | aarch64 | tidak bisa | langsung (KVM) |
@@ -378,7 +377,7 @@ Semua kerja terjadi di dalam `docker build` (BuildKit), jadi tidak ada container
 Loop di controller, tiap 30 detik (`internal/reconcile`). Tiap langkah independen; kegagalan satu langkah dicatat dan yang lain tetap jalan:
 
 - `expire_leases`: request `claimed` dengan lease habis kembali `pending` (atau `expired` setelah 3 percobaan); VM `provisioning`-nya `failed`.
-- `unhealthy_hosts`: host `active` tanpa heartbeat > 2 menit menjadi `unhealthy`; VM aktifnya `failed`, request yang baru di-claim host itu kembali `pending`.
+- `unhealthy_hosts`: host `active` tanpa heartbeat > 90 detik menjadi `unhealthy`; VM aktifnya `failed`, request yang baru di-claim host itu kembali `pending`.
 - `stop_stale_vms`: VM `booting` > 5 menit, VM `ready` melewati idle timeout (10 menit, tidak ada job diambil), dan VM `running` melewati `timeout_minutes` request menjadi `stopping`. Agent mengeksekusinya lewat heartbeat.
 - `requeue_orphaned`: request `fulfilled` yang job-nya masih `queued` di GitHub tetapi tidak punya VM aktif (VM gagal/idle/host mati) kembali `pending`, maksimal 3 percobaan.
 - `housekeeping`: request `pending` > 24 jam menjadi `expired`, job `queued`/`running` tanpa kabar > 3 hari menjadi `orphaned`, delivery webhook > 7 hari dihapus.
@@ -392,16 +391,16 @@ Di sisi host, agent saat start membersihkan sisa sumber daya `sr-*` (proses, net
 ```
 sky-runner/
 ├── cmd/
-│   ├── sky-runner/        # controller + CLI (serve, migrate, healthcheck, status, jobs, hosts [drain|undrain|revoke], tenants, doctor, logs, host join-token)
-│   ├── sky-agent/         # host agent (register, run); hanya build Linux
+│   ├── sky-runner/        # controller + CLI (serve, migrate, healthcheck, status, jobs, hosts [drain|undrain|revoke], tenants, users, doctor, logs, host join-token)
+│   ├── sky-agent/         # host agent dan perintah kelolanya (status, logs, disk, upgrade, …); hanya build Linux
 │   ├── sky-sbx/           # SSH dan penerusan port ke sandbox, untuk komputer pengguna (Windows, macOS, Linux)
 │   └── sky-guest/         # init di dalam guest (statis)
 ├── internal/
-│   ├── config/            # env + secret file controller
+│   ├── config/            # env controller
 │   ├── db/                # pgx, migrasi tersemat (embed) di db/migrations/
 │   ├── github/            # JWT App, installation token, JIT, hapus runner, workflow run
 │   ├── webhook/           # HMAC, idempotency, parsing workflow_job
-│   ├── labels/            # config/labels.yaml, reload SIGHUP
+│   ├── labels/            # validasi label dan daftar awal dari config/labels.yaml
 │   ├── store/             # semua query Postgres: webhook, kuota, claim/penempatan, laporan VM, reconciler, baca admin
 │   ├── reconcile/         # loop perbaikan state (§12)
 │   ├── agentapi/          # API controller <-> agent, unduhan agent, skrip pemasang
@@ -409,6 +408,9 @@ sky-runner/
 │   ├── relay/             # WebSocket controller <-> agent untuk sesi sandbox
 │   ├── vm/                # Firecracker + jailer, netns/tap, nftables, cgroup (agent)
 │   ├── httpx/             # rate limit per IP, proxy tepercaya
+│   ├── images/            # katalog image VM dan berkas rilisnya
+│   ├── hoststats/         # bentuk data statistik host (agent -> controller)
+│   ├── mailer/            # email undangan (SMTP)
 │   ├── update/            # cek rilis terbaru untuk konsol
 │   ├── ghconf/            # kredensial GitHub App di database (terenkripsi)
 │   ├── secretbox/         # AES-256-GCM untuk nilai rahasia di Postgres
@@ -423,6 +425,8 @@ sky-runner/
 │   ├── preflight.sh
 │   ├── install-agent.sh      # juga disajikan controller di /install/agent.sh (go:embed, install.go)
 │   ├── install-controller.sh
+│   ├── sky-sbx.sh, sky-sbx.ps1, package-sky-sbx.sh   # pemasang dan paket sky-sbx
+│   ├── check-versions.sh     # CI: agent/image berubah = VERSION harus naik
 │   ├── check-host-clean.sh
 │   └── verify-isolation.sh
 ├── ui/                    # dashboard (Svelte 5 + Vite, dibangun dengan Bun; hasil build ke internal/web/dist; bahasa di src/locales, halaman dokumentasi di src/docs, panduan docs/translating.md)
@@ -432,7 +436,7 @@ sky-runner/
 ├── docker-compose.yml       # controller (image GHCR, berisi UI) + Postgres + Redis + monitoring opsional; tanpa path host, tanpa Caddy/image-builder
 ├── Dockerfile               # image controller (berisi juga sky-agent)
 ├── .env.example             # hanya SKY_PUBLIC_URL + POSTGRES_PASSWORD yang wajib
-├── README.md, CONTRIBUTING.md, SECURITY.md, LICENSE
+├── README.md, README.id.md, CONTRIBUTING.md, SECURITY.md, LICENSE
 └── go.mod
 ```
 

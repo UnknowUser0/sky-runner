@@ -30,14 +30,14 @@ Termasuk cakupan:
 Di luar cakupan (lihat [docs/limitations.md](docs/limitations.md) dan [docs/security-model.md](docs/security-model.md)):
 
 - kerentanan di Firecracker, kernel Linux, Docker, atau GitHub runner itu sendiri: laporkan ke proyek masing-masing (kabari kami bila berdampak ke konfigurasi sky-runner);
-- serangan yang butuh root di host atau akses ke folder secret (`/etc/sky-runner/secrets`);
+- serangan yang butuh root di host atau akses ke `.env` control plane;
 - job yang memakai egress internet publik sesuai desain (mis. mining); batasnya kuota dan timeout;
 - risiko yang sudah didokumentasikan, mis. JIT runner bisa mengambil job lain yang cocok di tenant yang sama;
 - deployment yang mematikan pengaman (mis. `allow_fork_jobs=true`, egress allowlist ke jaringan privat).
 
 ## Versi yang didukung
 
-Sebelum rilis 1.0, hanya versi terbaru di branch `main` yang menerima perbaikan keamanan.
+Sebelum rilis 1.0, hanya [rilis terbaru](https://github.com/UnknowUser0/sky-runner/releases/latest) yang menerima perbaikan keamanan.
 
 ## Untuk operator
 

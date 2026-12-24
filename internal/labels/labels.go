@@ -159,7 +159,7 @@ func (s *Set) Match(jobLabels []string) Decision {
 	return d
 }
 
-// Holder memegang Set yang bisa diganti saat SIGHUP tanpa lock di jalur baca.
+// Holder memegang Set yang bisa diganti tanpa lock di jalur baca.
 type Holder struct{ p atomic.Pointer[Set] }
 
 func NewHolder(s *Set) *Holder { h := &Holder{}; h.p.Store(s); return h }

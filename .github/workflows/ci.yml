@@ -13,6 +13,8 @@
 #   mengubah isinya tanpa menaikkan versi ditolak (scripts/check-versions.sh). Base image
 #   hanya dibangun bila rilis untuk versinya belum ada; selain itu rilis lama dipakai lagi.
 #
+# - Push ke main yang mengubah site/: hanya situs proyek yang dipasang ke GitHub Pages.
+#
 # Hasil rilis:
 #   - image controller (berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
 #   - rilis v*: sky-agent, sky-agent-arm64, sky-sbx (juga sebagai repo apt), SHA256SUMS
@@ -30,6 +32,8 @@ on:
   pull_request:
     branches: [main]
   push:
+    branches: [main]
+    paths: ["site/**"] # tidak berlaku untuk tag: tag v* selalu jalan
     tags: ["v*"]
   workflow_dispatch:
 
@@ -64,6 +68,8 @@ jobs:
             n=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename | select(startswith("ui/") or (test("^(docs/|LICENSE)|[.]md$") | not))' | wc -l)
             [ "$n" = 0 ] && code=false
           fi
+          # Isinya sudah lulus di PR; push ke main hanya memasang situs.
+          if [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "push refs/heads/main" ]; then code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   go:
@@ -157,6 +163,31 @@ jobs:
         run: |
           echo "$RESULTS"
           case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
+
+  # --- Situs proyek (GitHub Pages) --------------------------------------------
+  # Butuh Settings > Pages > Source: GitHub Actions. Pasang ulang: jalankan workflow ini di main.
+  site:
+    needs: ci-ok
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: site
+          persist-credentials: false
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # --- Rilis (hanya tag v*, setelah ci-ok) ------------------------------------
   controller:

@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/UnknowUser0/sky-runner/internal/agent"
 	"github.com/UnknowUser0/sky-runner/internal/hoststats"
 	"github.com/UnknowUser0/sky-runner/internal/vm"
 )
@@ -25,8 +24,6 @@ const maxDisks = 12
 // minDiskGiB: filesystem yang lebih kecil (mis. /boot) tidak ditawarkan.
 const minDiskGiB = 10
 
-var mirror = &agent.DiskMirror{Main: filepath.Join(stateDir(), "images")}
-
 func mounts() []vm.Mount {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -34,8 +31,6 @@ func mounts() []vm.Mount {
 	}
 	return vm.ParseMounts(string(b), stateDir())
 }
-
-func imagesOn(disk string) string { return filepath.Join(vm.StateDirOn(stateDir(), disk), "images") }
 
 // hostDisks: disk utama lebih dulu, lalu disk lain yang ter-mount.
 func hostDisks() []hoststats.Disk {
@@ -57,33 +52,10 @@ func hostDisks() []hoststats.Disk {
 		}
 		// Disk VM dibaca sesudah statfs: VM yang baru terhapus di antaranya tidak terhitung dua kali.
 		d.VMGiB = max(0, int((free+scratchBytes(vm.StateDirOn(stateDir(), m.Path)))>>30)-envInt("SKY_RESERVED_DISK_GIB", 5))
-		switch {
-		case m.Path == "":
-			d.Ready = true
-		case d.Problem == "":
-			d.Ready = mirror.Ready(imagesOn(m.Path))
-			if e := mirror.Err(imagesOn(m.Path)); e != "" {
-				d.Problem = "Menyalin image gagal: " + e
-			}
-		}
+		d.Ready = m.Path == "" || d.Problem == ""
 		out = append(out, d)
 	}
 	return out
-}
-
-// prepareDisks menyalin image ke disk yang dipilih admin, dan menghapusnya dari yang tidak.
-func prepareDisks(selected []string) (dirs, want []string) {
-	for _, m := range mounts() {
-		if m.Path != "" && m.Problem == "" {
-			dirs = append(dirs, imagesOn(m.Path))
-		}
-	}
-	for _, p := range selected {
-		if p != "" {
-			want = append(want, imagesOn(p))
-		}
-	}
-	return dirs, want
 }
 
 func disk(args []string) error {
@@ -100,14 +72,12 @@ func diskList() error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "DISK\tMOUNT\tUKURAN\tKOSONG\tUNTUK VM\tKEADAAN")
 	for _, d := range hostDisks() {
-		state := "belum dipakai VM"
+		state := "bisa dipakai VM"
 		switch {
 		case d.Path == "":
 			state = "disk utama"
 		case d.Problem != "":
 			state = d.Problem
-		case d.Ready:
-			state = "siap"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%d GiB\t%d GiB\t%d GiB\t%s\n", d.Device, d.Mount, d.SizeGiB, d.FreeGiB, d.VMGiB, state)
 	}

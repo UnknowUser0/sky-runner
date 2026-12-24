@@ -2,6 +2,7 @@
 
 - Status: diterima
 - Tanggal: 2026-12-21
+- Berubah sejak itu: label runner diatur di konsol tanpa membangun image, dan rilis baru dicek tiap menit (tiap lima menit tanpa instalasi GitHub App).
 
 ## Konteks
 

@@ -8,13 +8,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PoolCapacity adalah gabungan semua host yang sedang menerima job. Tidak memuat jumlah atau nama
-// host karena halamannya publik, tanpa login.
+// PoolCapacity adalah gabungan semua host yang sedang menerima job. Halamannya publik, tanpa login: jumlah,
+// keadaan, dan beban tiap host boleh terlihat, tetapi nama dan id-nya tidak.
 type PoolCapacity struct {
 	Total   hoststats.Res `json:"total"`
 	Used    hoststats.Res `json:"used"`
 	Running int           `json:"running"` // VM hidup
 	Queued  int           `json:"queued"`  // permintaan yang menunggu tempat
+	Servers []PublicHost  `json:"servers"` // menurut urutan pendaftaran
+}
+
+type PublicHost struct {
+	Status        string `json:"status"` // running, idle, down
+	VMs           int    `json:"vms"`
+	VCPU          int    `json:"vcpu"`
+	UsedVCPU      int    `json:"used_vcpu"`
+	MemoryMiB     int    `json:"memory_mib"`
+	UsedMemoryMiB int    `json:"used_memory_mib"`
 }
 
 func (s *Store) Capacity(ctx context.Context) (*PoolCapacity, error) {
@@ -28,6 +38,19 @@ func (s *Store) Capacity(ctx context.Context) (*PoolCapacity, error) {
 		  (SELECT coalesce(sum(disk_gib), 0)::int FROM v), (SELECT count(*)::int FROM v WHERE status <> 'sleeping'),
 		  (SELECT count(*)::int FROM vm_requests WHERE status = 'pending')`).
 		Scan(&c.Total.VCPU, &c.Total.MemoryMiB, &c.Total.DiskGiB, &c.Used.VCPU, &c.Used.MemoryMiB, &c.Used.DiskGiB, &c.Running, &c.Queued)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT CASE WHEN `+hostStatusSQL("h.")+` = 'unhealthy' THEN 'down' WHEN v.n > 0 THEN 'running' ELSE 'idle' END,
+		  v.n, h.vcpu_total, v.vcpu, h.memory_mib_total, v.mem
+		FROM hosts h, LATERAL (SELECT count(*) FILTER (WHERE m.status <> 'sleeping')::int AS n, coalesce(sum(m.vcpu), 0)::int AS vcpu,
+		  coalesce(sum(m.memory_mib), 0)::int AS mem FROM machines m WHERE m.host_id = h.id AND m.status NOT IN ('destroyed', 'failed')) v
+		WHERE h.status <> 'revoked' ORDER BY h.created_at, h.id`)
+	if err != nil {
+		return nil, err
+	}
+	c.Servers, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PublicHost])
 	return &c, err
 }
 

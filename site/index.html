@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sky-runner: a clean machine for every GitHub Actions job</title>
+<meta name="description" content="Self-hosted GitHub Actions runners in Firecracker microVMs. Each job gets a new VM, and the VM is deleted when the job ends.">
+<link rel="canonical" href="https://unknowuser0.github.io/sky-runner/">
+<link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/">
+<link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="sky-runner: a clean machine for every GitHub Actions job">
+<meta property="og:description" content="Self-hosted GitHub Actions runners in Firecracker microVMs. Each job gets a new VM, and the VM is deleted when the job ends.">
+<meta property="og:url" content="https://unknowuser0.github.io/sky-runner/">
+<meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="./img/favicon.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="ground">
+<header>
+<a class="brand" href="./"><span class="mark"></span>sky-runner</a>
+<nav aria-label="Main">
+<a href="./how-it-works/">How it works</a>
+<a href="https://github.com/UnknowUser0/sky-runner#documentation">Docs</a>
+<a href="./support/">Support</a>
+<a href="https://github.com/UnknowUser0/sky-runner">GitHub</a>
+</nav>
+<a class="lang" href="./id/" hreflang="id" lang="id">Bahasa Indonesia</a>
+</header>
+<div class="lead">
+<h1>A clean machine for every GitHub Actions job</h1>
+<div class="sub">
+<p>Self-hosted runners in Firecracker microVMs. Each job gets a new VM, and the VM is deleted when the job ends.</p>
+<div class="acts"><a class="btn main" href="https://github.com/UnknowUser0/sky-runner#quickstart">Install</a><a class="btn" href="https://runner.skyxserver.com">See it running</a></div>
+</div>
+</div>
+</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="k" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="62" fill="#ffc61a"/><rect x="2" y="54" width="60" height="10" fill="#d29e00"/><rect x="24" y="17" width="9" height="16" fill="#17150f"/><rect x="45" y="17" width="9" height="16" fill="#17150f"/><path d="M33 41h12" stroke="#17150f" stroke-width="4"/></symbol></svg>
+<div class="yard">
+<div class="lot" aria-hidden="true">
+<span style="--s:104px;--t:11s;--d:-3s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:8s;--d:-6.6s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:148px;--t:17s;--d:-9s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:9s;--d:-1.2s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:104px;--t:13s;--d:-7s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:148px;--t:19s;--d:-3.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:72px;--t:7s;--d:-4.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+<span style="--s:104px;--t:12s;--d:-10.4s"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#k"/></svg></span>
+</div>
+<div class="cap"><p>Each block is one VM. It appears for one job, then it is deleted.</p><label><input type="checkbox"> Pause the animation</label></div>
+</div>
+<main id="main">
+<section>
+<h2>One line changes in your workflow</h2>
+<div>
+<pre><code> jobs:
+   build:
+<del>-    runs-on: ubuntu-latest</del>
+<ins>+    runs-on: sky-runner-medium</ins></code></pre><p>You pick the VM size with the label. Small, medium, and large come ready, and the operator can add more.</p><p class="soft">“See it running” opens the maintainer’s own installation. An empty board means that no job is running at that moment.</p>
+</div>
+</section>
+<section>
+<h2>Why</h2>
+<div>
+<p>A regular self-hosted runner stays on between jobs. Files, containers, and credentials from one job can still be there when the next one starts. sky-runner gives each job a VM of its own and removes it afterwards, so the next job starts from the same clean image.</p>
+</div>
+</section>
+<section>
+<h2>Who it is for</h2>
+<div>
+<div class="two"><div><h3>You have a Linux machine with KVM</h3><p>Run the control plane, connect one GitHub App, and add as many machines as you like. One command per machine.</p></div><div><h3>Someone runs it for you</h3><p>Install their GitHub App on your account, choose the repositories, and write <code>runs-on</code>. You don’t manage a server.</p></div></div>
+</div>
+</section>
+<section>
+<h2>What it does not do</h2>
+<div>
+<ul>
+<li>macOS and Windows runners</li>
+<li>GPU jobs</li>
+<li>GitLab, Gitea, or CI systems other than GitHub Actions</li>
+<li>A drop-in copy of <code>ubuntu-latest</code>. The image is small, so install languages with actions such as <code>setup-node</code>.</li>
+</ul>
+</div>
+</section>
+<section>
+<h2>Status</h2>
+<div>
+<p>sky-runner is an early-stage open-source project with one maintainer. Its own CI has run on it since 21 December 2026.</p><p>The formal end-to-end test has not been recorded yet, and the ARM64 images have never run on ARM hardware. Read the <a href="https://github.com/UnknowUser0/sky-runner/blob/main/docs/limitations.md">full list of limitations</a> (in Indonesian) before you rely on it.</p>
+</div>
+</section>
+</main>
+<footer>
+<p>© 2026 sky-runner contributors. Free software under the Apache-2.0 license.</p>
+<nav aria-label="Project links">
+<a href="https://github.com/UnknowUser0/sky-runner/releases">Releases</a>
+<a href="https://github.com/UnknowUser0/sky-runner/blob/main/SECURITY.md">Security</a>
+<a href="https://github.com/sponsors/UnknowUser0">Donate</a>
+</nav>
+</footer>
+</body>
+</html>
