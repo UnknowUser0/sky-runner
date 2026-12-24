@@ -76,7 +76,8 @@ type Admin interface {
 	SandboxSettings(ctx context.Context) (store.SandboxSettings, error)
 	SetSandboxSettings(ctx context.Context, c store.SandboxSettings) error
 	SandboxesPage(ctx context.Context, f store.Query) (*store.SandboxPage, error)
-	CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*store.Sandbox, error)
+	SandboxOSes(ctx context.Context) ([]store.SandboxOS, error)
+	CreateSandbox(ctx context.Context, userID int64, name, os, size string, hours int) (*store.Sandbox, error)
 	UserSandboxes(ctx context.Context, userID int64) ([]store.Sandbox, error)
 	UserSandbox(ctx context.Context, userID int64, id string) (*store.Sandbox, error)
 	WakeSandbox(ctx context.Context, userID int64, id string) error

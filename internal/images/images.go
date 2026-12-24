@@ -5,22 +5,31 @@ package images
 import "time"
 
 const (
-	LinuxX64   = "linux-x64"
-	LinuxARM64 = "linux-arm64"
+	// linux-*: Ubuntu. Namanya dari sebelum ada distro lain, dan dipakai label, host, serta agent lama.
+	LinuxX64    = "linux-x64"
+	LinuxARM64  = "linux-arm64"
+	DebianX64   = "debian-x64"
+	DebianARM64 = "debian-arm64"
 	// Default: image label dan host dari sebelum image bisa dipilih.
 	Default = LinuxX64
 )
 
 // All: urutan tampil di konsol. Menambah image = satu baris di sini, di Files, dan
 // di IMAGES pada ui/src/lib/format.js.
-var All = []string{LinuxX64, LinuxARM64}
+var All = []string{LinuxX64, LinuxARM64, DebianX64, DebianARM64}
+
+// OS adalah pilihan OS sandbox. ID image-nya Prefix + "-" + arsitektur host.
+type OS struct{ ID, Prefix string }
+
+// OSes: yang pertama adalah bawaan.
+var OSes = []OS{{"ubuntu", "linux"}, {"debian", "debian"}}
 
 // Arch adalah arsitektur guest (GOARCH), "" bila image tidak dikenal.
 func Arch(id string) string {
 	switch id {
-	case LinuxX64:
+	case LinuxX64, DebianX64:
 		return "amd64"
-	case LinuxARM64:
+	case LinuxARM64, DebianARM64:
 		return "arm64"
 	}
 	return ""
@@ -48,6 +57,12 @@ func Files(hostArch, id string) []File {
 		return []File{{"vmlinux-arm64", "vmlinux"}, {"rootfs-arm64.ext4.gz", "rootfs.ext4"}, {"software-list-arm64.txt", "software-list.txt"}}
 	case "amd64/" + LinuxARM64:
 		return []File{{"vmlinux", "vmlinux"}, {"emulator-arm64.ext4.gz", "rootfs.ext4"}, {"rootfs-arm64.ext4.gz", "guest.ext4"}, {"software-list-arm64.txt", "software-list.txt"}}
+	case "amd64/" + DebianX64:
+		return []File{{"vmlinux", "vmlinux"}, {"rootfs-debian.ext4.gz", "rootfs.ext4"}, {"software-list-debian.txt", "software-list.txt"}}
+	case "arm64/" + DebianARM64:
+		return []File{{"vmlinux-arm64", "vmlinux"}, {"rootfs-debian-arm64.ext4.gz", "rootfs.ext4"}, {"software-list-debian-arm64.txt", "software-list.txt"}}
+	case "amd64/" + DebianARM64:
+		return []File{{"vmlinux", "vmlinux"}, {"emulator-arm64.ext4.gz", "rootfs.ext4"}, {"rootfs-debian-arm64.ext4.gz", "guest.ext4"}, {"software-list-debian-arm64.txt", "software-list.txt"}}
 	}
 	return nil
 }

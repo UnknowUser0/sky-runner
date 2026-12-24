@@ -12,7 +12,7 @@ import (
 
 func TestHostDisks(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	id := e.scalar(`SELECT id FROM hosts`)
 	host := func() store.HostRow {
 		t.Helper()
@@ -37,7 +37,7 @@ func TestHostDisks(t *testing.T) {
 	wanted := func() []string {
 		t.Helper()
 		var out struct{ Disks []string }
-		e.call("POST", "/agent/v1/images", e.token, map[string]any{"images": []map[string]any{{"id": "linux-x64", "version": "image-v0.7.0"}}}, 200, &out)
+		e.call("POST", "/agent/v1/images", e.token, map[string]any{"images": []map[string]any{{"id": "linux-x64", "version": "image-v0.8.0"}}}, 200, &out)
 		return out.Disks
 	}
 	diskOf := func(b *store.Sandbox) string { return e.scalar(`SELECT disk FROM sandboxes WHERE id = $1`, b.ID) }
@@ -70,21 +70,21 @@ func TestHostDisks(t *testing.T) {
 	if h := host(); h.DiskGiB != 60 || !slices.Equal(wanted(), []string{"", "/mnt/b"}) {
 		t.Fatalf("terpilih: %d %v", h.DiskGiB, wanted())
 	}
-	a, err := e.st.CreateSandbox(ctx, u, "a", "medium", 1) // 20 GiB
+	a, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 1) // 20 GiB
 	if err != nil || diskOf(a) != "" {
 		t.Fatalf("disk yang belum siap terpakai: %v", err)
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "b", "medium", 1); !errors.Is(err, store.ErrSandboxBusy) {
+	if _, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", "medium", 1); !errors.Is(err, store.ErrSandboxBusy) {
 		t.Fatalf("disk utama sisa 10 GiB: %v", err)
 	}
 	beat(disk("", 30, true), disk("/mnt/b", 30, true))
-	b, err := e.st.CreateSandbox(ctx, u, "b", "medium", 1)
+	b, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", "medium", 1)
 	if err != nil || diskOf(b) != "/mnt/b" {
 		t.Fatalf("disk kedua: %v", err)
 	}
 
 	// Sisa 10 + 10 GiB: jumlahnya 20, tetapi tidak ada satu disk pun yang memuat 20 GiB.
-	if _, err := e.st.CreateSandbox(ctx, u, "c", "medium", 1); !errors.Is(err, store.ErrSandboxBusy) {
+	if _, err := e.st.CreateSandbox(ctx, u, "c", "ubuntu", "medium", 1); !errors.Is(err, store.ErrSandboxBusy) {
 		t.Fatalf("satu disk kelebihan muatan: %v", err)
 	}
 	e.hook("", "queued", 7001, 1, true, "")
@@ -115,7 +115,7 @@ func TestHostDisks(t *testing.T) {
 
 func TestSandboxSizes(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.sql(`INSERT INTO settings (key, value) VALUES ('sandbox', '{"vcpu":8,"memory_mib":65536,"disk_gib":400,"per_user":5,"max_hours":6}')`)
 	c, err := e.st.SandboxSettings(ctx) // disimpan sebelum ukuran dan durasi bisa diatur
 	if err != nil || len(c.Sizes) != 3 || !slices.Equal(c.HoursFor(false), []int{1, 4, 12, 24}) || c.SleepDays != 7 {
@@ -137,20 +137,20 @@ func TestSandboxSizes(t *testing.T) {
 	if got, _ := e.st.SandboxSettings(ctx); !slices.Equal(got.HoursFor(false), []int{2, 3}) || !slices.Equal(got.HoursFor(true), []int{2, 3, 9}) || len(got.SizesFor(false)) != 2 || len(got.SizesFor(true)) != 3 {
 		t.Fatalf("%+v", got)
 	}
-	if b, err := e.st.CreateSandbox(ctx, u, "a", "small", 2); err != nil || b.VCPU != 3 || b.MemoryMiB != 1536 || b.DiskGiB != 15 {
+	if b, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "small", 2); err != nil || b.VCPU != 3 || b.MemoryMiB != 1536 || b.DiskGiB != 15 {
 		t.Fatalf("%+v %v", b, err)
 	}
 	for _, gone := range []string{"large", "Uji beban"} { // dihapus, nonaktif
-		if _, err := e.st.CreateSandbox(ctx, u, "b", gone, 2); !errors.Is(err, store.ErrSandboxSize) {
+		if _, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", gone, 2); !errors.Is(err, store.ErrSandboxSize) {
 			t.Fatalf("%s: %v", gone, err)
 		}
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "b", "small", 9); !errors.Is(err, store.ErrSandboxHours) {
+	if _, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", "small", 9); !errors.Is(err, store.ErrSandboxHours) {
 		t.Fatal(err)
 	}
 	// Admin memakai ukuran nonaktif, dan boleh tidak pernah tidur.
 	e.sql(`UPDATE users SET role = 'admin' WHERE id = $1`, u)
-	b, err := e.st.CreateSandbox(ctx, u, "abadi", "Uji beban", store.SandboxForever)
+	b, err := e.st.CreateSandbox(ctx, u, "abadi", "ubuntu", "Uji beban", store.SandboxForever)
 	if err != nil || b.Hours != nil {
 		t.Fatalf("%+v %v", b, err)
 	}

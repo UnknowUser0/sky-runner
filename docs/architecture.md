@@ -48,7 +48,7 @@ flowchart LR
 | PostgreSQL | Compose | State tenant, job, host, VM, delivery webhook, event audit; antrean `SKIP LOCKED` |
 | Redis | Compose, opsional | Cache jawaban API konsol selama beberapa detik (lihat *Daftar dan cache konsol*). Tidak menyimpan state: boleh hilang, mati, atau tidak dipasang |
 | host agent | **systemd di host** (lihat ADR-0003) | Lifecycle microVM lewat jailer, netns + tap + nftables, disk scratch per job, timeout, heartbeat, pembersihan sisa |
-| guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 24.04 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
+| guest image | Artefak di `/var/lib/sky-runner/images` | Kernel + rootfs Ubuntu 26.04 atau Debian 13 berisi `actions/runner`, Docker Engine, tools umum, init `sky-guest` |
 | base image | `image/Dockerfile`, dibangun **CI rilis** (bukan service Compose) | Membangun kernel + rootfs lewat multi-stage Docker build, tanpa Docker socket. Hasilnya aset GitHub Release yang diunduh langsung oleh setiap host agent, sekali per versi. Tidak ada image-builder di `docker-compose.yml` |
 | CLI `sky-runner` | Binary yang sama dengan controller (subcommand), dijalankan dengan `docker compose exec controller` | `status`, `jobs`, `hosts [revoke]`, `tenants [set]`, `doctor`, `logs <job>`, `host join-token`. Membaca Postgres langsung; tidak ada API admin di jaringan |
 | Prometheus + Grafana | Compose profile `monitoring` | Opsional |
@@ -321,7 +321,7 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 ### 10.4 Guest
 
 - **Kernel**: Linux 6.1 LTS (guest kernel yang divalidasi Firecracker), dibangun dari sumber dengan config guest CI Firecracker pada tag yang sama dengan binary host, ditambah fragment `image/kernel/sky-runner.config` untuk Docker (nft masquerade, xt compat, cgroup).
-- **Rootfs**: Ubuntu 24.04 (tag bertanggal), paket dari `image/packages.txt` (termasuk `docker.io`, `docker-buildx`, `docker-compose-v2`), `actions/runner` versi dipin + checksum, user `runner` (uid 1001, grup docker, sudo tanpa password). `/etc/sky-runner/software-list.txt` dibuat saat build.
+- **Rootfs**: Ubuntu 26.04 (`linux-*`) dan Debian 13 (`debian-*`), masing-masing dari tag bertanggal, dengan paket dari `image/packages.txt` (termasuk `docker.io` dan `docker-buildx`) ditambah Compose, yang nama paketnya berbeda per distro. Kernelnya sama, `actions/runner` versi dipin + checksum, user `runner` (uid 1001, grup docker, sudo tanpa password). `/etc/sky-runner/software-list.txt` dibuat saat build.
 - **Init `sky-guest`** (`cmd/sky-guest`, Go statis, PID 1):
   1. Tahap 1: mount scratch `/dev/vdb`, mount ulang rootfs `/dev/vda` read-only sebagai lower, overlayfs ke `/newroot`, bind `/scratch/docker` ke `/var/lib/docker` (overlay2 tidak bisa di atas overlayfs), `pivot_root`.
   2. Tahap 2: mount sistem, `lo` up, `resolv.conf` dari `/proc/net/pnp` (DNS boot arg), jalankan `dockerd`, ambil JIT config lewat vsock port 7000, jalankan `run.sh --jitconfig` sebagai user `runner` dengan `ACTIONS_RUNNER_HOOK_JOB_STARTED`.
@@ -338,7 +338,8 @@ VM milik pengguna, bukan job. Datanya di tabel `sandboxes` (migrasi 0015); view 
 - **Ukuran dan durasi**: disimpan bersama jatah di setelan `sandbox`; ukuran yang tidak pernah diubah memakai bawaan di `internal/store/sandbox.go`. Pilihan nonaktif dan sandbox yang tidak pernah tidur (`idle_minutes` NULL) hanya untuk admin; perannya dibaca dari database saat sandbox dibuat.
 - **Tidur** (migrasi 0018): `active_at` diperbarui selama ada terminal atau SSH. Setelah `idle_minutes`, controller menandai `suspending` dan heartbeat menyuruh agent menidurkannya. Guest menghentikan programnya dan menulis semuanya ke disk (`halt` di port 7002), lalu VM, jaringan, dan slotnya dilepas; `scratch.ext4` dan hard link base image-nya tetap di chroot. Status `sleeping` dihitung 0 vCPU dan 0 RAM di view `machines`.
 - **Bangun**: konsol atau `sky-sbx` mengisi `wake_requested_at` dan memperbaruinya selama pengguna menunggu. Claim host yang sama menyalakannya bila host dan jatah cukup, mendahului job. Yang gagal kembali tidur dengan sebabnya. Agent melaporkan disk yang tersimpan di heartbeat (`asleep`), jadi host yang mati tidak menghilangkan sandbox.
-- **Syarat host**: agent v0.8.0 dan base image v0.7.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
+- **OS** (`internal/images`, `OSes`): dipilih saat membuat sandbox dan tidak bisa diganti. Hanya host yang punya image OS itu yang dipakai.
+- **Syarat host**: agent v0.8.0 (Debian: v0.9.0) dan base image v0.8.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
 - **Jalur**: agent membuka WebSocket perintah ke `/agent/v1/control`. Saat pengguna membuka terminal, controller meminta agent membuka satu WebSocket lagi (`/agent/v1/sessions/{id}`) dan menyambungkannya ke port vsock di VM: 7001 terminal, 7002 kendali, 7022 SSH (`internal/relay`). Host tetap tanpa port masuk.
 - **Di dalam VM**: boot arg `sky.sandbox=1` membuat `sky-guest` menjalankan shell yang bertahan antar-koneksi, `sshd` lewat vsock, dan `cloudflared` untuk tiap port yang dibagikan, alih-alih runner.
 - **Batas**: 16 sesi dan 100 Mbit/s per sandbox di relay, 3 port HTTP. Dihapus setelah tidur `sleep_days` (bawaan 7 hari).
@@ -356,7 +357,7 @@ docker buildx build -f image/Dockerfile --target artifacts --platform linux/amd6
 |---|---|
 | `guest-init` | build `sky-guest` statis |
 | `kernel` | unduh Linux 6.1.y + checksum, config Firecracker + fragment, `make vmlinux` (x64) atau `Image` (ARM, kompilasi silang) |
-| `rootfs` | Ubuntu 24.04 + paket + runner + `sky-guest` + hook + software-list |
+| `rootfs` | Ubuntu 26.04 (`OS=ubuntu`) atau Debian 13 (`OS=debian`) + paket + runner + `sky-guest` + hook + software-list |
 | `ext4` | `mkfs.ext4 -d` (tanpa mount, tanpa privileged), `e2fsck`, `resize2fs -M`, mode 0444 |
 | `emulator` | hanya untuk ARM: rootfs x64 kecil berisi QEMU, kernel ARM, dan `sky-guest` |
 | `artifacts` | `scratch` berisi `vmlinux`, `rootfs.ext4`, `software-list.txt` untuk diekspor |

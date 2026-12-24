@@ -25,8 +25,10 @@ export const time = (t) => (t ? date(t, { timeStyle: 'medium' }) : '-')
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '')
 export const size = (x) => `${x.vcpu} vCPU, ${gibs(x.memory_mib)} RAM, ${x.disk_gib} GiB disk`
 // Nama image VM; id-nya sama dengan internal/images.
-export const IMAGES = { 'linux-x64': 'Linux x64', 'linux-arm64': 'Linux ARM64' }
+export const IMAGES = { 'linux-x64': 'Ubuntu x64', 'linux-arm64': 'Ubuntu ARM64', 'debian-x64': 'Debian x64', 'debian-arm64': 'Debian ARM64' }
 export const imageName = (id) => IMAGES[id] ?? id
+// Pilihan OS sandbox beserta versinya di image/Dockerfile.
+export const OSES = { ubuntu: 'Ubuntu 26.04', debian: 'Debian 13' }
 // Agent punya versi sendiri; `want` adalah versi yang dibawa control plane.
 export const agentStale = (h, want) => !!want && !!h.agent_version && h.agent_version !== want && h.status !== 'revoked'
 export const gibs = (m) => (m % 1024 ? m + ' MiB' : m / 1024 + ' GiB')

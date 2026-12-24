@@ -19,7 +19,7 @@ ls -l /dev/kvm
 
 1. Buka [Host](/dashboard#/hosts), lalu tekan **Tambah host** dan beri nama.
 2. Salin perintahnya dan jalankan di mesin itu. Perintah hanya bisa dipakai sekali.
-3. Setelah host online, pilih image yang boleh dijalankan. Tanpa image, host tidak menerima job.
+3. Setelah host online, pilih image yang boleh dijalankan. Tanpa image, host tidak menerima job. Image Debian butuh agent v0.9.0.
 
 ## Kapasitas
 
@@ -30,7 +30,7 @@ Host menyisihkan 1 vCPU, 1 GiB RAM, dan 5 GiB di tiap disk untuk sistemnya sendi
 Di halaman host, bagian **Disk**, centang disk yang boleh dipakai VM. Awalnya hanya disk utama. Host butuh agent v0.7.0 atau lebih baru.
 
 - Satu VM berada utuh di satu disk, yaitu yang paling lega. Sisa dua disk tidak digabung: VM 80 GiB butuh satu disk dengan 80 GiB kosong.
-- Image disalin dulu ke disk yang baru dicentang, sekitar 2,2 GB per image. VM masuk ke sana setelah statusnya **Dipakai VM**.
+- Image disalin dulu ke disk yang baru dicentang, sekitar 2,4 GB per image. VM masuk ke sana setelah statusnya **Dipakai VM**.
 - Disk yang dilepas tidak menerima VM baru. VM di sana berjalan sampai selesai.
 - Disk harus ext4, XFS, atau btrfs, dan berukuran sedikitnya 10 GiB.
 

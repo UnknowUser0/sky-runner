@@ -48,8 +48,8 @@ func (e *env) sql(q string, args ...any) {
 
 func TestSandboxQuota(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 1); !errors.Is(err, store.ErrSandboxOff) {
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 1); !errors.Is(err, store.ErrSandboxOff) {
 		t.Fatalf("jatah 0 harus mematikan fitur: %v", err)
 	}
 	e.quota(4, 64, 400, 1)
@@ -57,17 +57,17 @@ func TestSandboxQuota(t *testing.T) {
 		name, size string
 		h          int
 	}{{"A", "medium", 1}, {"a b", "medium", 1}, {"", "medium", 1}, {"a", "medium", 0}, {"a", "medium", store.SandboxForever}} {
-		if _, err := e.st.CreateSandbox(ctx, u, bad.name, bad.size, bad.h); !errors.Is(err, store.ErrInvalidValue) {
+		if _, err := e.st.CreateSandbox(ctx, u, bad.name, "ubuntu", bad.size, bad.h); !errors.Is(err, store.ErrInvalidValue) {
 			t.Fatalf("%+v = %v", bad, err)
 		}
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 5); !errors.Is(err, store.ErrSandboxHours) {
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 5); !errors.Is(err, store.ErrSandboxHours) {
 		t.Fatalf("durasi di luar pilihan: %v", err)
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "medium", 1); err != nil {
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "b", "medium", 1); !errors.Is(err, store.ErrSandboxLimit) {
+	if _, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", "medium", 1); !errors.Is(err, store.ErrSandboxLimit) {
 		t.Fatalf("batas per pengguna: %v", err)
 	}
 	e.sql(`DELETE FROM sandboxes`)
@@ -78,7 +78,7 @@ func TestSandboxQuota(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			_, err := e.st.CreateSandbox(ctx, u, fmt.Sprintf("s%d", i), "medium", 1)
+			_, err := e.st.CreateSandbox(ctx, u, fmt.Sprintf("s%d", i), "ubuntu", "medium", 1)
 			if err == nil {
 				ok.Add(1)
 			} else if !errors.Is(err, store.ErrSandboxQuota) {
@@ -90,7 +90,7 @@ func TestSandboxQuota(t *testing.T) {
 	if ok.Load() != 2 {
 		t.Fatalf("sandbox dibuat = %d, mau 2", ok.Load())
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "s0", "small", 1); err == nil {
+	if _, err := e.st.CreateSandbox(ctx, u, "s0", "ubuntu", "small", 1); err == nil {
 		t.Fatal("jatah penuh harus menolak")
 	}
 }
@@ -98,7 +98,7 @@ func TestSandboxQuota(t *testing.T) {
 // Sandbox dan job berebut host yang sama pada saat yang sama: totalnya tidak pernah melewati host.
 func TestSandboxAndJobsNeverOvercommit(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(32, 64, 500, 100)
 	e.hook("", "queued", 1000, 1, true, "")
 	e.openQuota()
@@ -110,7 +110,7 @@ func TestSandboxAndJobsNeverOvercommit(t *testing.T) {
 	host := e.scalar(`SELECT id FROM hosts`)
 	var wg sync.WaitGroup
 	for i := range 16 {
-		wg.Go(func() { _, _ = e.st.CreateSandbox(ctx, u, fmt.Sprintf("s%d", i), "medium", 1) })
+		wg.Go(func() { _, _ = e.st.CreateSandbox(ctx, u, fmt.Sprintf("s%d", i), "ubuntu", "medium", 1) })
 		wg.Go(func() {
 			_ = e.st.Admit(ctx, int64(i+1))
 			_, _ = e.st.Claim(ctx, host, store.Capacity{VCPU: 99, MemoryMiB: 1 << 20, DiskGiB: 9999})
@@ -128,10 +128,10 @@ func TestSandboxAndJobsNeverOvercommit(t *testing.T) {
 
 func TestSandboxYieldsToQueue(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(8, 64, 400, 5)
 	e.hook("", "queued", 1, 1, true, "")
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "small", 1); !errors.Is(err, store.ErrSandboxBusy) {
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "small", 1); !errors.Is(err, store.ErrSandboxBusy) {
 		t.Fatalf("job yang menunggu harus didahulukan: %v", err)
 	}
 	// Job yang tertahan batas tenant-nya sendiri tidak memblokir sandbox orang lain.
@@ -143,15 +143,15 @@ func TestSandboxYieldsToQueue(t *testing.T) {
 	if e.claim() != nil {
 		t.Fatal("max_parallel tidak dihormati")
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "small", 1); err != nil {
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "small", 1); err != nil {
 		t.Fatalf("job tertahan limit tidak boleh memblokir: %v", err)
 	}
 }
 
 func TestSandboxLifecycle(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
-	other := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
+	other := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(16, 64, 400, 5)
 	report := func(id, status string) {
 		t.Helper()
@@ -160,7 +160,7 @@ func TestSandboxLifecycle(t *testing.T) {
 	status := func(id string) string { return e.scalar(`SELECT status FROM sandboxes WHERE id = $1`, id) }
 	boot := func(name string) *store.Sandbox {
 		t.Helper()
-		b, err := e.st.CreateSandbox(ctx, u, name, "medium", 1)
+		b, err := e.st.CreateSandbox(ctx, u, name, "ubuntu", "medium", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestSandboxLifecycle(t *testing.T) {
 	if s := status(a.ID); s != "running" {
 		t.Fatalf("status = %s", s)
 	}
-	if _, err := e.st.CreateSandbox(ctx, u, "a", "small", 1); !errors.Is(err, store.ErrSandboxName) {
+	if _, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "small", 1); !errors.Is(err, store.ErrSandboxName) {
 		t.Fatalf("nama kembar: %v", err)
 	}
 	if d := e.beat("v0.8.0", a.ID); len(d) != 0 {
@@ -211,7 +211,7 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 
 	// Agent tidak pernah mengambilnya: tempatnya dilepas.
-	c, err := e.st.CreateSandbox(ctx, u, "c", "small", 1)
+	c, err := e.st.CreateSandbox(ctx, u, "c", "ubuntu", "small", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestSandboxLifecycle(t *testing.T) {
 // host yang mati.
 func TestSandboxSleep(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(4, 8, 400, 5)
 	report := func(id, status, reason string, code int) {
 		t.Helper()
@@ -281,7 +281,7 @@ func TestSandboxSleep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, err := e.st.CreateSandbox(ctx, u, "a", "medium", 4)
+	a, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,11 +320,11 @@ func TestSandboxSleep(t *testing.T) {
 	}
 
 	// Jatah penuh: menunggu, lalu bangun begitu ada tempat.
-	b, err := e.st.CreateSandbox(ctx, u, "b", "medium", 1)
+	b, err := e.st.CreateSandbox(ctx, u, "b", "ubuntu", "medium", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := e.st.CreateSandbox(ctx, u, "c", "medium", 1)
+	c, err := e.st.CreateSandbox(ctx, u, "c", "ubuntu", "medium", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,9 +429,9 @@ func TestSandboxSleep(t *testing.T) {
 // Agent lama belum bisa menidurkan: sandbox dari sebelum pembaruan berhenti pada waktunya semula.
 func TestSandboxOldAgent(t *testing.T) {
 	e, ctx := setup(t), context.Background()
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(4, 8, 400, 5)
-	b, err := e.st.CreateSandbox(ctx, u, "a", "medium", 4)
+	b, err := e.st.CreateSandbox(ctx, u, "a", "ubuntu", "medium", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,21 +452,66 @@ func TestSandboxHostSupport(t *testing.T) {
 	for _, c := range []struct {
 		agent, image string
 		ok           bool
-	}{{"v0.7.1", "image-v0.7.0", false}, {"v0.8.0", "image-v0.6.2", false}, {"v0.8.0", "", false}, {"v0.8.0", "image-v0.7.0", true}, {"v0.10.2", "image-v1.0.0", true}, {"dev", "dev", true}} {
+	}{{"v0.7.1", "image-v0.8.0", false}, {"v0.8.0", "image-v0.7.0", false}, {"v0.8.0", "", false}, {"v0.8.0", "image-v0.8.0", true}, {"v0.10.2", "image-v1.0.0", true}, {"dev", "dev", true}} {
 		e := setup(t)
 		u := sandboxHost(t, e, c.agent, c.image)
 		e.quota(8, 64, 400, 5)
-		_, err := e.st.CreateSandbox(context.Background(), u, "a", "small", 1)
+		_, err := e.st.CreateSandbox(context.Background(), u, "a", "ubuntu", "small", 1)
 		if (err == nil) != c.ok || (!c.ok && !errors.Is(err, store.ErrSandboxHost)) {
 			t.Errorf("agent %s image %q: %v", c.agent, c.image, err)
 		}
 	}
+	// OS dipilih per sandbox, dan hanya host yang punya image-nya yang dipakai.
+	func() {
+		e, ctx := setup(t), context.Background()
+		u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
+		e.quota(8, 64, 400, 5)
+		id := e.scalar(`SELECT id FROM hosts`)
+		both := []string{"linux-x64", "debian-x64"}
+		if err := e.st.SetHostImages(ctx, id, both); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("agent v0.8 belum mengenal Debian: %v", err)
+		}
+		ready := func(want bool) {
+			t.Helper()
+			l, err := e.st.SandboxOSes(ctx)
+			if err != nil || len(l) != 2 || l[1] != (store.SandboxOS{ID: "debian", Ready: want}) {
+				t.Fatalf("%+v %v", l, err)
+			}
+		}
+		have := func(ids ...string) {
+			l := []map[string]any{}
+			for _, i := range ids {
+				l = append(l, map[string]any{"id": i, "version": "image-v0.8.0"})
+			}
+			e.call("POST", "/agent/v1/images", e.token, map[string]any{"images": l}, 200, nil)
+		}
+		e.beat("v0.9.0") // laporan image dikosongkan saat agent berganti versi
+		have("linux-x64")
+		if err := e.st.SetHostImages(ctx, id, both); err != nil {
+			t.Fatal(err)
+		}
+		ready(false)
+		if _, err := e.st.CreateSandbox(ctx, u, "a", "debian", "small", 1); !errors.Is(err, store.ErrSandboxHost) {
+			t.Fatal(err)
+		}
+		have(both...)
+		ready(true)
+		if _, err := e.st.CreateSandbox(ctx, u, "a", "windows", "small", 1); !errors.Is(err, store.ErrInvalidValue) {
+			t.Fatal(err)
+		}
+		if b, err := e.st.CreateSandbox(ctx, u, "a", "debian", "small", 1); err != nil || b.Image != "debian-x64" {
+			t.Fatalf("%+v %v", b, err)
+		}
+		if vm := e.claim(); vm == nil || vm.Image != "debian-x64" {
+			t.Fatalf("%+v", vm)
+		}
+	}()
 	// Host yang menunggu upgrade tidak menerima sandbox baru.
 	e := setup(t)
-	u := sandboxHost(t, e, "v0.8.0", "image-v0.7.0")
+	u := sandboxHost(t, e, "v0.8.0", "image-v0.8.0")
 	e.quota(8, 64, 400, 5)
 	e.sql(`UPDATE hosts SET upgrade_requested_at = now()`)
-	if _, err := e.st.CreateSandbox(context.Background(), u, "a", "small", 1); !errors.Is(err, store.ErrSandboxHost) {
+	if _, err := e.st.CreateSandbox(context.Background(), u, "a", "ubuntu", "small", 1); !errors.Is(err, store.ErrSandboxHost) {
 		t.Fatal(err)
 	}
 	p, err := e.st.SandboxesPage(context.Background(), store.Query{Page: 1})

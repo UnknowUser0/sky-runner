@@ -10,7 +10,7 @@ A sandbox is a personal Linux VM with a terminal in your browser. Any account ca
 
 Those are the defaults. An admin can add, change, or delete sizes, so go by the **Create sandbox** form.
 
-It has the same contents as a job VM: Ubuntu, Docker, Git, and `sudo` without a password. `systemctl` doesn't work.
+Pick Ubuntu 26.04 or Debian 13 when you create it. You can't change the OS later. It has the same contents as a job VM: Docker, Git, and `sudo` without a password. `systemctl` doesn't work.
 
 ## Sleeping and waking
 

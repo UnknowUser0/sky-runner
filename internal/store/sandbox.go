@@ -22,7 +22,7 @@ var (
 	ErrSandboxQuota = errors.New("Jatah sandbox sedang terpakai semua. Coba ukuran lebih kecil atau tunggu sandbox lain selesai.")
 	ErrSandboxBusy  = errors.New("Host sedang penuh oleh job. Coba lagi beberapa menit lagi.")
 	ErrSandboxLimit = errors.New("Batas jumlah sandbox Anda sudah tercapai. Hapus yang lama dulu.")
-	ErrSandboxHost  = errors.New("Belum ada host yang mendukung sandbox.")
+	ErrSandboxHost  = errors.New("Belum ada host yang siap menjalankan sandbox dengan OS ini.")
 	ErrSandboxName  = errors.New("Nama ini sudah dipakai sandbox Anda yang lain.")
 	ErrSandboxHours = errors.New("Pilihan durasi ini baru saja dinonaktifkan atau dihapus admin. Pilih yang lain.")
 	ErrSandboxSize  = errors.New("Ukuran ini baru saja dinonaktifkan atau dihapus admin. Pilih ukuran lain.")
@@ -226,15 +226,36 @@ const (
 // saat waktunya habis, seperti saat dibuat.
 const hostSleepsSQL = `(h.agent_version <> '' AND h.agent_version !~ '^v?0\.[0-7]\.')`
 
-// sandboxHostSQL: host yang bisa menjalankan sandbox memakai image arsitektur aslinya. Base image
-// sebelum v0.7 tidak bisa mematikan isinya dengan rapi sebelum tidur.
-var sandboxHostSQL = `h.status = 'active' AND h.upgrade_requested_at IS NULL AND h.last_heartbeat_at > now() - $1::interval
+// sandboxHostSQL: host yang bisa menjalankan sandbox memakai image arsitektur aslinya. prefix: ekspresi
+// SQL untuk images.OS.Prefix. Base image sebelum v0.8 masih berisi Ubuntu 24.04.
+func sandboxHostSQL(prefix string) string {
+	return `(h.status = 'active' AND h.upgrade_requested_at IS NULL AND h.last_heartbeat_at > now() - $1::interval
 	AND ` + hostSleepsSQL + `
 	AND EXISTS (SELECT 1 FROM jsonb_array_elements(h.image_state) e
-	  WHERE e->>'id' = ` + nativeImageSQL + ` AND e->>'version' <> '' AND e->>'version' !~ '^(image-)?v?0\.[0-6]\.')
-	AND ` + nativeImageSQL + ` = ANY(h.images)`
+	  WHERE e->>'id' = ` + nativeImageSQL(prefix) + ` AND e->>'version' <> '' AND e->>'version' !~ '^(image-)?v?0\.[0-7]\.')
+	AND ` + nativeImageSQL(prefix) + ` = ANY(h.images))`
+}
 
-const nativeImageSQL = `(CASE WHEN h.info->>'arch' = 'arm64' THEN '` + images.LinuxARM64 + `' ELSE '` + images.LinuxX64 + `' END)`
+func nativeImageSQL(prefix string) string {
+	return `(` + prefix + ` || CASE WHEN h.info->>'arch' = 'arm64' THEN '-arm64' ELSE '-x64' END)`
+}
+
+// SandboxOS adalah satu pilihan OS. Ready: ada host yang siap menjalankannya.
+type SandboxOS struct {
+	ID    string `json:"id"`
+	Ready bool   `json:"ready"`
+}
+
+func (s *Store) SandboxOSes(ctx context.Context) ([]SandboxOS, error) {
+	out := make([]SandboxOS, len(images.OSes))
+	for i, o := range images.OSes {
+		out[i].ID = o.ID
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM hosts h WHERE `+sandboxHostSQL("$2::text")+`)`, interval(liveWindow), o.Prefix).Scan(&out[i].Ready); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
 
 // lockHost mengunci host lalu menghitung sisa ruangnya. Dua perintah terpisah: hitungan dalam
 // satu perintah dengan FOR UPDATE memakai data dari sebelum kunci didapat.
@@ -255,8 +276,9 @@ func (c Capacity) fits(free Capacity) bool {
 
 // CreateSandbox memesan tempat di host yang paling lengang. Tidak ada antrean: bila tidak muat,
 // permintaan ditolak dengan alasannya. hours: durasi sebelum tidur, atau SandboxForever.
-func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*Sandbox, error) {
-	if !sandboxName.MatchString(name) || (hours < 1 && hours != SandboxForever) {
+func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, os, size string, hours int) (*Sandbox, error) {
+	base := slices.IndexFunc(images.OSes, func(o images.OS) bool { return o.ID == os })
+	if base < 0 || !sandboxName.MatchString(name) || (hours < 1 && hours != SandboxForever) {
 		return nil, ErrInvalidValue
 	}
 	var out *Sandbox
@@ -303,9 +325,9 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 			return ErrSandboxQuota
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT h.id, `+nativeImageSQL+` FROM hosts h
+			SELECT h.id, `+nativeImageSQL("$2::text")+` FROM hosts h
 			LEFT JOIN LATERAL (SELECT sum(m.vcpu) AS vcpu FROM machines m WHERE m.host_id = h.id AND m.status <> 'destroyed') u ON true
-			WHERE `+sandboxHostSQL+` ORDER BY coalesce(u.vcpu, 0)::float8 / h.vcpu_total, h.id`, interval(liveWindow))
+			WHERE `+sandboxHostSQL("$2::text")+` ORDER BY coalesce(u.vcpu, 0)::float8 / h.vcpu_total, h.id`, interval(liveWindow), images.OSes[base].Prefix)
 		if err != nil {
 			return err
 		}
@@ -611,9 +633,13 @@ func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error
 		Scan(&total, &all, &p.Used.VCPU, &p.Used.MemoryMiB, &p.Used.DiskGiB); err != nil {
 		return nil, err
 	}
+	anyOS := make([]string, len(images.OSes))
+	for i, o := range images.OSes {
+		anyOS[i] = sandboxHostSQL("'" + o.Prefix + "'")
+	}
 	if err := s.Pool.QueryRow(ctx, `
 		SELECT coalesce(sum(h.vcpu_total), 0)::int, coalesce(sum(h.memory_mib_total), 0)::int, coalesce(sum(h.disk_gib_total), 0)::int,
-		  count(*) FILTER (WHERE `+sandboxHostSQL+`)::int, count(*)::int
+		  count(*) FILTER (WHERE `+strings.Join(anyOS, " OR ")+`)::int, count(*)::int
 		FROM hosts h WHERE h.status <> 'revoked'`, interval(liveWindow)).
 		Scan(&p.Total.VCPU, &p.Total.MemoryMiB, &p.Total.DiskGiB, &p.Ready, &p.Hosts); err != nil {
 		return nil, err

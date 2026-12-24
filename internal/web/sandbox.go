@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/images"
 	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/coder/websocket"
@@ -92,14 +94,20 @@ func (c *Console) sandboxes(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
+	oses, err := c.A.SandboxOSes(ctx)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...), "enabled": cfg.Enabled() && len(sizes) > 0 && len(hours) > 0,
 		"per_user": cfg.PerUser, "sleep_days": cfg.SleepDays, "max_ports": store.MaxSandboxPorts,
-		"sizes": sizes, "hours": hours, "forever": admin})
+		"oses": oses, "sizes": sizes, "hours": hours, "forever": admin})
 }
 
 func (c *Console) sandboxCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name  string `json:"name"`
+		OS    string `json:"os"`
 		Size  string `json:"size"`
 		Hours int    `json:"hours"`
 	}
@@ -108,7 +116,7 @@ func (c *Console) sandboxCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	b, err := c.A.CreateSandbox(ctx, c.user(r).ID, strings.TrimSpace(in.Name), in.Size, in.Hours)
+	b, err := c.A.CreateSandbox(ctx, c.user(r).ID, strings.TrimSpace(in.Name), cmp.Or(in.OS, images.OSes[0].ID), in.Size, in.Hours)
 	if err != nil {
 		c.fail(w, err)
 		return

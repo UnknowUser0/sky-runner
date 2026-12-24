@@ -5,6 +5,7 @@
 # Build manual (mis. base image kustom, lihat docs/install.md):
 #   docker buildx build -f image/Dockerfile --target artifacts --output type=local,dest=out .
 #
+# Tambahkan --build-arg OS=debian untuk rootfs Debian.
 # Tambahkan --platform linux/amd64,linux/arm64 untuk membangun x64 dan ARM sekaligus.
 # Kernel ARM dikompilasi silang; hanya rootfs ARM yang berjalan lewat emulasi BuildKit.
 #
@@ -12,7 +13,12 @@
 # yang me-mount Docker socket. Build pertama memakan waktu (kompilasi kernel);
 # berikutnya memakai cache layer.
 
-ARG UBUNTU_IMAGE=ubuntu:noble-20261214
+# Rootfs guest: --build-arg OS=ubuntu (bawaan) atau OS=debian. Kernel dan emulatornya sama.
+ARG OS=ubuntu
+ARG UBUNTU_IMAGE=ubuntu:resolute-20261123
+ARG DEBIAN_IMAGE=debian:trixie-20261218
+# Hanya untuk mengompilasi kernel dan membuat ext4; tidak ikut ke guest.
+ARG BUILD_IMAGE=ubuntu:noble-20261214
 ARG TARGETARCH
 
 # --- init guest (Go statis) -------------------------------------------------
@@ -24,7 +30,7 @@ COPY cmd/sky-guest ./cmd/sky-guest
 RUN for a in amd64 arm64; do CGO_ENABLED=0 GOARCH=$a go build -trimpath -ldflags="-s -w" -o /out/sky-guest-$a ./cmd/sky-guest || exit 1; done
 
 # --- kernel guest -----------------------------------------------------------
-FROM --platform=$BUILDPLATFORM ${UBUNTU_IMAGE} AS kernel
+FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS kernel
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # LTS 6.1: guest kernel yang divalidasi Firecracker (docs/kernel-policy.md).
 # Perbarui ke rilis 6.1.y terbaru secara berkala (perlu dicek ulang tiap rilis).
@@ -65,9 +71,10 @@ RUN set -e \
  && cd / && rm -rf /build /tmp/sky-runner.config
 
 # --- rootfs guest -----------------------------------------------------------
-FROM ${UBUNTU_IMAGE} AS rootfs
+FROM ${UBUNTU_IMAGE} AS base-ubuntu
+FROM ${DEBIAN_IMAGE} AS base-debian
+FROM base-${OS} AS rootfs
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG UBUNTU_IMAGE
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256_AMD64=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 ARG RUNNER_SHA256_ARM64=e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0
@@ -83,8 +90,12 @@ RUN printf '%s\n' 'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*
       'path-exclude=/usr/share/locale/*' 'path-include=/usr/share/locale/locale.alias' \
       > /etc/dpkg/dpkg.cfg.d/01-slim
 COPY image/packages.txt /tmp/packages.txt
-RUN apt-get update \
- && grep -v '^\s*#' /tmp/packages.txt | grep -v '^\s*$' | xargs apt-get install -y --no-install-recommends \
+# Paket Docker yang namanya berbeda per distro. locale-gen Debian membaca daftarnya dari /etc/locale.gen.
+RUN . /etc/os-release \
+ && case "$ID" in debian) docker=(docker-cli docker-compose) ;; *) docker=(docker-compose-v2) ;; esac \
+ && apt-get update \
+ && grep -v '^\s*#' /tmp/packages.txt | grep -v '^\s*$' | xargs apt-get install -y --no-install-recommends "${docker[@]}" \
+ && echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen \
  && locale-gen en_US.UTF-8 \
  && apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /tmp/packages.txt
 # User runner (uid 1001) dengan sudo tanpa password, seperti runner GitHub-hosted.
@@ -119,12 +130,14 @@ COPY --from=guest-init /out/sky-guest-${TARGETARCH:-amd64} /sbin/sky-guest
 COPY image/job-started.sh /opt/sky-runner/job-started.sh
 COPY --from=kernel /kernel-version.txt /etc/sky-runner/kernel-version.txt
 # Titik mount untuk init tahap 1; daftar software untuk pengguna dan audit.
+# sky-guest menjalankan /usr/bin/dockerd; Debian menaruhnya di /usr/sbin.
 RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
+ && { [ -x /usr/bin/dockerd ] || ln -s /usr/sbin/dockerd /usr/bin/dockerd; } \
  && mkdir -p /scratch /lower /newroot /var/lib/docker \
  && rm -f /etc/ssh/ssh_host_* \
  && rm -f /etc/machine-id && touch /etc/machine-id \
  && { echo "# sky-runner guest software list"; \
-      echo "base: ${UBUNTU_IMAGE:-ubuntu}"; \
+      echo "base: $(. /etc/os-release && echo "$PRETTY_NAME")"; \
       echo "kernel: $(cat /etc/sky-runner/kernel-version.txt)"; \
       echo "actions/runner: ${RUNNER_VERSION}"; \
       echo "cloudflared: ${CLOUDFLARED_VERSION}"; \
@@ -133,7 +146,7 @@ RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
       dpkg-query -W -f '${Package} ${Version}\n'; } > /etc/sky-runner/software-list.txt
 
 # --- rootfs.ext4 ------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM ${UBUNTU_IMAGE} AS mkfs
+FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS mkfs
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs && rm -rf /var/lib/apt/lists/*
 

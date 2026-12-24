@@ -14,7 +14,7 @@ Pakai satu label sky-runner per job. Label arsitektur dari GitHub, yaitu `x64` a
 
 ## Yang tersedia di VM
 
-- Ubuntu dengan git, git-lfs, Python 3, dan Docker beserta Buildx dan Compose.
+- Ubuntu 26.04, atau Debian 13 bila labelnya memakai image Debian, dengan git, git-lfs, Python 3, dan Docker beserta Buildx dan Compose.
 - `sudo` tanpa password.
 - Akses keluar ke internet lewat IPv4.
 

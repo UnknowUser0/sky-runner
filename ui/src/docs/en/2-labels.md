@@ -14,7 +14,7 @@ Use one sky-runner label per job. You can add GitHub's architecture label, `x64`
 
 ## What's available in the VM
 
-- Ubuntu with git, git-lfs, Python 3, and Docker including Buildx and Compose.
+- Ubuntu 26.04, or Debian 13 if the label uses a Debian image, with git, git-lfs, Python 3, and Docker including Buildx and Compose.
 - `sudo` without a password.
 - Outbound internet access over IPv4.
 
