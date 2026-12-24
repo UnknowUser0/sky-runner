@@ -26,7 +26,7 @@ func (c *Console) registerSandboxes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/me/sandboxes", c.authedAny(c.sandboxes))
 	mux.Handle("POST /api/v1/me/sandboxes", c.authedAny(c.sandboxCreate))
 	mux.Handle("DELETE /api/v1/me/sandboxes/{id}", c.authedAny(c.sandboxStop(func(r *http.Request) int64 { return c.user(r).ID })))
-	mux.Handle("POST /api/v1/me/sandboxes/{id}/extend", c.authedAny(c.sandboxExtend))
+	mux.Handle("POST /api/v1/me/sandboxes/{id}/wake", c.authedAny(c.sandboxWake))
 	mux.Handle("GET /api/v1/me/sandboxes/{id}/terminal", c.authedAny(c.sandboxTerminal))
 	mux.Handle("POST /api/v1/me/sandboxes/{id}/ports/{port}", c.authedAny(c.sandboxPort("open")))
 	mux.Handle("DELETE /api/v1/me/sandboxes/{id}/ports/{port}", c.authedAny(c.sandboxPort("close")))
@@ -43,7 +43,7 @@ func sandboxRefusal(err error) bool {
 		return true
 	}
 	return slices.ContainsFunc([]error{store.ErrSandboxOff, store.ErrSandboxQuota, store.ErrSandboxBusy, store.ErrSandboxLimit,
-		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxTime, store.ErrSandboxSize, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
+		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxHours, store.ErrSandboxSize, store.ErrSandboxWake, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
 		func(e error) bool { return errors.Is(err, e) })
 }
 
@@ -86,15 +86,15 @@ func (c *Console) sandboxes(w http.ResponseWriter, r *http.Request) {
 	}
 	u := c.user(r)
 	admin := u.Role == "admin"
-	sizes := cfg.SizesFor(admin)
+	sizes, hours := cfg.SizesFor(admin), cfg.HoursFor(admin)
 	l, err := c.A.UserSandboxes(ctx, u.ID)
 	if err != nil {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...), "enabled": cfg.Enabled() && len(sizes) > 0,
-		"per_user": cfg.PerUser, "max_hours": cfg.MaxHours, "max_ports": store.MaxSandboxPorts,
-		"sizes": sizes, "hours": cfg.Hours, "forever": admin})
+	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...), "enabled": cfg.Enabled() && len(sizes) > 0 && len(hours) > 0,
+		"per_user": cfg.PerUser, "sleep_days": cfg.SleepDays, "max_ports": store.MaxSandboxPorts,
+		"sizes": sizes, "hours": hours, "forever": admin})
 }
 
 func (c *Console) sandboxCreate(w http.ResponseWriter, r *http.Request) {
@@ -116,16 +116,11 @@ func (c *Console) sandboxCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, b)
 }
 
-func (c *Console) sandboxExtend(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Hours int `json:"hours"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
+// sandboxWake dipanggil halaman sandbox saat dibuka, dan diulang selama pengguna menunggu di sana.
+func (c *Console) sandboxWake(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := timeout(r)
 	defer cancel()
-	if err := c.A.ExtendSandbox(ctx, c.user(r).ID, r.PathValue("id"), in.Hours); err != nil {
+	if err := c.A.WakeSandbox(ctx, c.user(r).ID, r.PathValue("id")); err != nil {
 		c.fail(w, err)
 		return
 	}
@@ -157,6 +152,40 @@ func (c *Console) ownSandbox(w http.ResponseWriter, r *http.Request, userID int6
 		return nil
 	}
 	return b
+}
+
+// wakeWait: paling lama menunggu dalam satu permintaan, di bawah batas waktu tulis server dan sky-sbx.
+var wakeWait = 12 * time.Second
+
+// wokenSandbox seperti ownSandbox, tetapi membangunkan yang tidur dan menunggunya siap.
+func (c *Console) wokenSandbox(w http.ResponseWriter, r *http.Request, userID int64) *store.Sandbox {
+	ctx, cancel := context.WithTimeout(r.Context(), wakeWait)
+	defer cancel()
+	asked := false
+	for {
+		b, err := c.A.UserSandbox(ctx, userID, r.PathValue("id"))
+		switch {
+		case ctx.Err() != nil:
+			err = store.ErrSandboxWait
+		case err != nil:
+		case c.Relay == nil || b.Status == store.VMStopping:
+			err = relay.ErrRefused
+		case b.Status == store.VMRunning:
+			return b
+		case b.WakeFail && asked:
+			err = store.ErrSandboxWake
+		case !asked:
+			asked, err = true, c.A.WakeSandbox(ctx, userID, b.ID)
+		}
+		if err != nil {
+			c.fail(w, err)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
 }
 
 // trycloudflare: guest tidak dipercaya, jadi alamat yang ia kirim hanya diterima bila bentuknya ini.
@@ -260,6 +289,16 @@ func (c *Console) session(w http.ResponseWriter, r *http.Request, b *store.Sandb
 		return
 	}
 	conn := relay.NetConn(ws)
+	// Selama sesi terbuka sandbox tidak tidur; hitungannya mulai dari saat sesi terakhir ditutup.
+	touch := func() {
+		tctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := c.A.TouchSandbox(tctx, b.ID); err != nil {
+			c.Log.Warn("catat pemakaian sandbox gagal", "sandbox", b.ID, "err", err)
+		}
+	}
+	touch()
+	defer touch()
 	go func() {
 		every := c.recheck
 		if every == 0 {
@@ -281,6 +320,7 @@ func (c *Console) session(w http.ResponseWriter, r *http.Request, b *store.Sandb
 				conn.Close()
 				return
 			}
+			touch()
 		}
 	}()
 	relay.Pipe(conn, vm)

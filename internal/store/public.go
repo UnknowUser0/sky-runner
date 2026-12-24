@@ -25,7 +25,7 @@ func (s *Store) Capacity(ctx context.Context) (*PoolCapacity, error) {
 		SELECT (SELECT coalesce(sum(vcpu_total), 0)::int FROM h), (SELECT coalesce(sum(memory_mib_total), 0)::int FROM h),
 		  (SELECT coalesce(sum(disk_gib_total), 0)::int FROM h),
 		  (SELECT coalesce(sum(vcpu), 0)::int FROM v), (SELECT coalesce(sum(memory_mib), 0)::int FROM v),
-		  (SELECT coalesce(sum(disk_gib), 0)::int FROM v), (SELECT count(*)::int FROM v),
+		  (SELECT coalesce(sum(disk_gib), 0)::int FROM v), (SELECT count(*)::int FROM v WHERE status <> 'sleeping'),
 		  (SELECT count(*)::int FROM vm_requests WHERE status = 'pending')`).
 		Scan(&c.Total.VCPU, &c.Total.MemoryMiB, &c.Total.DiskGiB, &c.Used.VCPU, &c.Used.MemoryMiB, &c.Used.DiskGiB, &c.Running, &c.Queued)
 	return &c, err

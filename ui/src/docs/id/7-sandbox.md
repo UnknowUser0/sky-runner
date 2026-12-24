@@ -1,6 +1,6 @@
 # Sandbox
 
-Sandbox adalah VM Linux sekali pakai dengan terminal di browser. Semua akun bisa membuatnya di halaman [Sandbox](/dashboard#/sandboxes), selama admin memberi jatah dan masih ada tempat.
+Sandbox adalah VM Linux pribadi dengan terminal di browser. Semua akun bisa membuatnya di halaman [Sandbox](/dashboard#/sandboxes), selama admin memberi jatah dan masih ada tempat.
 
 | Ukuran | vCPU | RAM | Disk |
 |---|---|---|---|
@@ -12,7 +12,16 @@ Itu ukuran bawaan. Admin bisa menambah, mengubah, atau menghapusnya, jadi patoka
 
 Isinya sama dengan VM untuk job: Ubuntu, Docker, Git, dan `sudo` tanpa password. `systemctl` tidak berfungsi.
 
-**Semua isi sandbox dihapus permanen saat waktunya habis.** Waktunya bisa diperpanjang, sampai batas yang diatur admin (bawaannya 24 jam sejak dibuat). Simpan pekerjaan Anda di luar sandbox, misalnya dengan `git push`.
+## Tidur dan bangun
+
+Sandbox tidur sendiri setelah tidak ada terminal atau SSH yang tersambung selama waktu yang Anda pilih saat membuatnya. Program yang berjalan di dalamnya tidak dihitung, jadi biarkan terminalnya terbuka selama masih ada yang harus selesai.
+
+- **Saat tidur, VM-nya dimatikan.** Berkas, paket, serta image dan container Docker tetap ada. Program yang sedang berjalan berhenti, dan isi `/tmp` hilang.
+- **Membukanya lagi membangunkannya**, lewat halaman sandbox atau SSH. Biasanya beberapa detik. Bila host-nya penuh, ia menunggu sampai ada tempat.
+- Port yang dibagikan mati saat tidur. Bagikan lagi setelah bangun; alamatnya berganti.
+- Container Docker menyala lagi sendiri hanya bila dibuat dengan `--restart always`.
+
+**Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen**, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya. Disknya berada di satu host tanpa cadangan, jadi tetap simpan pekerjaan penting di luar, misalnya dengan `git push`.
 
 ## Terminal
 

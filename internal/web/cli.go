@@ -253,9 +253,10 @@ func (c *Console) cliSandboxes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": append([]store.Sandbox{}, l...)})
 }
 
-// cliKey memasang kunci SSH perangkat ini di sandbox dan mengembalikan kunci host-nya.
+// cliKey memasang kunci SSH perangkat ini di sandbox dan mengembalikan kunci host-nya. Selalu dipanggil
+// sebelum menyambung, jadi di sinilah sandbox dibangunkan.
 func (c *Console) cliKey(w http.ResponseWriter, r *http.Request) {
-	b := c.ownSandbox(w, r, c.user(r).ID)
+	b := c.wokenSandbox(w, r, c.user(r).ID)
 	if b == nil {
 		return
 	}

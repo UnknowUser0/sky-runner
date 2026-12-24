@@ -145,6 +145,8 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 type heartbeatReq struct {
 	AgentVersion string   `json:"agent_version"`
 	VMs          []string `json:"vms"` // id VM yang masih hidup di host
+	// Asleep: sandbox yang tidur, hanya disknya yang ada di host.
+	Asleep []string `json:"asleep"`
 	// Host: kapasitas dan detail mesin terkini; opsional (agent lama tidak mengirim).
 	Host *store.HostInfo `json:"host"`
 }
@@ -186,7 +188,7 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if req.VMs == nil {
 		req.VMs = []string{}
 	}
-	destroy, upgrade, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs, req.Host)
+	destroy, sleep, upgrade, err := a.Store.Heartbeat(r.Context(), hostID(r), req.AgentVersion, req.VMs, req.Asleep, req.Host)
 	if err != nil {
 		a.storeError(w, "heartbeat", err)
 		return
@@ -196,8 +198,9 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Destroy []string `json:"destroy"`
+		Sleep   []string `json:"sleep,omitempty"`
 		Upgrade bool     `json:"upgrade,omitempty"`
-	}{destroy, upgrade})
+	}{destroy, sleep, upgrade})
 }
 
 // upgradeResult: agent selesai mencoba upgrade tanpa berganti versi (gagal, atau sudah terbaru).

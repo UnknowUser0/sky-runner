@@ -59,7 +59,10 @@ func (s *Store) MarkUnhealthyHosts(ctx context.Context, after time.Duration) (in
 			  AND host_id IN (SELECT id FROM hosts WHERE status = 'unhealthy')`); err != nil {
 			return err
 		}
-		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE status = 'unhealthy'`, "host tidak merespons"); err != nil {
+		if err := sleepHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE status = 'unhealthy'`); err != nil {
+			return err
+		}
+		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE status = 'unhealthy'`, "host tidak merespons", false); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `

@@ -50,8 +50,14 @@ func upgrade(args []string) error {
 	if err != nil {
 		return err
 	}
-	if n := len(st.Active); n > 0 && !*yes {
-		fmt.Printf("%d VM masih berjalan dan dihentikan bila ada versi baru. Untuk menunggu sampai selesai, pakai tombol Upgrade agent di konsol. Lanjutkan? [y/N] ", n)
+	n := 0
+	for _, v := range st.Active {
+		if v.Status != "sleeping" {
+			n++
+		}
+	}
+	if n > 0 && !*yes {
+		fmt.Printf("%d VM masih berjalan dan dihentikan bila ada versi baru. Sandbox hanya ditidurkan, isinya tetap ada. Untuk menunggu sampai selesai, pakai tombol Upgrade agent di konsol. Lanjutkan? [y/N] ", n)
 		ans, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "ya" {
 			return errors.New("dibatalkan")

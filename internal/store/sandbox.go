@@ -24,19 +24,23 @@ var (
 	ErrSandboxLimit = errors.New("Batas jumlah sandbox Anda sudah tercapai. Hapus yang lama dulu.")
 	ErrSandboxHost  = errors.New("Belum ada host yang mendukung sandbox.")
 	ErrSandboxName  = errors.New("Nama ini sudah dipakai sandbox Anda yang lain.")
-	ErrSandboxTime  = errors.New("Lama sandbox sudah mencapai batas maksimal.")
+	ErrSandboxHours = errors.New("Pilihan durasi ini baru saja dinonaktifkan atau dihapus admin. Pilih yang lain.")
 	ErrSandboxSize  = errors.New("Ukuran ini baru saja dinonaktifkan atau dihapus admin. Pilih ukuran lain.")
+	ErrSandboxWait  = errors.New("Sandbox sedang dibangunkan. Bila host-nya penuh, ia menunggu sampai ada tempat.")
+	ErrSandboxWake  = errors.New("Sandbox gagal dibangunkan. Berkasnya masih ada. Coba lagi, atau hubungi admin.")
 )
 
 const (
-	settingSandbox = "sandbox"
-	// maxSandboxHours: batas atas lama sandbox, berapa pun setelan admin.
-	maxSandboxHours = 24
-	// SandboxForever sebagai jumlah jam: tanpa batas waktu, hanya untuk admin.
+	settingSandbox  = "sandbox"
+	maxSandboxHours = 30 * 24
+	// SandboxForever sebagai durasi: tidak pernah tidur, hanya untuk admin.
 	SandboxForever = -1
-	// foreverMinutes: 100 tahun. Agent (juga versi lama) selalu memasang batas waktu di sisinya.
-	foreverMinutes  = 100 * 365 * 24 * 60
-	maxSandboxSizes = 20
+	// foreverMinutes: 100 tahun. Agent selalu memasang batas waktu di sisinya; sandbox diatur dari sini.
+	foreverMinutes = 100 * 365 * 24 * 60
+	// maxSandboxOptions: banyaknya ukuran, dan banyaknya durasi.
+	maxSandboxOptions = 20
+	defaultSleepDays  = 7
+
 	// MaxSandboxPorts: port HTTP yang bisa dipublikasikan per sandbox.
 	MaxSandboxPorts = 3
 	// sandboxClaimWait: agent mengambil sandbox dalam hitungan detik; lewat ini tempatnya dilepas.
@@ -62,38 +66,50 @@ func defaultSandboxSizes() []SandboxSize {
 	}
 }
 
+// SandboxDuration: lama tanpa terminal atau SSH sebelum tidur. Off: hanya admin yang bisa memakainya.
+type SandboxDuration struct {
+	Hours int  `json:"hours"`
+	Off   bool `json:"off"`
+}
+
 // SandboxSettings: jatah semua sandbox (batas atas, bukan ruang yang dikunci). Jatah 0 = fitur mati.
 type SandboxSettings struct {
 	VCPU      int `json:"vcpu"`
 	MemoryMiB int `json:"memory_mib"`
 	DiskGiB   int `json:"disk_gib"`
 	PerUser   int `json:"per_user"`
-	MaxHours  int `json:"max_hours"`
-	// Sizes: urutannya dipakai di formulir. Hours: pilihan lama, urut naik.
-	Sizes []SandboxSize `json:"sizes"`
-	Hours []int         `json:"hours"`
+	// SleepDays: sandbox yang tidur selama ini dihapus.
+	SleepDays int `json:"sleep_days"`
+	// Sizes: urutannya dipakai di formulir. Durations: urut naik.
+	Sizes     []SandboxSize     `json:"sizes"`
+	Durations []SandboxDuration `json:"durations"`
 }
 
 func (c SandboxSettings) Enabled() bool { return c.VCPU > 0 && c.MemoryMiB > 0 && c.DiskGiB > 0 }
 
 func parseSandboxSettings(b []byte) SandboxSettings {
-	c := SandboxSettings{PerUser: 1, MaxHours: maxSandboxHours}
+	c := SandboxSettings{PerUser: 1}
 	_ = json.Unmarshal(b, &c)
+	if c.Durations == nil { // disimpan sebelum v0.8.0
+		var old struct{ Hours []int }
+		_ = json.Unmarshal(b, &old)
+		for _, h := range old.Hours {
+			c.Durations = append(c.Durations, SandboxDuration{Hours: h})
+		}
+	}
 	return c.withDefaults()
 }
 
-// withDefaults melengkapi setelan dari sebelum ukuran dan pilihan lama bisa diatur.
+// withDefaults melengkapi setelan yang disimpan sebelum bagian itu bisa diatur.
 func (c SandboxSettings) withDefaults() SandboxSettings {
 	if c.Sizes == nil {
 		c.Sizes = defaultSandboxSizes()
 	}
-	if len(c.Hours) == 0 {
-		for _, h := range []int{1, 4, 12, maxSandboxHours} {
-			if h < c.MaxHours {
-				c.Hours = append(c.Hours, h)
-			}
-		}
-		c.Hours = append(c.Hours, c.MaxHours)
+	if c.Durations == nil {
+		c.Durations = []SandboxDuration{{Hours: 1}, {Hours: 4}, {Hours: 12}, {Hours: 24}}
+	}
+	if c.SleepDays == 0 {
+		c.SleepDays = defaultSleepDays
 	}
 	return c
 }
@@ -103,9 +119,20 @@ func (c SandboxSettings) SizesFor(admin bool) []SandboxSize {
 	return slices.DeleteFunc(slices.Clone(c.Sizes), func(s SandboxSize) bool { return s.Off && !admin })
 }
 
+// HoursFor: durasi yang boleh dipilih, dalam jam.
+func (c SandboxSettings) HoursFor(admin bool) []int {
+	out := []int{}
+	for _, d := range c.Durations {
+		if !d.Off || admin {
+			out = append(out, d.Hours)
+		}
+	}
+	return out
+}
+
 func (c SandboxSettings) valid() bool {
 	if min(c.VCPU, c.MemoryMiB, c.DiskGiB) < 0 || max(c.VCPU, c.MemoryMiB, c.DiskGiB) > 1<<30 ||
-		c.PerUser < 1 || c.PerUser > 100 || c.MaxHours < 1 || c.MaxHours > maxSandboxHours {
+		c.PerUser < 1 || c.PerUser > 100 || c.SleepDays < 1 || c.SleepDays > 365 {
 		return false
 	}
 	names := map[string]bool{}
@@ -119,7 +146,12 @@ func (c SandboxSettings) valid() bool {
 			return false
 		}
 	}
-	return len(c.Sizes) > 0 && len(c.Sizes) <= maxSandboxSizes && len(c.Hours) <= 8 && c.Hours[0] >= 1 && c.Hours[len(c.Hours)-1] <= c.MaxHours
+	for i, d := range c.Durations { // sudah diurutkan
+		if d.Hours < 1 || d.Hours > maxSandboxHours || (i > 0 && d.Hours == c.Durations[i-1].Hours) {
+			return false
+		}
+	}
+	return len(c.Sizes) > 0 && len(c.Sizes) <= maxSandboxOptions && len(c.Durations) > 0 && len(c.Durations) <= maxSandboxOptions
 }
 
 func (s *Store) SandboxSettings(ctx context.Context) (SandboxSettings, error) {
@@ -132,8 +164,7 @@ func (s *Store) SetSandboxSettings(ctx context.Context, c SandboxSettings) error
 	for i := range c.Sizes {
 		c.Sizes[i].Name = strings.TrimSpace(c.Sizes[i].Name)
 	}
-	slices.Sort(c.Hours)
-	c.Hours = slices.Compact(c.Hours)
+	slices.SortFunc(c.Durations, func(a, b SandboxDuration) int { return a.Hours - b.Hours })
 	if !c.valid() {
 		return ErrInvalidValue
 	}
@@ -160,21 +191,47 @@ type Sandbox struct {
 	Status    string        `json:"status"`
 	Ports     []SandboxPort `json:"ports"`
 	CreatedAt time.Time     `json:"created_at"`
-	ExpiresAt *time.Time    `json:"expires_at"` // null = tanpa batas
+	Hours     *int          `json:"idle_hours"` // durasi pilihan pemiliknya; null = tidak pernah tidur
+	SleepAt   *time.Time    `json:"sleep_at"`   // saat menyala: tidur bila sampai saat ini tidak ada yang tersambung
+	SleptAt   *time.Time    `json:"-"`
+	Waking    bool          `json:"waking"`    // tidur, tetapi sudah diminta bangun
+	WakeError string        `json:"-"`         // sebab gagal bangun terakhir
+	WakeFail  bool          `json:"wake_fail"` // diisi dari WakeError; sebabnya sendiri untuk admin
 	HostID    string        `json:"-"`
+	DeleteAt  *time.Time    `json:"delete_at" db:"-"` // saat tidur: dihapus bila tidak dibuka sampai saat ini
 }
 
-const sandboxCols = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at, s.expires_at, s.host_id`
+const (
+	// sandboxWaking: pemiliknya masih menunggu. Yang tidak pernah tidur bangun sendiri setelah host-nya
+	// dimulai ulang, kecuali gagal.
+	sandboxWaking = `(s.status IN ('suspending', 'sleeping') AND (coalesce(s.wake_requested_at > now() - interval '2 minutes', false)
+	  OR (s.status = 'sleeping' AND s.idle_minutes IS NULL AND s.failure_reason IS NULL)))`
+	// sandboxSleepAt dan sandboxWakeError dipakai halaman pengguna dan admin.
+	sandboxSleepAt   = `CASE WHEN s.status = 'running' THEN s.active_at + make_interval(mins => s.idle_minutes) END`
+	sandboxWakeError = `CASE WHEN s.status = 'sleeping' THEN coalesce(s.failure_reason, '') ELSE '' END`
+	sandboxCols      = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at,
+	  ceil(s.idle_minutes / 60.0)::int, ` + sandboxSleepAt + `, CASE WHEN s.status = 'sleeping' THEN s.slept_at END, ` + sandboxWaking + `,
+	  ` + sandboxWakeError + `, ` + sandboxWakeError + ` <> '', s.host_id`
+)
 
-// sandboxAlive: masih memakai jatah sandbox (stopping belum benar-benar hilang dari host).
-const sandboxAlive = `s.status IN ('provisioning', 'booting', 'running', 'stopping')`
+// sandboxAlive: masih memakai jatah sandbox (stopping belum benar-benar hilang dari host). Yang tidur
+// hanya memakai jatah disk: sandboxUsed.
+const (
+	sandboxAlive = `s.status IN ('provisioning', 'booting', 'running', 'suspending', 'sleeping', 'stopping')`
+	sandboxUsed  = `coalesce(sum(s.vcpu) FILTER (WHERE s.status <> 'sleeping'), 0)::int,
+	  coalesce(sum(s.memory_mib) FILTER (WHERE s.status <> 'sleeping'), 0)::int, coalesce(sum(s.disk_gib), 0)::int`
+)
 
-// sandboxHostSQL: host yang bisa menjalankan sandbox memakai image arsitektur aslinya. Agent dan
-// base image sebelum v0.6 belum mengenal sandbox.
+// hostSleepsSQL: agent sebelum v0.8 belum bisa menidurkan sandbox. Di sana sandbox lama tetap dihapus
+// saat waktunya habis, seperti saat dibuat.
+const hostSleepsSQL = `(h.agent_version <> '' AND h.agent_version !~ '^v?0\.[0-7]\.')`
+
+// sandboxHostSQL: host yang bisa menjalankan sandbox memakai image arsitektur aslinya. Base image
+// sebelum v0.7 tidak bisa mematikan isinya dengan rapi sebelum tidur.
 var sandboxHostSQL = `h.status = 'active' AND h.upgrade_requested_at IS NULL AND h.last_heartbeat_at > now() - $1::interval
-	AND h.agent_version <> '' AND h.agent_version !~ '^v?0\.[0-5]\.'
+	AND ` + hostSleepsSQL + `
 	AND EXISTS (SELECT 1 FROM jsonb_array_elements(h.image_state) e
-	  WHERE e->>'id' = ` + nativeImageSQL + ` AND e->>'version' <> '' AND e->>'version' !~ '^(image-)?v?0\.[0-5]\.')
+	  WHERE e->>'id' = ` + nativeImageSQL + ` AND e->>'version' <> '' AND e->>'version' !~ '^(image-)?v?0\.[0-6]\.')
 	AND ` + nativeImageSQL + ` = ANY(h.images)`
 
 const nativeImageSQL = `(CASE WHEN h.info->>'arch' = 'arm64' THEN '` + images.LinuxARM64 + `' ELSE '` + images.LinuxX64 + `' END)`
@@ -197,7 +254,7 @@ func (c Capacity) fits(free Capacity) bool {
 }
 
 // CreateSandbox memesan tempat di host yang paling lengang. Tidak ada antrean: bila tidak muat,
-// permintaan ditolak dengan alasannya. hours SandboxForever: tanpa batas waktu.
+// permintaan ditolak dengan alasannya. hours: durasi sebelum tidur, atau SandboxForever.
 func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size string, hours int) (*Sandbox, error) {
 	if !sandboxName.MatchString(name) || (hours < 1 && hours != SandboxForever) {
 		return nil, ErrInvalidValue
@@ -220,8 +277,11 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 		if err := tx.QueryRow(ctx, `SELECT role = 'admin' FROM users WHERE id = $1`, userID).Scan(&admin); err != nil {
 			return err
 		}
-		if hours > cfg.MaxHours || (hours == SandboxForever && !admin) {
+		if hours == SandboxForever && !admin {
 			return ErrInvalidValue
+		}
+		if hours != SandboxForever && !slices.Contains(cfg.HoursFor(admin), hours) {
+			return ErrSandboxHours
 		}
 		sizes := cfg.SizesFor(admin)
 		pick := slices.IndexFunc(sizes, func(s SandboxSize) bool { return s.Name == size })
@@ -232,8 +292,7 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 		var mine int
 		var used Capacity
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*) FILTER (WHERE s.user_id = $1 AND s.status <> 'stopping')::int,
-			  coalesce(sum(s.vcpu), 0)::int, coalesce(sum(s.memory_mib), 0)::int, coalesce(sum(s.disk_gib), 0)::int
+			SELECT count(*) FILTER (WHERE s.user_id = $1 AND s.status <> 'stopping')::int, `+sandboxUsed+`
 			FROM sandboxes s WHERE `+sandboxAlive, userID).Scan(&mine, &used.VCPU, &used.MemoryMiB, &used.DiskGiB); err != nil {
 			return err
 		}
@@ -276,8 +335,8 @@ func (s *Store) CreateSandbox(ctx context.Context, userID int64, name, size stri
 				return err
 			}
 			row, err := tx.Query(ctx, `
-				INSERT INTO sandboxes AS s (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, expires_at, disk)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 > 0 THEN now() + make_interval(hours => $9) END, $10) RETURNING `+sandboxCols,
+				INSERT INTO sandboxes AS s (id, user_id, host_id, name, image, vcpu, memory_mib, disk_gib, idle_minutes, disk)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9::int > 0 THEN $9::int * 60 END, $10) RETURNING `+sandboxCols,
 				newID("sb-"), userID, h.ID, name, h.Image, need.VCPU, need.MemoryMiB, need.DiskGiB, hours, disk)
 			if err != nil {
 				return err
@@ -333,20 +392,66 @@ func jobWaiting(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (b
 	return false, nil
 }
 
-// claimSandbox menyerahkan sandbox yang tempatnya sudah dipesan di host ini.
-func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string) (*ClaimedVM, error) {
-	vm := ClaimedVM{Kind: "sandbox", Label: "sandbox"}
+// claimSandbox menyerahkan sandbox yang tempatnya sudah dipesan di host ini, lalu yang tidur dan
+// diminta bangun bila vCPU dan RAM-nya muat di free. Disknya sudah terhitung.
+func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (*ClaimedVM, error) {
+	const cols = ` RETURNING id, image, vcpu, memory_mib, disk_gib, disk, booted_at IS NOT NULL`
+	vm := ClaimedVM{Kind: "sandbox", Label: "sandbox", TimeoutMinutes: foreverMinutes}
+	scan := []any{&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB, &vm.Disk, &vm.Resume}
 	err := tx.QueryRow(ctx, `
 		UPDATE sandboxes SET claimed_at = now(), updated_at = now() WHERE id = (
 		  SELECT id FROM sandboxes WHERE host_id = $1 AND status = 'provisioning' AND claimed_at IS NULL
-		  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, image, vcpu, memory_mib, disk_gib, disk,
-		  CASE WHEN expires_at IS NULL THEN $2::int ELSE $3::int END`, hostID, foreverMinutes, maxSandboxHours*60).
-		Scan(&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB, &vm.Disk, &vm.TimeoutMinutes)
+		  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)`+cols, hostID).Scan(scan...)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return &vm, err
+	}
+	const waiting = `s.host_id = $1 AND s.status = 'sleeping' AND ` + sandboxWaking + ` AND s.vcpu <= $2 AND s.memory_mib <= $3
+	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id AND NOT u.disabled)
+	  AND (s.wake_requested_at IS NOT NULL OR s.slept_at < now() - interval '30 seconds')`
+	// Kunci yang sama dengan CreateSandbox, tanpa menunggu: host sudah terkunci di sini, dan
+	// CreateSandbox mengambil keduanya dalam urutan sebaliknya. Yang gagal mencoba lagi di claim berikutnya.
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE `+waiting+`)`, hostID, free.VCPU, free.MemoryMiB).Scan(&ok); err != nil || !ok {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7340015)`).Scan(&ok); err != nil || !ok {
+		return nil, err
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, settingSandbox).Scan(&raw); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	cfg := parseSandboxSettings(raw)
+	var used Capacity
+	if err := tx.QueryRow(ctx, `SELECT `+sandboxUsed+` FROM sandboxes s WHERE `+sandboxAlive).Scan(&used.VCPU, &used.MemoryMiB, &used.DiskGiB); err != nil {
+		return nil, err
+	}
+	err = tx.QueryRow(ctx, `
+		UPDATE sandboxes SET status = 'provisioning', claimed_at = now(), updated_at = now(), wake_requested_at = NULL, failure_reason = NULL
+		WHERE id = (SELECT s.id FROM sandboxes s WHERE `+waiting+`
+		  ORDER BY s.wake_requested_at NULLS LAST, s.slept_at LIMIT 1 FOR UPDATE SKIP LOCKED)`+cols,
+		hostID, min(free.VCPU, cfg.VCPU-used.VCPU), min(free.MemoryMiB, cfg.MemoryMiB-used.MemoryMiB)).Scan(scan...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return &vm, err
+}
+
+// WakeSandbox mencatat bahwa pemiliknya menunggu; host menyalakannya begitu ada tempat. Dipanggil
+// berulang selama menunggu.
+func (s *Store) WakeSandbox(ctx context.Context, userID int64, id string) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE sandboxes s SET wake_requested_at = now(), failure_reason = NULL,
+		  updated_at = CASE WHEN `+sandboxWaking+` THEN s.updated_at ELSE now() END
+		WHERE s.id = $1 AND s.user_id = $2 AND s.status IN ('suspending', 'sleeping')`, id, userID)
+	return err
+}
+
+// TouchSandbox: ada terminal atau SSH yang tersambung. updated_at sengaja tidak berubah, supaya konsol
+// yang terbuka tidak memuat ulang terus.
+func (s *Store) TouchSandbox(ctx context.Context, id string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE sandboxes SET active_at = now() WHERE id = $1 AND status = 'running'`, id)
+	return err
 }
 
 // reportSandbox menerapkan laporan agent. "ready" dari agent berarti terminal sudah bisa dibuka.
@@ -366,29 +471,34 @@ func (s *Store) reportSandbox(ctx context.Context, hostID, id, status, reason st
 		if !CanTransition(cur, status) && !(cur == VMBooting && status == VMRunning) {
 			return fmt.Errorf("%w: %s -> %s", ErrConflict, cur, status)
 		}
-		// Berhenti sendiri (dimatikan dari dalam) juga kabar untuk pemiliknya.
+		// Agent lama menghapus VM yang dimatikan dari dalam.
 		if status == VMFailed || (status == VMDestroyed && cur == VMRunning) {
-			if err := notifySandbox(ctx, tx, `s.id = $1`, "sandbox_failed", "warn", "Sandbox berhenti: ", "VM berhenti sebelum waktunya habis. Isinya sudah dihapus.", id); err != nil {
+			if err := notifySandbox(ctx, tx, `s.id = $1`, "sandbox_failed", "warn", "Sandbox berhenti: ", "VM berhenti dan isinya sudah dihapus.", id); err != nil {
 				return err
 			}
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE sandboxes SET status = $2, updated_at = now(), failure_reason = coalesce(nullif($3, ''), failure_reason),
 			  booted_at    = CASE WHEN $2 = 'running' THEN now() ELSE booted_at END,
+			  active_at    = CASE WHEN $2 = 'running' THEN now() ELSE active_at END,
+			  slept_at     = CASE WHEN $2 = 'sleeping' THEN now() ELSE slept_at END,
+			  -- Gagal bangun: jangan dicoba terus sampai pemiliknya meminta lagi.
+			  wake_requested_at = CASE WHEN $2 = 'sleeping' AND $3 <> '' THEN NULL ELSE wake_requested_at END,
 			  stopped_at   = CASE WHEN $2 IN ('failed', 'destroyed') THEN coalesce(stopped_at, now()) ELSE stopped_at END,
 			  destroyed_at = CASE WHEN $2 = 'destroyed' THEN now() ELSE destroyed_at END,
-			  ports        = CASE WHEN $2 IN ('failed', 'destroyed') THEN '[]' ELSE ports END
+			  ports        = CASE WHEN $2 IN ('failed', 'destroyed', 'sleeping') THEN '[]' ELSE ports END
 			WHERE id = $1`, id, status, truncate(reason, 500))
 		return err
 	})
 }
 
-// notifySandbox memberi tahu pemilik semua sandbox yang cocok dengan where, sekali per jenis.
+// notifySandbox memberi tahu pemilik semua sandbox yang cocok dengan where, sekali per jenis dan per
+// kali tidur.
 func notifySandbox(ctx context.Context, tx pgx.Tx, where, kind, severity, title, body string, args ...any) error {
 	n := len(args)
 	_, err := tx.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO notifications (audience, user_id, kind, severity, title, body, link, dedupe_key)
-		SELECT 'user', s.user_id, $%d, $%d, $%d || s.name, $%d, '#/sandboxes', $%d || ':' || s.id
+		SELECT 'user', s.user_id, $%d, $%d, $%d || s.name, $%d, '#/sandboxes', $%d || ':' || s.id || ':' || coalesce(extract(epoch FROM s.slept_at)::bigint::text, '')
 		FROM sandboxes s WHERE s.user_id IS NOT NULL AND `+where+`
 		ON CONFLICT (dedupe_key) DO NOTHING`, n+1, n+2, n+3, n+4, n+1), append(args, kind, severity, title, body)...)
 	return err
@@ -399,7 +509,23 @@ func (s *Store) sandboxes(ctx context.Context, where string, args ...any) ([]San
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Sandbox])
+	l, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Sandbox])
+	if err != nil || !slices.ContainsFunc(l, func(b Sandbox) bool { return b.SleptAt != nil }) {
+		return l, err
+	}
+	cfg, err := s.SandboxSettings(ctx)
+	for i := range l {
+		l[i].DeleteAt = cfg.deleteAt(l[i].SleptAt)
+	}
+	return l, err
+}
+
+func (c SandboxSettings) deleteAt(slept *time.Time) *time.Time {
+	if slept == nil {
+		return nil
+	}
+	t := slept.AddDate(0, 0, c.SleepDays)
+	return &t
 }
 
 // UserSandboxes: yang masih ada. Yang gagal diberitahukan lewat notifikasi.
@@ -419,41 +545,11 @@ func (s *Store) UserSandbox(ctx context.Context, userID int64, id string) (*Sand
 	return &l[0], nil
 }
 
-// ExtendSandbox menambah waktu, paling lama MaxHours sejak dibuat.
-func (s *Store) ExtendSandbox(ctx context.Context, userID int64, id string, hours int) error {
-	if hours < 1 || hours > maxSandboxHours {
-		return ErrInvalidValue
-	}
-	cfg, err := s.SandboxSettings(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err := s.UserSandbox(ctx, userID, id); err != nil {
-		return err
-	}
-	var draining bool
-	if err := s.Pool.QueryRow(ctx, `SELECT h.upgrade_requested_at IS NOT NULL FROM sandboxes s JOIN hosts h ON h.id = s.host_id WHERE s.id = $1`, id).Scan(&draining); err != nil {
-		return err
-	}
-	if draining {
-		return fmt.Errorf("%w: host sandbox ini menunggu upgrade, jadi waktunya tidak bisa ditambah", ErrConflict)
-	}
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE sandboxes SET expires_at = least(expires_at + make_interval(hours => $3), created_at + make_interval(hours => $4)),
-		  warned_at = NULL, updated_at = now()
-		WHERE id = $1 AND user_id = $2 AND status IN ('provisioning', 'booting', 'running')
-		  AND expires_at > now() AND expires_at < created_at + make_interval(hours => $4)`, id, userID, hours, cfg.MaxHours)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrSandboxTime
-	}
-	return err
-}
-
 // StopSandbox meminta penghapusan; agent mengerjakannya lewat heartbeat. userID 0 = admin.
 func (s *Store) StopSandbox(ctx context.Context, userID int64, id string) error {
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE sandboxes SET status = 'stopping', stopped_at = now(), updated_at = now(), ports = '[]'
-		WHERE id = $1 AND ($2::bigint = 0 OR user_id = $2) AND status IN ('provisioning', 'booting', 'running')`, id, userID)
+		WHERE id = $1 AND ($2::bigint = 0 OR user_id = $2) AND status IN ('provisioning', 'booting', 'running', 'suspending', 'sleeping')`, id, userID)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
@@ -484,7 +580,12 @@ type AdminSandbox struct {
 	Ports     int       `json:"ports"`
 	CreatedAt time.Time `json:"created_at"`
 
-	ExpiresAt *time.Time `json:"expires_at"` // null = tanpa batas
+	Hours     *int       `json:"idle_hours"` // seperti di Sandbox
+	SleepAt   *time.Time `json:"sleep_at"`
+	SleptAt   *time.Time `json:"-"`
+	Waking    bool       `json:"waking"`
+	WakeError string     `json:"wake_error"`
+	DeleteAt  *time.Time `json:"delete_at" db:"-"`
 }
 
 type SandboxPage struct {
@@ -506,8 +607,7 @@ func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error
 		return nil, err
 	}
 	var total, all int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE `+match+`)::int, count(*)::int,
-		coalesce(sum(s.vcpu), 0)::int, coalesce(sum(s.memory_mib), 0)::int, coalesce(sum(s.disk_gib), 0)::int`+from, f.Q).
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE `+match+`)::int, count(*)::int, `+sandboxUsed+from, f.Q).
 		Scan(&total, &all, &p.Used.VCPU, &p.Used.MemoryMiB, &p.Used.DiskGiB); err != nil {
 		return nil, err
 	}
@@ -521,54 +621,90 @@ func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error
 	p.Page = newPage[AdminSandbox](f.Page, total, all)
 	rows, err := s.Pool.Query(ctx, `
 		SELECT s.id, s.name, coalesce(u.username, ''), h.id, h.name, s.vcpu, s.memory_mib, s.disk_gib, s.status,
-		  jsonb_array_length(s.ports), s.created_at, s.expires_at`+from+` AND `+match+`
+		  jsonb_array_length(s.ports), s.created_at, ceil(s.idle_minutes / 60.0)::int, `+sandboxSleepAt+`,
+		  CASE WHEN s.status = 'sleeping' THEN s.slept_at END, `+sandboxWaking+`, `+sandboxWakeError+from+` AND `+match+`
 		ORDER BY s.created_at DESC, s.id LIMIT $2 OFFSET $3`, f.Q, perPage, p.offset())
 	if err != nil {
 		return nil, err
 	}
 	p.Items, err = pgx.AppendRows(p.Items, rows, pgx.RowToStructByPos[AdminSandbox])
+	for i := range p.Items {
+		p.Items[i].DeleteAt = p.Settings.deleteAt(p.Items[i].SleptAt)
+	}
 	return p, err
 }
 
-// ReconcileSandboxes: peringatan dan penghentian menurut waktu, pemilik yang tidak aktif, dan
-// sandbox yang macet sebelum siap.
+// ReconcileSandboxes: menidurkan yang tidak dipakai atau yang akunnya nonaktif, menghapus yang terlalu
+// lama tidur (dengan peringatan), dan membereskan yang macet sebelum siap.
 func (s *Store) ReconcileSandboxes(ctx context.Context, bootTimeout time.Duration) (int64, error) {
+	cfg, err := s.SandboxSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var n int64
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := notifySandbox(ctx, tx, `s.id IN (SELECT id FROM sandboxes WHERE status = 'running' AND warned_at IS NULL AND expires_at < now() + $1::interval)`,
-			"sandbox_expiring", "warn", "Waktu sandbox hampir habis: ", "Sandbox dan isinya dihapus permanen saat waktunya habis. Perpanjang bila masih dipakai.", interval(sandboxWarn)); err != nil {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		exec := func(sql string, args ...any) error {
+			tag, err := tx.Exec(ctx, sql, args...)
+			n += tag.RowsAffected()
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET warned_at = now()
-			WHERE status = 'running' AND warned_at IS NULL AND expires_at < now() + $1::interval`, interval(sandboxWarn)); err != nil {
+		if err := notifySandbox(ctx, tx, `s.status = 'running' AND s.active_at + make_interval(mins => s.idle_minutes) < now() + $1::interval
+			  AND EXISTS (SELECT 1 FROM hosts h WHERE h.id = s.host_id AND NOT `+hostSleepsSQL+`)`,
+			"sandbox_expiring", "warn", "Waktu sandbox hampir habis: ", "Agent di host-nya masih versi lama, jadi sandbox dan isinya dihapus permanen saat waktunya habis. Buka terminalnya bila masih dipakai.", interval(sandboxWarn)); err != nil {
+			return err
+		}
+		// Sehari sebelumnya, atau separuh jalan bila batasnya hanya sehari.
+		if err := notifySandbox(ctx, tx, `s.status = 'sleeping' AND s.slept_at < now() - make_interval(hours => $1)`,
+			"sandbox_deleting", "warn", "Sandbox segera dihapus: ", "Sudah lama tidur tanpa dibuka. Buka sekali bila isinya masih diperlukan, karena setelah dihapus tidak bisa dikembalikan.", cfg.SleepDays*24-min(24, cfg.SleepDays*12)); err != nil {
 			return err
 		}
 		// Tidak pernah diambil agent: tidak ada yang perlu dibersihkan di host.
 		const lost = `s.status = 'provisioning' AND ((s.claimed_at IS NULL AND s.created_at < now() - $1::interval) OR s.claimed_at < now() - $2::interval)`
+		if err := exec(`UPDATE sandboxes s SET status = 'sleeping', failure_reason = 'tidak dinyalakan host tepat waktu', slept_at = now(), updated_at = now()
+			WHERE s.booted_at IS NOT NULL AND `+lost, interval(sandboxClaimWait), interval(LeaseDuration)); err != nil {
+			return err
+		}
 		if err := notifySandbox(ctx, tx, lost, "sandbox_failed", "warn", "Sandbox gagal dibuat: ", "Host tidak menyalakan VM tepat waktu. Coba buat lagi.", interval(sandboxClaimWait), interval(LeaseDuration)); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE sandboxes s SET status = 'failed', failure_reason = 'tidak dinyalakan host tepat waktu', stopped_at = now(), updated_at = now()
-			WHERE `+lost, interval(sandboxClaimWait), interval(LeaseDuration))
-		if err != nil {
+		if err := exec(`UPDATE sandboxes s SET status = 'failed', failure_reason = 'tidak dinyalakan host tepat waktu', stopped_at = now(), updated_at = now()
+			WHERE `+lost, interval(sandboxClaimWait), interval(LeaseDuration)); err != nil {
 			return err
 		}
-		n = tag.RowsAffected()
-		tag, err = tx.Exec(ctx, `
+		if err := exec(`
 			UPDATE sandboxes s SET status = 'stopping', stopped_at = now(), updated_at = now(), ports = '[]',
-			  failure_reason = CASE WHEN s.expires_at < now() THEN 'waktu habis' WHEN s.status = 'booting' THEN 'boot timeout' ELSE 'akun tidak aktif' END
-			WHERE s.status IN ('provisioning', 'booting', 'running') AND (s.expires_at < now()
-			  OR (s.status = 'booting' AND s.created_at < now() - $1::interval)
-			  OR s.user_id IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id AND u.disabled))`, interval(bootTimeout))
-		n += tag.RowsAffected()
-		return err
+			  failure_reason = CASE WHEN s.user_id IS NULL THEN 'akun dihapus' WHEN s.status = 'sleeping' THEN 'terlalu lama tidur' ELSE 'boot timeout' END
+			WHERE (s.user_id IS NULL AND s.status IN ('provisioning', 'booting', 'running', 'suspending', 'sleeping'))
+			  OR (s.status = 'booting' AND s.booted_at IS NULL AND s.claimed_at < now() - $1::interval)
+			  OR (s.status = 'sleeping' AND s.slept_at < now() - make_interval(days => $2))`, interval(bootTimeout), cfg.SleepDays); err != nil {
+			return err
+		}
+		return exec(`
+			UPDATE sandboxes s SET status = CASE WHEN `+hostSleepsSQL+` THEN 'suspending' ELSE 'stopping' END, updated_at = now(), ports = '[]',
+			  stopped_at = CASE WHEN `+hostSleepsSQL+` THEN s.stopped_at ELSE now() END, wake_requested_at = NULL
+			FROM hosts h WHERE h.id = s.host_id AND ((s.status = 'booting' AND s.booted_at IS NOT NULL AND s.claimed_at < now() - $1::interval)
+			  OR (s.status = 'running' AND (s.active_at + make_interval(mins => s.idle_minutes) < now()
+			    OR EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id AND u.disabled))))`, interval(bootTimeout))
 	})
 	return n, err
 }
 
-// failHostSandboxes menandai gagal semua sandbox di host yang mati atau dicabut.
-func failHostSandboxes(ctx context.Context, tx pgx.Tx, hosts, reason string, args ...any) error {
-	where := `s.status IN ('provisioning', 'booting', 'running', 'stopping') AND s.host_id IN (` + hosts + `)`
+// sleepHostSandboxes: host mati, tetapi disk sandbox-nya masih ada di sana. Bisa dibuka lagi setelah
+// host kembali.
+func sleepHostSandboxes(ctx context.Context, tx pgx.Tx, hosts string) error {
+	_, err := tx.Exec(ctx, `UPDATE sandboxes s SET status = 'sleeping', slept_at = now(), updated_at = now(), ports = '[]'
+		FROM hosts h WHERE h.id = s.host_id AND `+hostSleepsSQL+` AND s.booted_at IS NOT NULL
+		  AND s.status IN ('provisioning', 'booting', 'running', 'suspending') AND h.id IN (`+hosts+`)`)
+	return err
+}
+
+// failHostSandboxes menandai gagal sandbox di host yang dicabut, atau yang tidak bisa tidur di host yang
+// mati. asleep: termasuk yang sedang tidur.
+func failHostSandboxes(ctx context.Context, tx pgx.Tx, hosts, reason string, asleep bool, args ...any) error {
+	where := sandboxAlive + ` AND s.host_id IN (` + hosts + `)`
+	if !asleep {
+		where += ` AND s.status <> 'sleeping'`
+	}
 	if err := notifySandbox(ctx, tx, where, "sandbox_failed", "warn", "Sandbox berhenti: ", "Host-nya mati atau dilepas. Isinya hilang; buat sandbox baru untuk melanjutkan.", args...); err != nil {
 		return err
 	}

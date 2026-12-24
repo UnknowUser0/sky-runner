@@ -122,7 +122,9 @@ func stage2() {
 	_ = os.Symlink("/proc/self/fd", "/dev/fd")
 	_ = unix.Sethostname([]byte("sky-runner"))
 	// Nama host harus resolve, kalau tidak setiap sudo menunggu dan mengeluh.
-	_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost sky-runner\n::1 localhost\n"), 0o644)
+	if !cmdlineFlag(sandboxFlag) { // sandbox menulis miliknya sendiri, sekali
+		_ = os.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost sky-runner\n::1 localhost\n"), 0o644)
+	}
 
 	r := newReaper()
 	go r.loop()

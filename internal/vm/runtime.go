@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -111,7 +112,8 @@ func run(stdin string, name string, args ...string) error {
 }
 
 // Prepare: firewall baru, cgroup, dan pembersihan semua sisa VM dari proses agent
-// sebelumnya (VM tidak bisa diambil alih lintas restart, lihat docs/limitations.md).
+// sebelumnya (VM tidak bisa diambil alih lintas restart, lihat docs/limitations.md). Disk sandbox
+// disimpan; controller yang meminta penghapusannya bila memang sudah tidak ada.
 func (f *Firecracker) Prepare(ctx context.Context) error {
 	for _, p := range []string{"images", "jailer", "logs"} {
 		if err := os.MkdirAll(filepath.Join(f.cfg.StateDir, p), 0o750); err != nil {
@@ -176,10 +178,84 @@ func (f *Firecracker) cleanupOrphans() {
 		}
 	}
 	for id := range ids {
-		if ValidID(id) {
+		switch {
+		case !ValidID(id):
+		case f.keepsDisk(id):
+			_ = f.stop(id)
+		default:
 			_ = f.Destroy(id)
 		}
 	}
+}
+
+// scratchName adalah disk tulis VM di dalam chroot-nya; semua isi sandbox ada di sana.
+const scratchName = "scratch.ext4"
+
+// keepsDisk: sandbox yang disknya tersimpan di salah satu disk yang terpasang.
+func (f *Firecracker) keepsDisk(id string) bool {
+	return strings.HasPrefix(id, "sb-") && slices.ContainsFunc(f.stateDirs(), func(dir string) bool {
+		_, err := os.Stat(filepath.Join(f.vmDir(dir, id), "root", scratchName))
+		return err == nil
+	})
+}
+
+// Asleep membaca disk setiap kali, jadi disk yang baru dipasang lagi langsung terlihat.
+func (f *Firecracker) Asleep() []string {
+	var out []string
+	for _, dir := range f.stateDirs() {
+		found, _ := filepath.Glob(filepath.Join(f.vmDir(dir, "sb-*"), "root", scratchName))
+		for _, p := range found {
+			id := filepath.Base(filepath.Dir(filepath.Dir(p)))
+			if _, live := f.slots.Lookup(id); !live && ValidID(id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// Sleep: guest menghentikan programnya dan menulis semua isinya ke disk, lalu VM dimatikan.
+func (f *Firecracker) Sleep(id string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("id VM tidak valid: %q", id)
+	}
+	var errs []error
+	select {
+	case <-f.Exited(id): // sudah mati sendiri
+	default:
+		if err := f.halt(id); err != nil {
+			errs = append(errs, fmt.Errorf("guest tidak berhenti dengan rapi: %w", err))
+		}
+	}
+	scratch := filepath.Join(f.root(id), scratchName)
+	errs = append(errs, f.stop(id))
+	// Firecracker menulis lewat page cache host; pastikan sampai ke disk sebelum dilaporkan aman.
+	if fh, err := os.Open(scratch); err == nil {
+		errs = append(errs, fh.Sync())
+		fh.Close()
+	}
+	return errors.Join(errs...)
+}
+
+// halt meminta guest berhenti; jawabannya datang setelah semuanya tertulis.
+func (f *Firecracker) halt(id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := f.Dial(ctx, id, relay.PortControl)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	deadline, _ := ctx.Deadline()
+	_ = c.SetDeadline(deadline)
+	if _, err := io.WriteString(c, `{"op":"halt"}`+"\n"); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(io.LimitReader(c, 4<<10)).ReadString('\n')
+	if err == nil && strings.TrimSpace(line) != "{}" {
+		err = fmt.Errorf("jawaban guest: %s", strings.TrimSpace(line))
+	}
+	return err
 }
 
 // Start: slot -> netns + bridge + tap -> disk -> jailer -> konfigurasi -> InstanceStart.
@@ -267,7 +343,35 @@ func (f *Firecracker) setupNetwork(id string, s Slot, sandbox bool) error {
 	return run(addVMRule(s, sandbox), "nft", "-f", "-")
 }
 
+// wakeDisk memakai lagi disk sandbox yang tidur, bersama base image yang dipakainya sejak dibuat: isi
+// overlay hanya cocok dengan image itu. Sisa jailer dibuang karena jailer menolak berkas yang sudah ada.
+func (f *Firecracker) wakeDisk(id string, slot Slot) error {
+	root := f.root(id)
+	keep := []string{"vmlinux", "rootfs.ext4", guestDisk, scratchName}
+	if _, err := os.Stat(filepath.Join(root, scratchName)); err != nil {
+		return fmt.Errorf("disk sandbox tidak ditemukan: %w", err)
+	}
+	es, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if !slices.Contains(keep, e.Name()) {
+			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Chown(filepath.Join(root, scratchName), slot.UID, slot.GID); err != nil {
+		return err
+	}
+	return os.Chown(root, slot.UID, slot.GID)
+}
+
 func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
+	if s.Resume {
+		return f.wakeDisk(s.ID, slot)
+	}
 	root, imagesDir := f.root(s.ID), filepath.Join(f.dirOf(s.ID), "images")
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return err
@@ -283,7 +387,7 @@ func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
 			return fmt.Errorf("hard link %s: %w", name, err)
 		}
 	}
-	scratch := filepath.Join(root, "scratch.ext4")
+	scratch := filepath.Join(root, scratchName)
 	fh, err := os.OpenFile(scratch, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -333,7 +437,7 @@ func (f *Firecracker) startJailer(s agent.Spec, slot Slot) error {
 	cmd.Stdout, cmd.Stderr = capped, capped
 	// Tanpa Pdeathsig: jailer mengganti uid sebelum exec firecracker, dan kernel
 	// menghapus pdeathsig saat kredensial berubah. Yang menjamin VM ikut mati saat
-	// agent berhenti adalah systemd (KillMode=control-group, cgroup VM ada di bawah
+	// agent berhenti adalah systemd (KillMode=mixed, cgroup VM ada di bawah
 	// cgroup service) plus pembersihan sisa di Prepare.
 	if err := cmd.Start(); err != nil {
 		logf.Close()
@@ -440,6 +544,16 @@ func (f *Firecracker) Destroy(id string) error {
 	if !ValidID(id) {
 		return fmt.Errorf("id VM tidak valid: %q", id)
 	}
+	errs := []error{f.stop(id)}
+	// id sudah divalidasi regex, jadi path ini pasti di bawah chroot base.
+	for _, dir := range f.stateDirs() {
+		errs = append(errs, os.RemoveAll(f.vmDir(dir, id)))
+	}
+	return errors.Join(errs...)
+}
+
+// stop mematikan proses VM dan melepas cgroup, jaringan, dan slotnya. Disknya tidak disentuh.
+func (f *Firecracker) stop(id string) error {
 	var errs []error
 	f.mu.Lock()
 	p := f.procs[id]
@@ -477,12 +591,6 @@ func (f *Firecracker) Destroy(id string) error {
 	// Menghapus netns ikut menghapus tap, bridge, dan pasangan veth (sisi host juga).
 	if _, err := os.Stat("/var/run/netns/" + id); err == nil {
 		if err := run("", "ip", "netns", "del", id); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	// id sudah divalidasi regex, jadi path ini pasti di bawah chroot base.
-	for _, dir := range f.stateDirs() {
-		if err := os.RemoveAll(f.vmDir(dir, id)); err != nil {
 			errs = append(errs, err)
 		}
 	}

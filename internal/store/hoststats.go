@@ -35,7 +35,7 @@ func (s *Store) HostStats(ctx context.Context, hostID string) (*HostStats, error
 		WHERE v.host_id = $1 AND v.status NOT IN ('destroyed', 'failed')
 		UNION ALL
 		SELECT id, 'sandbox', status, vcpu, memory_mib, disk_gib, '', 0, created_at
-		FROM sandboxes WHERE host_id = $1 AND status NOT IN ('destroyed', 'failed')
+		FROM machines WHERE id LIKE 'sb-%' AND host_id = $1 AND status NOT IN ('destroyed', 'failed')
 		ORDER BY 9`, hostID)
 	if err != nil {
 		return nil, err

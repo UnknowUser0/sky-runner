@@ -33,8 +33,9 @@ type Job struct {
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
 	AllowForkJobs  bool   `json:"allow_fork_jobs"`
-	Image          string `json:"image"` // kosong dari controller lama: images.Default
-	Disk           string `json:"disk"`  // kosong = disk utama
+	Resume         bool   `json:"resume"` // sandbox yang bangun dari tidur: pakai disk yang sudah ada
+	Image          string `json:"image"`  // kosong dari controller lama: images.Default
+	Disk           string `json:"disk"`   // kosong = disk utama
 }
 
 // Report adalah kondisi mesin yang dikirim di setiap heartbeat: kapasitas VM
@@ -46,10 +47,18 @@ type Report struct {
 	Info  json.RawMessage
 }
 
+// Orders adalah perintah controller di jawaban heartbeat.
+type Orders struct {
+	Destroy []string `json:"destroy"`
+	Sleep   []string `json:"sleep"` // sandbox yang ditidurkan: VM mati, disk disimpan
+	Upgrade bool     `json:"upgrade"`
+}
+
 // Controller adalah API controller yang dipakai Manager (diganti fake di test).
 type Controller interface {
-	// Heartbeat melapor VM yang hidup beserta kapasitas dan detail mesin terkini (rep boleh nil).
-	Heartbeat(ctx context.Context, version string, vms []string, rep *Report) (destroy []string, upgrade bool, err error)
+	// Heartbeat melapor VM yang hidup, sandbox yang tidur, serta kapasitas dan detail mesin terkini
+	// (rep boleh nil).
+	Heartbeat(ctx context.Context, version string, vms, asleep []string, rep *Report) (Orders, error)
 	// UpgradeResult melaporkan akhir upgrade yang tidak me-restart agent (gagal, atau sudah terbaru).
 	UpgradeResult(ctx context.Context, failure string) error
 	// Goodbye memberi tahu controller bahwa agent berhenti dengan sengaja.
@@ -152,21 +161,20 @@ func (c *HTTPClient) Goodbye(ctx context.Context) error {
 	return err
 }
 
-func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms []string, rep *Report) ([]string, bool, error) {
-	var out struct {
-		Destroy []string `json:"destroy"`
-		Upgrade bool     `json:"upgrade"`
-	}
+func (c *HTTPClient) Heartbeat(ctx context.Context, version string, vms, asleep []string, rep *Report) (out Orders, err error) {
 	if vms == nil {
 		vms = []string{}
 	}
 	body := map[string]any{"agent_version": version, "vms": vms}
+	if len(asleep) > 0 { // controller sebelum v0.8 menolak field yang tidak dikenalnya
+		body["asleep"] = asleep
+	}
 	if rep != nil {
 		body["host"] = map[string]any{"vcpu_total": rep.Total.VCPU, "memory_mib_total": rep.Total.MemoryMiB,
 			"disk_gib_total": rep.Total.DiskGiB, "info": rep.Info}
 	}
-	_, err := c.post(ctx, "/agent/v1/heartbeat", body, &out)
-	return out.Destroy, out.Upgrade, err
+	_, err = c.post(ctx, "/agent/v1/heartbeat", body, &out)
+	return out, err
 }
 
 func (c *HTTPClient) UpgradeResult(ctx context.Context, failure string) error {

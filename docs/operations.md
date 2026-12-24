@@ -235,7 +235,9 @@ Layanan bersama: tiap instalasi GitHub App menjadi satu tenant dengan kuota defa
 
 ### Sandbox
 
-Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk mematikannya; sandbox yang sudah menyala tetap jalan sampai waktunya habis atau dihapus dari daftar di halaman yang sama. Sebelum upgrade agent, lihat daftar itu: semua sandbox di host tersebut ikut berhenti. **Upgrade agent** dari konsol menunggu semua VM selesai, jadi sandbox tanpa batas harus dihapus dulu.
+Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk mematikannya; sandbox yang sudah menyala tetap jalan sampai tidur atau dihapus dari daftar di halaman yang sama, dan yang tidur tidak bisa dibangunkan. Restart dan upgrade agent menidurkan semua sandbox di host itu tanpa menghapus isinya. **Upgrade agent** dari konsol menunggu job selesai dulu.
+
+Disk sandbox ada di `<state dir>/jailer/firecracker/sb-*/root/scratch.ext4`. Jangan hapus manual; hapus sandbox-nya dari konsol.
 
 Bila terminal terus "Menyambungkan…", periksa WebSocket di reverse proxy (docs/install.md §3) dan log agent dengan `journalctl -u sky-agent`.
 

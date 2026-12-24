@@ -18,7 +18,11 @@ type fakeCtrl struct {
 	mu       sync.Mutex
 	jobs     []Job
 	reports  map[string][]string
-	destroy  []string // dikirim sekali pada heartbeat berikutnya
+	destroy  []string          // dikirim sekali pada heartbeat berikutnya
+	sleep    []string          // sama
+	reasons  map[string]string // alasan laporan terakhir
+	alive    []string          // isi heartbeat terakhir
+	asleep   []string
 	jitCalls int
 	upgrade  bool
 	results  []string
@@ -26,12 +30,13 @@ type fakeCtrl struct {
 
 func (f *fakeCtrl) Goodbye(context.Context) error { return nil }
 
-func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, _ []string, _ *Report) ([]string, bool, error) {
+func (f *fakeCtrl) Heartbeat(_ context.Context, _ string, vms, asleep []string, _ *Report) (Orders, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	d := f.destroy
-	f.destroy = nil
-	return d, f.upgrade, nil
+	f.alive, f.asleep = vms, asleep
+	o := Orders{Destroy: f.destroy, Sleep: f.sleep, Upgrade: f.upgrade}
+	f.destroy, f.sleep = nil, nil
+	return o, nil
 }
 func (f *fakeCtrl) UpgradeResult(_ context.Context, failure string) error {
 	f.mu.Lock()
@@ -52,9 +57,13 @@ func (f *fakeCtrl) Claim(ctx context.Context, free Capacity, _ int) (*Job, error
 	sleep(ctx, 5*time.Millisecond) // long-poll singkat
 	return nil, nil
 }
-func (f *fakeCtrl) Report(_ context.Context, id, status, _ string) error {
+func (f *fakeCtrl) Report(_ context.Context, id, status, reason string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.reasons == nil {
+		f.reasons = map[string]string{}
+	}
+	f.reasons[id] = reason
 	f.reports[id] = append(f.reports[id], status)
 	return nil
 }
@@ -76,7 +85,9 @@ type fakeRT struct {
 	exits     map[string]chan struct{}
 	served    map[string]string
 	destroyed []string
+	asleep    []string
 	failStart string
+	slowSleep chan struct{} // bila ada, Sleep menunggu sampai ditutup
 	dials     int
 }
 
@@ -89,9 +100,32 @@ func (r *fakeRT) Start(_ context.Context, s Spec) error {
 		return errors.New("kvm meledak")
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s.Resume != slices.Contains(r.asleep, s.ID) {
+		return errors.New("resume tidak sesuai isi disk")
+	}
+	r.asleep = slices.DeleteFunc(r.asleep, func(id string) bool { return id == s.ID })
 	r.exits[s.ID] = make(chan struct{})
-	r.mu.Unlock()
 	return nil
+}
+func (r *fakeRT) Sleep(id string) error {
+	r.mu.Lock()
+	wait := r.slowSleep
+	r.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Contains(r.asleep, id) {
+		r.asleep = append(r.asleep, id)
+	}
+	return nil
+}
+func (r *fakeRT) Asleep() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.asleep)
 }
 func (r *fakeRT) ServeJIT(_ context.Context, id, cfg string) error {
 	r.mu.Lock()
@@ -144,6 +178,111 @@ func TestManagerSandbox(t *testing.T) {
 	defer ctrl.mu.Unlock()
 	if ctrl.jitCalls != 0 || len(rt.served) != 0 {
 		t.Fatal("sandbox tidak boleh meminta JIT config")
+	}
+}
+
+// Sandbox tidur karena sebab apa pun selain perintah hapus; disknya tidak pernah ikut hilang.
+func TestManagerSandboxSleep(t *testing.T) {
+	box := func(id string, resume bool) Job {
+		return Job{ID: id, Kind: "sandbox", VCPU: 1, MemoryMiB: 2048, DiskGiB: 10, TimeoutMinutes: 1440, Resume: resume}
+	}
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{box("sb-a", false), box("sb-b", false), box("sb-c", false)}}
+	rt := newFakeRT()
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.DiscardHandler), BootTimeout: time.Second,
+		Total: Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 200}, HeartbeatEvery: 5 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	last := func(id, want string, n int) {
+		t.Helper()
+		waitFor(t, id+" "+want, func() bool {
+			s := ctrl.statuses(id)
+			return len(s) == n && s[n-1] == want
+		})
+	}
+	order := func(f func()) { ctrl.mu.Lock(); f(); ctrl.mu.Unlock() }
+	for _, id := range []string{"sb-a", "sb-b", "sb-c"} {
+		last(id, "ready", 2)
+	}
+
+	// Diminta tidur, lalu dibangunkan selagi proses tidurnya belum selesai.
+	slow := make(chan struct{})
+	rt.mu.Lock()
+	rt.slowSleep = slow
+	rt.mu.Unlock()
+	order(func() { ctrl.sleep = []string{"sb-a"} })
+	time.Sleep(30 * time.Millisecond)
+	order(func() { ctrl.jobs = []Job{box("sb-a", true)} })
+	time.Sleep(30 * time.Millisecond)
+	if s := ctrl.statuses("sb-a"); len(s) != 2 {
+		t.Fatalf("dibangunkan sebelum selesai tidur: %v", s)
+	}
+	rt.mu.Lock()
+	rt.slowSleep = nil
+	rt.mu.Unlock()
+	close(slow)
+	last("sb-a", "ready", 5) // booting ready sleeping booting ready
+	if !slices.Contains(m.Running(), "sb-a") {
+		t.Fatal("entri lama menghapus entri baru")
+	}
+
+	// Dimatikan dari dalam: tidur, dan terlapor di heartbeat.
+	rt.exit("sb-b")
+	last("sb-b", "sleeping", 3)
+	waitFor(t, "sb-b terlapor tidur", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return slices.Equal(ctrl.asleep, []string{"sb-b"}) && !slices.Contains(ctrl.alive, "sb-b")
+	})
+
+	// Gagal bangun: kembali tidur dengan sebabnya, bukan dihapus.
+	rt.mu.Lock()
+	rt.failStart = "sb-b"
+	rt.mu.Unlock()
+	order(func() { ctrl.jobs = []Job{box("sb-b", true)} })
+	last("sb-b", "sleeping", 4)
+	order(func() {
+		if ctrl.reasons["sb-b"] == "" {
+			t.Error("sebab gagal bangun tidak dilaporkan")
+		}
+	})
+
+	order(func() { ctrl.destroy = []string{"sb-c"} })
+	last("sb-c", "destroyed", 3)
+	cancel()
+	<-done
+	last("sb-a", "sleeping", 6)
+	if !slices.Equal(rt.destroyed, []string{"sb-c"}) {
+		t.Fatalf("destroyed = %v", rt.destroyed)
+	}
+}
+
+// Upgrade menunggu job, lalu menidurkan sandbox yang tersisa.
+func TestManagerUpgradeSleepsSandboxes(t *testing.T) {
+	ctrl := &fakeCtrl{reports: map[string][]string{}, jobs: []Job{
+		{ID: "sr-1", VCPU: 1, MemoryMiB: 1024, DiskGiB: 5, TimeoutMinutes: 10},
+		{ID: "sb-a", Kind: "sandbox", VCPU: 1, MemoryMiB: 1024, DiskGiB: 5, TimeoutMinutes: 10}}}
+	rt := newFakeRT()
+	var calls atomic.Int32
+	m := &Manager{Ctrl: ctrl, RT: rt, Log: slog.New(slog.DiscardHandler), BootTimeout: time.Second,
+		Total: Capacity{VCPU: 8, MemoryMiB: 8192, DiskGiB: 100}, HeartbeatEvery: 5 * time.Millisecond,
+		Upgrade: func(context.Context) error { calls.Add(1); return errors.New("x") }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "keduanya siap", func() bool { return len(ctrl.statuses("sr-1")) == 2 && len(ctrl.statuses("sb-a")) == 2 })
+	ctrl.mu.Lock()
+	ctrl.upgrade = true
+	ctrl.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	if s := ctrl.statuses("sb-a"); len(s) != 2 || calls.Load() != 0 {
+		t.Fatalf("sandbox ditidurkan selagi job berjalan: %v", s)
+	}
+	rt.exit("sr-1")
+	waitFor(t, "upgrade", func() bool { return calls.Load() > 0 })
+	if s := ctrl.statuses("sb-a"); s[len(s)-1] != "sleeping" {
+		t.Fatalf("%v", s)
 	}
 }
 

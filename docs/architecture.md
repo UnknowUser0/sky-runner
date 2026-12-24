@@ -65,7 +65,7 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 | `vm_requests` | id internal | **Permintaan kapasitas**: satu per job `queued` yang lolos validasi. Inilah antrean yang di-claim agent |
 | `vms` | id internal (dipakai juga sebagai nama runner) | Satu microVM. Terhubung ke `vm_requests`, dan ke `jobs` setelah runner mengambil job |
 | `hosts` | id internal | Host agent terdaftar: kapasitas vCPU/RAM/disk (setelah cadangan host), heartbeat terakhir, versi, status `active` / `unhealthy` / `draining` / `revoked` |
-| `sandboxes` | `sb-` + id acak | VM sekali pakai milik satu pengguna (§10.5) |
+| `sandboxes` | `sb-` + id acak | VM milik satu pengguna (§10.5) |
 | `cli_tokens` | hash token | Perangkat yang masuk lewat `sky-sbx`, 30 hari |
 | `host_join_tokens` | hash token | Token sekali pakai untuk mendaftarkan host baru |
 | `labels` | nama label | Tabel `labels` (migrasi 0007), diatur admin di konsol; diisi awal dari `config/labels.yaml` (lihat §8) |
@@ -292,7 +292,7 @@ Implementasi: `internal/agent` (loop dan lifecycle, diuji dengan hypervisor tiru
 Catatan implementasi:
 - **cgroup**: unit systemd memakai `Delegate=yes`. Agent memindahkan dirinya ke `<service>/agent` (aturan "no internal processes" cgroup v2) dan menaruh VM di `<service>/vms/<id>`.
 - **Docker di host yang sama**: Docker memasang policy DROP di chain FORWARD iptables. Agent menambahkan pengecualian `srh+` di chain `DOCKER-USER`; filter sebenarnya tetap di tabel nftables `sky_runner` yang berjalan lebih dulu (prioritas `filter - 1`). **(perlu dicek ulang di host nyata)**
-- **Restart agent**: VM tidak diambil alih. Saat service berhenti, systemd menghentikan seluruh cgroup service termasuk VM. Saat start, agent menghapus semua sisa `sr-*` (netns, chroot, cgroup) dan controller menandai VM yang hilang lewat heartbeat.
+- **Restart agent**: VM tidak diambil alih. Saat service berhenti, agent menidurkan sandbox lebih dulu (`KillMode=mixed`), lalu systemd menghentikan sisa cgroup service termasuk VM job. Saat start, agent menghapus semua sisa VM (netns, chroot, cgroup) kecuali disk sandbox, dan controller menandai VM yang hilang lewat heartbeat.
 - **`--new-pid-ns` belum dipakai**: dengan opsi itu jailer melakukan fork, sehingga agent tidak lagi bisa menunggu proses VM secara langsung. Kandidat hardening setelah uji KVM nyata (perlu cara menunggu proses VM lewat pidfd atau file pid jailer).
 - Perilaku jailer terhadap direktori chroot yang sudah dibuat agent sebelumnya: **perlu dicek ulang** pada uji e2e KVM.
 
@@ -335,11 +335,13 @@ Per VM: netns sendiri + veth + tap. NAT dan filter di host memakai satu tabel nf
 VM milik pengguna, bukan job. Datanya di tabel `sandboxes` (migrasi 0015); view `machines` menggabungkannya dengan `vms`, sehingga semua hitungan kapasitas memakai angka yang sama.
 
 - **Jatah**: batas vCPU, RAM, dan disk untuk semua sandbox bersama-sama (0 = mati). Ini batas atas, bukan cadangan: penempatan job tidak melihatnya. Sandbox ditempatkan langsung saat dibuat atau ditolak; tidak ada antrean.
-- **Ukuran dan durasi**: disimpan bersama jatah di setelan `sandbox`; ukuran yang tidak pernah diubah memakai bawaan di `internal/store/sandbox.go`. Ukuran nonaktif dan sandbox tanpa batas waktu (`expires_at` NULL, migrasi 0017) hanya untuk admin; perannya dibaca dari database saat sandbox dibuat.
-- **Syarat host**: agent v0.6.0 dan base image v0.6.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
+- **Ukuran dan durasi**: disimpan bersama jatah di setelan `sandbox`; ukuran yang tidak pernah diubah memakai bawaan di `internal/store/sandbox.go`. Pilihan nonaktif dan sandbox yang tidak pernah tidur (`idle_minutes` NULL) hanya untuk admin; perannya dibaca dari database saat sandbox dibuat.
+- **Tidur** (migrasi 0018): `active_at` diperbarui selama ada terminal atau SSH. Setelah `idle_minutes`, controller menandai `suspending` dan heartbeat menyuruh agent menidurkannya. Guest menghentikan programnya dan menulis semuanya ke disk (`halt` di port 7002), lalu VM, jaringan, dan slotnya dilepas; `scratch.ext4` dan hard link base image-nya tetap di chroot. Status `sleeping` dihitung 0 vCPU dan 0 RAM di view `machines`.
+- **Bangun**: konsol atau `sky-sbx` mengisi `wake_requested_at` dan memperbaruinya selama pengguna menunggu. Claim host yang sama menyalakannya bila host dan jatah cukup, mendahului job. Yang gagal kembali tidur dengan sebabnya. Agent melaporkan disk yang tersimpan di heartbeat (`asleep`), jadi host yang mati tidak menghilangkan sandbox.
+- **Syarat host**: agent v0.8.0 dan base image v0.7.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.
 - **Jalur**: agent membuka WebSocket perintah ke `/agent/v1/control`. Saat pengguna membuka terminal, controller meminta agent membuka satu WebSocket lagi (`/agent/v1/sessions/{id}`) dan menyambungkannya ke port vsock di VM: 7001 terminal, 7002 kendali, 7022 SSH (`internal/relay`). Host tetap tanpa port masuk.
 - **Di dalam VM**: boot arg `sky.sandbox=1` membuat `sky-guest` menjalankan shell yang bertahan antar-koneksi, `sshd` lewat vsock, dan `cloudflared` untuk tiap port yang dibagikan, alih-alih runner.
-- **Batas**: 16 sesi dan 100 Mbit/s per sandbox di relay, 3 port HTTP, 24 jam sejak dibuat.
+- **Batas**: 16 sesi dan 100 Mbit/s per sandbox di relay, 3 port HTTP. Dihapus setelah tidur `sleep_days` (bawaan 7 hari).
 - **`sky-sbx`**: memakai program `ssh` di komputer pengguna, dengan dirinya sendiri sebagai `ProxyCommand`. `ssh sbx_ID@sky-sbx` memakai blok `Host sky-sbx` yang ditulis `login`; di dalam VM, `sbx_ID` adalah nama lain untuk user `runner`. Login disetujui di browser; token CLI hanya berlaku di `/api/cli/v1`.
 
 ## 11. Base image (dibangun CI, tanpa Docker socket)

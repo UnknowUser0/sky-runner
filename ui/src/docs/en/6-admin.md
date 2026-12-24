@@ -23,14 +23,18 @@ Changes apply to the next job, without a restart.
 
 ## Sandboxes
 
-[Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent and image v0.6.0 or newer.
+[Sandboxes](/#/docs/sandbox) are off until you set a quota on the [Sandbox](/dashboard#/sandboxes) page. The quota caps all sandboxes combined and isn't reserved: runners use it whenever sandboxes don't. Hosts need agent v0.8.0 and image v0.7.0 or newer.
 
-On the same page, **Sizes and durations** sets the sandbox sizes and duration options. You can add, change, delete, or turn off sizes. Sandboxes that are already running don't change.
+On the same page, you can add, change, delete, or turn off each size and each **time before sleep**. Existing sandboxes don't change.
+
+A sleeping sandbox gives back its vCPUs and RAM, but its disk still counts. It's deleted after 7 days without being opened; change that number in **Set quota**.
 
 Two things are for admins only:
 
-- Admins can still use sizes that are off.
-- When creating a sandbox, admins can pick **No limit**. That sandbox runs until it's deleted and uses quota the whole time. Its contents are still lost if the agent or host restarts, and an agent upgrade on that host waits until the sandbox is deleted.
+- Admins can still use sizes and durations that are off.
+- When creating a sandbox, admins can pick **Never sleeps**. That sandbox uses quota until it's deleted, and starts again on its own after the agent or host restarts.
+
+An agent upgrade puts every sandbox on that host to sleep once its jobs finish. Their contents stay.
 
 ## Updating
 

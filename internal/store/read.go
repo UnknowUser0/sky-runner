@@ -147,8 +147,8 @@ func (s *Store) Load(ctx context.Context) ([]LoadPoint, error) {
 		WITH w AS (SELECT now() - interval '24 hours' AS lo),
 		v AS (
 			SELECT vcpu, greatest(created_at, w.lo) AS a,
-			  CASE WHEN status IN ('destroyed', 'failed') THEN coalesce(destroyed_at, stopped_at, updated_at) END AS b
-			FROM machines, w WHERE status NOT IN ('destroyed', 'failed') OR updated_at > now() - interval '24 hours'
+			  CASE WHEN status IN ('destroyed', 'failed', 'sleeping') THEN coalesce(destroyed_at, stopped_at, updated_at) END AS b
+			FROM machines, w WHERE status NOT IN ('destroyed', 'failed', 'sleeping') OR updated_at > now() - interval '24 hours'
 		),
 		ev AS (
 			SELECT a AS t, vcpu AS d FROM v, w WHERE coalesce(b, now()) > w.lo
@@ -211,7 +211,7 @@ func (s *Store) Hosts(ctx context.Context) ([]HostRow, error) {
 func (s *Store) hosts(ctx context.Context, where, order string, args ...any) ([]HostRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT h.id, h.name, `+hostStatusSQL("h.")+`, h.vcpu_total, h.memory_mib_total, h.disk_gib_total, h.agent_version, h.last_heartbeat_at,
-		       count(v.id)::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, coalesce(sum(v.disk_gib), 0)::int, h.info,
+		       (count(v.id) FILTER (WHERE v.status <> 'sleeping'))::int, coalesce(sum(v.vcpu), 0)::int, coalesce(sum(v.memory_mib), 0)::int, coalesce(sum(v.disk_gib), 0)::int, h.info,
 		       h.upgrade_requested_at IS NOT NULL, h.upgrade_error, `+canUpgradeSQL+`, h.images, h.image_state,
 		       h.disks, h.disk_state, (SELECT coalesce(jsonb_object_agg(x.disk, x.gib), '{}') FROM (
 		         SELECT m.disk, sum(m.disk_gib) AS gib FROM machines m WHERE m.host_id = h.id AND m.status NOT IN ('destroyed', 'failed') GROUP BY m.disk) x)
@@ -406,7 +406,7 @@ func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 			FROM hosts WHERE id = $1 OR name = $1 ON CONFLICT (dedupe_key) DO NOTHING`, hostID); err != nil {
 			return err
 		}
-		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE id = $1 OR name = $1`, "host dicabut", hostID); err != nil {
+		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE id = $1 OR name = $1`, "host dicabut", true, hostID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
