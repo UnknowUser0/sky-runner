@@ -14,6 +14,8 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -31,8 +33,10 @@ const (
 	hostCID   = 2    // VMADDR_CID_HOST
 	runnerUID = 1001
 	runnerGID = 1001
-	runnerDir = "/home/runner/actions-runner"
-	jobHook   = "/opt/sky-runner/job-started.sh"
+	runnerDir = "/opt/actions-runner" // di luar home, supaya tidak terlihat di sandbox
+	// Folder kerja job tetap di lokasi lama: isi actions/cache disimpan relatif terhadapnya.
+	workDir = "/home/runner/actions-runner/_work"
+	jobHook = "/opt/sky-runner/job-started.sh"
 )
 
 func logf(format string, a ...any) {
@@ -167,6 +171,11 @@ func stage2() {
 		fatal("ambil JIT config: %v", err)
 	}
 	logf("JIT config diterima, menjalankan runner")
+	if c, err := withWorkDir(cfg, workDir); err == nil {
+		cfg = c
+	} else {
+		logf("folder kerja tidak bisa diatur, memakai bawaan runner: %v", err) // jangan cetak cfg: berisi kredensial
+	}
 
 	env := []string{
 		"HOME=/home/runner", "USER=runner", "LANG=C.UTF-8",
@@ -236,6 +245,35 @@ func dockerGID() int {
 		}
 	}
 	return 0
+}
+
+// withWorkDir mengganti WorkFolder di JIT config: base64(JSON nama file -> base64 isi file).
+func withWorkDir(cfg, dir string) (string, error) {
+	files := map[string]string{}
+	settings := map[string]json.RawMessage{}
+	b, err := base64.StdEncoding.DecodeString(cfg)
+	if err == nil {
+		err = json.Unmarshal(b, &files)
+	}
+	if err == nil {
+		b, err = base64.StdEncoding.DecodeString(files[".runner"])
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &settings)
+	}
+	if err != nil {
+		return "", fmt.Errorf("format JIT config tidak dikenal")
+	}
+	for k := range settings {
+		if strings.EqualFold(k, "WorkFolder") {
+			delete(settings, k)
+		}
+	}
+	settings["WorkFolder"], _ = json.Marshal(dir)
+	b, _ = json.Marshal(settings)
+	files[".runner"] = base64.StdEncoding.EncodeToString(b)
+	b, _ = json.Marshal(files)
+	return base64.StdEncoding.EncodeToString(b), nil
 }
 
 // fetchJIT menyambung ke host lewat vsock; agent mengirim config lalu menutup koneksi.
