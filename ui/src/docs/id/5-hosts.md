@@ -23,7 +23,7 @@ ls -l /dev/kvm
 
 ## Kapasitas
 
-Host menyisihkan 2 vCPU, 2 GiB RAM, dan 10 GiB di tiap disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.
+Host menyisihkan 1 vCPU, 1 GiB RAM, dan 5 GiB di tiap disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.
 
 ## Lebih dari satu disk
 
