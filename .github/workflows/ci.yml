@@ -15,7 +15,8 @@
 #
 # Hasil rilis:
 #   - image controller (berisi sky-agent) di ghcr.io/<owner>/sky-runner/controller:<versi>
-#   - rilis v*: sky-agent, sky-agent-arm64, SHA256SUMS
+#   - rilis v*: sky-agent, sky-agent-arm64, sky-sbx (juga sebagai repo apt), SHA256SUMS
+#   - formula sky-sbx di UnknowUser0/homebrew-tap; manifest winget sebagai artefak `winget`
 #   - rilis image-v* (hanya bila image/VERSION baru): kernel dan rootfs x64
 #     serta ARM64 (nama file: internal/images), SHA256SUMS
 #   - attestation asal-usul build (gh attestation verify)
@@ -223,11 +224,11 @@ jobs:
             CGO_ENABLED=0 GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w" -o "out/sky-agent-$a" ./cmd/sky-agent
           done
           mv out/sky-agent-amd64 out/sky-agent
-      - name: build sky-sandbox-cli
+      - name: build sky-sbx
         run: |
           for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os=${p%/*} a=${p#*/} ext=; if [[ $os == windows ]]; then ext=.exe; fi
-            CGO_ENABLED=0 GOOS=$os GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w" -o "out/sky-sandbox-cli-$os-$a$ext" ./cmd/sky-sandbox-cli
+            CGO_ENABLED=0 GOOS=$os GOARCH=$a go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "out/sky-sbx-$os-$a$ext" ./cmd/sky-sbx
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -332,15 +333,34 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      # Hanya catatan rilis tulisan tangan (docs/releases/<tag>.md), bila ada.
+      # Catatan rilis tulisan tangan (docs/releases/<tag>.md), bila ada, dan skrip paket.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            scripts
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      # Tanpa secret APT_GPG_KEY, repo apt dilewati dan pemasang memakai binary biasa.
+      - name: paket sky-sbx
+        env:
+          APT_GPG_KEY: ${{ secrets.APT_GPG_KEY }}
+        run: |
+          if [[ -n $APT_GPG_KEY ]]; then
+            gpg --batch --import <<< "$APT_GPG_KEY"
+            APT_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+            export APT_KEY_ID
+          else
+            echo "::warning::APT_GPG_KEY belum diisi, repo apt tidak dibuat"
+          fi
+          bash scripts/package-sky-sbx.sh "${GITHUB_REF_NAME#v}" dist paket
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget
+          path: paket/winget
       - name: checksum
         working-directory: dist
         run: sha256sum sky-* > SHA256SUMS && cat SHA256SUMS
@@ -359,4 +379,20 @@ jobs:
             notes+=(--notes "$(cat "docs/releases/$GITHUB_REF_NAME.md")")
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes "${notes[@]}" \
-            dist/sky-* dist/SHA256SUMS
+            dist/*
+      # Setelah rilis terbit, karena formula menunjuk ke berkasnya.
+      - name: formula Homebrew
+        env:
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+        run: |
+          if [[ -z $TAP_KEY ]]; then echo "::warning::HOMEBREW_TAP_KEY belum diisi, formula tidak diperbarui"; exit 0; fi
+          install -m 0600 /dev/null "$RUNNER_TEMP/tap"
+          printf '%s\n' "$TAP_KEY" > "$RUNNER_TEMP/tap"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:UnknowUser0/homebrew-tap.git tap
+          install -D -m 0644 paket/Formula/sky-sbx.rb tap/Formula/sky-sbx.rb
+          cd tap
+          git add Formula
+          git diff --cached --quiet && exit 0
+          git -c user.name=sky-runner -c user.email=noreply@github.com commit -m "sky-sbx ${GITHUB_REF_NAME#v}"
+          git push origin HEAD

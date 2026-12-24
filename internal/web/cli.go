@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	skyrunner "github.com/UnknowUser0/sky-runner"
 	"github.com/UnknowUser0/sky-runner/internal/httpx"
 	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/store"
@@ -17,12 +19,16 @@ import (
 
 const (
 	cliLoginTTL = 10 * time.Minute
-	cliLoginMax = 1000 // login yang menunggu persetujuan, semua pengguna
+	// defaultServer sama dengan server bawaan di cmd/sky-sbx.
+	defaultServer = "https://runner.skyxserver.com"
+	cliLoginMax   = 1000 // login yang menunggu persetujuan, semua pengguna
 )
 
-// registerCLI: /api/cli/v1 dipakai sky-sandbox-cli dan hanya menerima token CLI; token itu tidak
+// registerCLI: /api/cli/v1 dipakai sky-sbx dan hanya menerima token CLI; token itu tidak
 // berlaku di /api/v1, dan cookie sesi tidak berlaku di sini.
 func (c *Console) registerCLI(mux *http.ServeMux, limit func(http.Handler) http.Handler) {
+	mux.HandleFunc("GET /sky-sbx.sh", c.cliInstaller("sky-sbx.sh"))
+	mux.HandleFunc("GET /sky-sbx.ps1", c.cliInstaller("sky-sbx.ps1"))
 	mux.Handle("POST /api/cli/v1/login", limit(c.api(http.HandlerFunc(c.cliLogin))))
 	mux.Handle("POST /api/cli/v1/login/poll", httpx.NewLimiter(120, time.Minute).Wrap(c.api(http.HandlerFunc(c.cliPoll))))
 	mux.Handle("GET /api/cli/v1/sandboxes", c.cliAuth(c.cliSandboxes))
@@ -33,6 +39,30 @@ func (c *Console) registerCLI(mux *http.ServeMux, limit func(http.Handler) http.
 	mux.Handle("DELETE /api/v1/me/cli/{id}", c.authedAny(c.cliRevoke))
 	mux.Handle("GET /api/v1/me/cli/login/{code}", c.authedAny(c.cliApprove))
 	mux.Handle("POST /api/v1/me/cli/login/{code}", c.authedAny(c.cliApprove))
+}
+
+// cliInstaller menyajikan skrip pemasang sky-sbx (publik), yang di akhir menyebut alamat konsol ini.
+func (c *Console) cliInstaller(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		base, err := c.baseURL(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b, err := skyrunner.InstallFiles.ReadFile("scripts/" + name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		out := string(b)
+		for _, set := range []string{"SERVER=", "$server = '"} {
+			out = strings.Replace(out, set+defaultServer, set+base, 1)
+		}
+		_, _ = io.WriteString(w, strings.ReplaceAll(out, "\r\n", "\n"))
+	}
 }
 
 // cliLogin yang menunggu disetujui di browser.
@@ -189,7 +219,7 @@ func (c *Console) cliRevoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// --- dipakai sky-sandbox-cli ---------------------------------------------------------
+// --- dipakai sky-sbx ---------------------------------------------------------
 
 type cliKey struct{}
 
@@ -231,7 +261,7 @@ func (c *Console) cliKey(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	rep, err := c.guest(ctx, b, map[string]any{"op": "key", "key": r.Context().Value(cliKey{})})
+	rep, err := c.guest(ctx, b, map[string]any{"op": "key", "key": r.Context().Value(cliKey{}), "user": "sbx_" + strings.TrimPrefix(b.ID, "sb-")})
 	var host string
 	if err == nil {
 		f := strings.Fields(rep.HostKey) // tanpa komentar
@@ -246,7 +276,7 @@ func (c *Console) cliKey(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"host_key": host})
+	writeJSON(w, http.StatusOK, map[string]any{"host_key": host, "user": rep.User})
 }
 
 func (c *Console) cliSSH(w http.ResponseWriter, r *http.Request) {

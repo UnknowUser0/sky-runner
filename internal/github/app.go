@@ -130,6 +130,35 @@ func (c *Client) installationToken(ctx context.Context, installationID int64) (s
 	return out.Token, nil
 }
 
+// AnyToken: token instalasi mana pun, untuk membaca data publik dengan batas API milik App.
+func (c *Client) AnyToken(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	for _, t := range c.tokens {
+		if c.now().Before(t.expiresAt.Add(-5 * time.Minute)) {
+			c.mu.Unlock()
+			return t.token, nil
+		}
+	}
+	c.mu.Unlock()
+	jwt, err := c.appJWT()
+	if err != nil {
+		return "", err
+	}
+	var l []struct {
+		ID          int64      `json:"id"`
+		SuspendedAt *time.Time `json:"suspended_at"`
+	}
+	if err := c.do(ctx, "Bearer "+jwt, http.MethodGet, "/app/installations?per_page=100", nil, http.StatusOK, &l); err != nil {
+		return "", err
+	}
+	for _, i := range l {
+		if i.SuspendedAt == nil {
+			return c.installationToken(ctx, i.ID)
+		}
+	}
+	return "", errors.New("github: App belum dipasang di akun mana pun")
+}
+
 // do mengirim request. auth sudah lengkap ("Bearer ..."). body nil berarti tanpa body.
 func (c *Client) do(ctx context.Context, auth, method, path string, body any, want int, out any) error {
 	var r io.Reader

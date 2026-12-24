@@ -70,6 +70,14 @@ func (h *Holder) JobLog(ctx context.Context, installationID int64, repo string, 
 	return c.JobLog(ctx, installationID, repo, jobID)
 }
 
+func (h *Holder) AnyToken(ctx context.Context) (string, error) {
+	c, err := h.client()
+	if err != nil {
+		return "", err
+	}
+	return c.AnyToken(ctx)
+}
+
 func (h *Holder) AppInfo(ctx context.Context) (string, int, error) {
 	c, err := h.client()
 	if err != nil {

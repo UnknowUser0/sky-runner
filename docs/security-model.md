@@ -99,7 +99,7 @@ flowchart TB
 - Isolasinya sama dengan job: satu microVM per sandbox, jailer, uid sendiri, dan nftables yang sama. Tidak ada JIT config atau token GitHub di dalamnya. TCP port 25 keluar diblokir.
 - Terminal, port, dan SSH hanya untuk pemiliknya; admin bisa melihat daftar dan menghapus, tidak bisa membuka isinya dari konsol. Kepemilikan diperiksa saat menyambung dan diulang tiap 30 detik. WebSocket dari situs lain ditolak lewat `Origin`.
 - Isi sesi diteruskan tanpa dibaca atau dicatat. SSH terenkripsi dari komputer pengguna sampai VM, dengan kunci host yang dilaporkan controller.
-- Token `sky-sandbox-cli` disimpan sebagai hash, berlaku 30 hari, bisa dicabut di halaman Akun, dan ditolak di `/api/v1`. Kode persetujuan sekali pakai, berlaku 10 menit.
+- Token `sky-sbx` disimpan sebagai hash, berlaku 30 hari, bisa dicabut di halaman Akun, dan ditolak di `/api/v1`. Kode persetujuan sekali pakai, berlaku 10 menit.
 
 ## 5. Pengiriman JIT config ke guest
 

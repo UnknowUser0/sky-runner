@@ -71,7 +71,7 @@
   {:else if section === 'labels' && me}<Labels {me} {labels} />
   {:else if section === 'repos' && me && id}{#key id}<Repo {id} {me} reload={load} />{/key}
   {:else if section === 'repos' && me}<Repos {st} {me} />
-  {:else if section === 'sandboxes'}<Sandboxes {id} />
+  {:else if section === 'sandboxes'}<Sandboxes {id} {me} />
   {:else if section === 'cli' && id}<Cli code={id} />
   {:else if section === 'logs' && id}<Log {id} />
   {:else if section === 'notifications'}<Notes {admin} />

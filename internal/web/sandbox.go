@@ -164,6 +164,7 @@ var trycloudflare = regexp.MustCompile(`^https://[a-z0-9]+(-[a-z0-9]+)+\.tryclou
 
 type guestReply struct {
 	HostKey string              `json:"host_key"`
+	User    string              `json:"user"` // kosong dari image sebelum v0.6.2
 	Ports   []store.SandboxPort `json:"ports"`
 	Error   string              `json:"error"`
 }

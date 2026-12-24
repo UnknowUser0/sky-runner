@@ -36,8 +36,10 @@ type Status struct {
 
 // Checker memeriksa GET {APIBase}/repos/{Repo}/releases/latest. Endpoint ini
 // tidak memuat pre-release atau draft.
-// ponytail: rate limit tanpa token 60 request/jam per IP; dengan interval 6 jam
-// itu jauh dari batas -> bila perlu lebih sering, pakai token instalasi App.
+//
+// GitHub hanya mengirim webhook rilis ke pemilik repo, jadi pemasangan lain harus bertanya. Dengan
+// token, jawaban "belum berubah" (304) tidak dihitung ke batas API, jadi aman tiap Interval. Tanpa
+// token batasnya 60 request/jam per IP, jadi memakai anonInterval.
 type Checker struct {
 	Repo     string // owner/nama
 	Current  string // versi controller yang berjalan
@@ -45,10 +47,20 @@ type Checker struct {
 	HTTP     *http.Client
 	Interval time.Duration
 	Log      *slog.Logger
+	// Token (opsional) dipakai sebagai Authorization ke APIBase.
+	Token func(context.Context) (string, error)
+	// OnNew dipanggil saat ada versi yang lebih baru dari Current, diulang sampai tidak error.
+	OnNew func(context.Context, Release) error
 
 	mu     sync.RWMutex
 	status Status
+
+	// Hanya disentuh goroutine yang memanggil Check.
+	etag, told string
+	anon       bool
 }
+
+const anonInterval = 5 * time.Minute
 
 // Status mengembalikan salinan hasil terakhir (aman dipanggil bersamaan).
 func (c *Checker) Status() Status {
@@ -66,10 +78,14 @@ func (c *Checker) Status() Status {
 func (c *Checker) Run(ctx context.Context) {
 	for {
 		c.Check(ctx)
+		wait := c.Interval
+		if c.anon || c.Status().Err != "" {
+			wait = max(wait, anonInterval)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(c.Interval):
+		case <-time.After(wait):
 		}
 	}
 }
@@ -77,6 +93,17 @@ func (c *Checker) Run(ctx context.Context) {
 // Check menjalankan satu pemeriksaan dan menyimpan hasilnya.
 func (c *Checker) Check(ctx context.Context) {
 	rel, err := c.fetch(ctx)
+	c.record(rel, err)
+	if s := c.Status(); c.OnNew != nil && s.Available && s.Latest.Version != c.told {
+		if err := c.OnNew(ctx, *s.Latest); err == nil {
+			c.told = s.Latest.Version
+		} else if c.Log != nil {
+			c.Log.Warn("notifikasi pembaruan gagal", "err", err)
+		}
+	}
+}
+
+func (c *Checker) record(rel *Release, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.status.CheckedAt = time.Now()
@@ -89,6 +116,9 @@ func (c *Checker) Check(ctx context.Context) {
 		return
 	}
 	c.status.Err = ""
+	if rel == nil { // belum berubah
+		return
+	}
 	c.status.Latest = rel
 	c.status.Available = Newer(rel.Version, c.Current)
 	if c.status.Available && c.Log != nil {
@@ -96,6 +126,7 @@ func (c *Checker) Check(ctx context.Context) {
 	}
 }
 
+// fetch mengembalikan nil bila rilis terbaru belum berubah sejak pemeriksaan sebelumnya.
 func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 	base := c.APIBase
 	if base == "" {
@@ -109,6 +140,16 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "sky-runner-update-check")
+	if c.etag != "" {
+		req.Header.Set("If-None-Match", c.etag)
+	}
+	c.anon = true
+	if c.Token != nil {
+		if tok, err := c.Token(ctx); err == nil {
+			req.Header.Set("Authorization", "Bearer "+tok)
+			c.anon = false
+		}
+	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = http.DefaultClient
@@ -118,6 +159,9 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && c.etag != "" {
+		return nil, nil
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("belum ada rilis di %s", c.Repo)
 	}
@@ -137,6 +181,7 @@ func (c *Checker) fetch(ctx context.Context) (*Release, error) {
 	if _, ok := parse(r.TagName); !ok {
 		return nil, fmt.Errorf("tag rilis tidak dikenali: %q", r.TagName)
 	}
+	c.etag = resp.Header.Get("ETag")
 	// Hanya tautan ke github.com yang ditampilkan di konsol.
 	if !strings.HasPrefix(r.HTMLURL, "https://github.com/") {
 		r.HTMLURL = "https://github.com/" + c.Repo + "/releases/tag/" + r.TagName

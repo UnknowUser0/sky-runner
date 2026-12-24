@@ -22,40 +22,52 @@ Shell tetap berjalan saat tab ditutup atau koneksi putus. Beberapa tab menampilk
 
 Jalankan server di sandbox, lalu masukkan nomor port-nya di bagian Port HTTP. Anda mendapat alamat `https://….trycloudflare.com` yang bisa dibuka siapa pun yang mengetahuinya. Menyiapkannya bisa makan waktu sampai semenit. Kalau ditolak karena terlalu banyak alamat baru, tunggu beberapa menit.
 
-- Hanya HTTP dan WebSocket. Untuk protokol lain pakai `sky-sandbox-cli forward`.
+- Hanya HTTP dan WebSocket. Untuk protokol lain pakai `sky-sbx forward`.
 - Alamatnya acak dan berubah setiap kali port dibagikan lagi.
 - Lalu lintasnya melewati layanan gratis Cloudflare, yang tidak menjamin ketersediaan. Jangan pakai untuk produksi.
 
 ## Dari komputer sendiri
 
-`sky-sandbox-cli` membuka SSH ke sandbox dan meneruskan port langsung ke komputer Anda, tanpa alamat publik. Komputer Anda harus punya OpenSSH; Windows 10 dan 11, macOS, dan kebanyakan Linux sudah memilikinya.
+`sky-sbx` membuka SSH ke sandbox dan meneruskan port langsung ke komputer Anda, tanpa alamat publik. Komputer Anda harus punya OpenSSH; Windows 10 dan 11, macOS, dan kebanyakan Linux sudah memilikinya.
 
 Linux dan macOS:
 
 ```bash
-os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLo sky-sandbox-cli "https://github.com/UnknowUser0/sky-runner/releases/latest/download/sky-sandbox-cli-$os-$arch"
-chmod +x sky-sandbox-cli && sudo mv sky-sandbox-cli /usr/local/bin/
+curl -fsSL https://runner.skyxserver.com/sky-sbx.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-$d = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
-Invoke-WebRequest https://github.com/UnknowUser0/sky-runner/releases/latest/download/sky-sandbox-cli-windows-amd64.exe -OutFile "$d\sky-sandbox-cli.exe"
+irm https://runner.skyxserver.com/sky-sbx.ps1 | iex
 ```
+
+Di Debian dan Ubuntu, skrip itu mendaftarkan repo apt, jadi berikutnya cukup `sudo apt update && sudo apt upgrade`. Di macOS bisa juga lewat Homebrew: `brew install UnknowUser0/tap/sky-sbx`.
 
 Lalu masuk sekali. Browser terbuka untuk meminta persetujuan Anda:
 
 ```bash
-sky-sandbox-cli login https://alamat-konsol-anda
+sky-sbx login
 ```
+
+Itu menghubungkan ke `runner.skyxserver.com`. Kalau konsol Anda ada di alamat lain, pakai `sky-sbx login --server https://alamat-konsol-anda`.
+
+## SSH langsung
+
+Setelah masuk, `ssh` biasa sudah mengenal sandbox Anda, begitu juga `scp`, `rsync`, dan VS Code Remote SSH. ID-nya ada di `sky-sbx list` dan di halaman sandbox:
+
+```bash
+ssh sbx_ID@sky-sbx
+scp berkas.txt sbx_ID@sky-sbx:
+```
+
+`login` menambahkan satu baris `Include` di `~/.ssh/config`. Setelan Anda yang lain tidak diubah.
 
 | Perintah | Kegunaan |
 |---|---|
-| `sky-sandbox-cli list` | Menampilkan sandbox Anda |
-| `sky-sandbox-cli ssh coba-1` | Membuka shell |
-| `sky-sandbox-cli ssh coba-1 docker ps` | Menjalankan satu perintah |
-| `sky-sandbox-cli forward coba-1 3000 8080:80` | Port 3000 ke 3000, dan 80 di sandbox ke 8080 di komputer Anda |
+| `sky-sbx list` | Menampilkan sandbox Anda |
+| `sky-sbx ssh coba-1` | Membuka shell |
+| `sky-sbx ssh coba-1 docker ps` | Menjalankan satu perintah |
+| `sky-sbx forward coba-1 3000 8080:80` | Port 3000 ke 3000, dan 80 di sandbox ke 8080 di komputer Anda |
 
 Izin perangkat berlaku 30 hari dan bisa dicabut di halaman [Akun](/dashboard#/account).

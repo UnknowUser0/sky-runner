@@ -22,40 +22,52 @@ The shell keeps running when you close the tab or lose your connection. Several 
 
 Start a server in the sandbox, then enter its port number under HTTP ports. You get an `https://….trycloudflare.com` address that anyone who knows it can open. Setting it up can take up to a minute. If it is refused because of too many new addresses, wait a few minutes.
 
-- HTTP and WebSocket only. For other protocols, use `sky-sandbox-cli forward`.
+- HTTP and WebSocket only. For other protocols, use `sky-sbx forward`.
 - The address is random and changes every time you share the port again.
 - Traffic goes through a free Cloudflare service with no uptime guarantee. Don't use it for production.
 
 ## From your own computer
 
-`sky-sandbox-cli` opens SSH to a sandbox and forwards ports straight to your computer, with no public address. Your computer needs OpenSSH, which Windows 10 and 11, macOS, and most Linux systems already have. The tool's messages are in Indonesian.
+`sky-sbx` opens SSH to a sandbox and forwards ports straight to your computer, with no public address. Your computer needs OpenSSH, which Windows 10 and 11, macOS, and most Linux systems already have.
 
 Linux and macOS:
 
 ```bash
-os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLo sky-sandbox-cli "https://github.com/UnknowUser0/sky-runner/releases/latest/download/sky-sandbox-cli-$os-$arch"
-chmod +x sky-sandbox-cli && sudo mv sky-sandbox-cli /usr/local/bin/
+curl -fsSL https://runner.skyxserver.com/sky-sbx.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-$d = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
-Invoke-WebRequest https://github.com/UnknowUser0/sky-runner/releases/latest/download/sky-sandbox-cli-windows-amd64.exe -OutFile "$d\sky-sandbox-cli.exe"
+irm https://runner.skyxserver.com/sky-sbx.ps1 | iex
 ```
+
+On Debian and Ubuntu, the script adds an apt repository, so later updates come with `sudo apt update && sudo apt upgrade`. On macOS you can also use Homebrew: `brew install UnknowUser0/tap/sky-sbx`.
 
 Then sign in once. Your browser opens and asks you to approve:
 
 ```bash
-sky-sandbox-cli login https://your-console-address
+sky-sbx login
 ```
+
+This connects to `runner.skyxserver.com`. If your console is somewhere else, use `sky-sbx login --server https://your-console-address`.
+
+## Direct SSH
+
+Once you're signed in, plain `ssh` knows your sandboxes, and so do `scp`, `rsync`, and VS Code Remote SSH. You'll find the ID in `sky-sbx list` and on the sandbox page:
+
+```bash
+ssh sbx_ID@sky-sbx
+scp file.txt sbx_ID@sky-sbx:
+```
+
+`login` adds one `Include` line to `~/.ssh/config`. Your other settings aren't changed.
 
 | Command | What it does |
 |---|---|
-| `sky-sandbox-cli list` | Lists your sandboxes |
-| `sky-sandbox-cli ssh coba-1` | Opens a shell |
-| `sky-sandbox-cli ssh coba-1 docker ps` | Runs a single command |
-| `sky-sandbox-cli forward coba-1 3000 8080:80` | Port 3000 to 3000, and 80 in the sandbox to 8080 on your computer |
+| `sky-sbx list` | Lists your sandboxes |
+| `sky-sbx ssh coba-1` | Opens a shell |
+| `sky-sbx ssh coba-1 docker ps` | Runs a single command |
+| `sky-sbx forward coba-1 3000 8080:80` | Port 3000 to 3000, and 80 in the sandbox to 8080 on your computer |
 
 A device stays signed in for 30 days. You can revoke it on the [Account](/dashboard#/account) page.

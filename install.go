@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:embed scripts/install-agent.sh scripts/preflight.sh deploy/sky-agent.service deploy/agent.env.example
+//go:embed scripts/install-agent.sh scripts/preflight.sh scripts/sky-sbx.sh scripts/sky-sbx.ps1 deploy/sky-agent.service deploy/agent.env.example
 var InstallFiles embed.FS
 
 //go:embed cmd/sky-agent/VERSION

@@ -41,6 +41,7 @@
     load()
     return live(['hosts', 'jobs'], load, 30000)
   })
+  $effect(() => live(['notifications'], reload)) // versi baru langsung menandai menu Pembaruan
 
   const section = $derived(route.seg[0] ?? '')
   const id = $derived(route.seg[1])

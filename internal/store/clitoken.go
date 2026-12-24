@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CLITokenTTL: sky-sandbox-cli harus masuk lagi setelah ini.
+// CLITokenTTL: sky-sbx harus masuk lagi setelah ini.
 const CLITokenTTL = 30 * 24 * time.Hour
 
-// CLIDevice: perangkat yang masuk lewat sky-sandbox-cli.
+// CLIDevice: perangkat yang masuk lewat sky-sbx.
 type CLIDevice struct {
 	ID         int64      `json:"id"`
 	Device     string     `json:"device"`

@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,7 +38,7 @@ const (
 	maxFrame     = 32 << 10
 	sshdConfText = `HostKey /run/sky/host_key
 AuthorizedKeysFile /run/sky/authorized_keys
-AllowUsers runner
+AllowUsers runner sbx_*
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -46,7 +48,7 @@ PidFile none
 PrintMotd no
 ClientAliveInterval 30
 Subsystem sftp internal-sftp
-SetEnv PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8
+SetEnv PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 USER=runner LOGNAME=runner
 `
 )
 
@@ -77,7 +79,7 @@ func sandbox(r *reaper) {
 		fatal("tulis sshd_config: %v", err)
 	}
 	term := &terminal{start: r.start, shell: loginShell}
-	ctl := &control{dir: skyDir, tunnels: &tunnels{start: r.start, live: published, bin: "/usr/local/bin/cloudflared", home: skyDir + "/tunnel"}}
+	ctl := &control{dir: skyDir, etc: "/etc", tunnels: &tunnels{start: r.start, live: published, bin: "/usr/local/bin/cloudflared", home: skyDir + "/tunnel"}}
 	go listenVsock(portTerminal, func(c *os.File) { term.serve(c) })
 	go listenVsock(portSSH, func(c *os.File) { sshd(r, c) })
 	logf("sandbox siap")
@@ -304,6 +306,7 @@ func openPTY() (ptm, pts *os.File, err error) {
 // control menjawab satu perintah JSON per koneksi dari controller.
 type control struct {
 	dir     string
+	etc     string
 	tunnels *tunnels
 	mu      sync.Mutex
 }
@@ -311,6 +314,7 @@ type control struct {
 type controlReq struct {
 	Op   string `json:"op"`
 	Key  string `json:"key"`
+	User string `json:"user"` // nama lain untuk runner; kosong dari controller sebelum v0.7.0
 	Port int    `json:"port"`
 }
 
@@ -326,7 +330,10 @@ func (k *control) serve(c client) {
 		switch req.Op {
 		case "ping":
 		case "key":
-			out["host_key"], err = k.allow(req.Key)
+			if out["host_key"], err = k.allow(req.Key); err == nil && req.User != "" {
+				out["user"] = req.User
+				err = k.alias(req.User)
+			}
 		case "open":
 			err = k.tunnels.open(req.Port)
 			out["ports"] = k.tunnels.list()
@@ -343,6 +350,40 @@ func (k *control) serve(c client) {
 	b, _ := json.Marshal(out)
 	_ = c.SetWriteDeadline(time.Now().Add(slowClient))
 	_, _ = c.Write(append(b, '\n'))
+}
+
+var aliasRe = regexp.MustCompile(`^sbx_[a-z0-9]{1,40}$`)
+
+// alias membuat nama login kedua untuk user runner, supaya `ssh sbx_ID@sky-sbx` diterima sshd.
+// UID-nya sama, jadi whoami, sudo, dan kepemilikan berkas tetap milik runner.
+func (k *control) alias(name string) error {
+	if !aliasRe.MatchString(name) {
+		return errors.New("nama pengguna SSH tidak valid")
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	p := filepath.Join(k.etc, "passwd")
+	b, err := os.ReadFile(p)
+	if err != nil || strings.Contains(string(b), "\n"+name+":") {
+		return err
+	}
+	// Grup tambahan dicari menurut nama; tanpa ini docker menolak sesi SSH.
+	g := filepath.Join(k.etc, "group")
+	groups, err := os.ReadFile(g)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(groups), "\n")
+	for i, l := range lines {
+		if f := strings.Split(l, ":"); len(f) == 4 && slices.Contains(strings.Split(f[3], ","), "runner") {
+			lines[i] += "," + name
+		}
+	}
+	if err := os.WriteFile(g, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		return err
+	}
+	line := fmt.Sprintf("%s:x:%d:%d::/home/runner:/bin/bash\n", name, runnerUID, runnerGID)
+	return os.WriteFile(p, append([]byte(strings.TrimRight(string(b), "\n")+"\n"), line...), 0o644)
 }
 
 // allow memasang kunci publik CLI dan mengembalikan kunci host VM ini.

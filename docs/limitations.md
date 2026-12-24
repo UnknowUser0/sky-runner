@@ -59,7 +59,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: di
 - **Port HTTP memakai quick tunnel Cloudflare**: tanpa jaminan ketersediaan, alamat acak, dan paling banyak 200 permintaan bersamaan. Server-Sent Events tidak didukung di sana. Alamat baru bisa butuh sampai semenit, kadang beberapa saat lagi sampai semua pengunjung bisa membukanya. Cloudflare juga membatasi pembuatan alamat per IP (`429`), dan semua sandbox di satu host berbagi batas itu. Domain sendiri belum ada.
 - **Sesi berada di memori controller.** Restart controller memutus terminal dan SSH; shell di VM tetap hidup dan terminal menyambung lagi.
 - **Tidak ada antrean.** Bila jatah atau host penuh, pembuatan ditolak. Jatah bukan cadangan, jadi job yang ramai bisa menghabiskan tempatnya.
-- **`sky-sandbox-cli` hanya berbahasa Indonesia** dan tidak memperbarui dirinya sendiri.
+- **`sky-sbx` hanya berbahasa Indonesia** dan tidak memperbarui dirinya sendiri kecuali dipasang lewat apt, Homebrew, atau winget. Repo apt hanya memuat versi terbaru.
 
 ## Operasional
 

@@ -54,6 +54,7 @@ func newStub(t *testing.T) *stub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	_ = os.Chmod(dir, 0o711) // sshd membaca authorized_keys sebagai user tujuan
 	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", dir+"/host_key").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -75,7 +76,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /login":
 		var in struct{ Key string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		_ = os.WriteFile(s.dir+"/authorized_keys", []byte(in.Key+"\n"), 0o600)
+		_ = os.WriteFile(s.dir+"/authorized_keys", []byte(in.Key+"\n"), 0o644)
 		reply(map[string]string{"code": "KODE", "secret": "s"})
 	case "POST /login/poll":
 		reply(map[string]string{"token": "izin"})
@@ -86,7 +87,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.badHost.Load() {
 			b = []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA" + "I" + strings.Repeat("A", 43))
 		}
-		reply(map[string]string{"host_key": strings.TrimSpace(string(b))})
+		reply(map[string]string{"host_key": strings.TrimSpace(string(b)), "user": "sbx_uji"})
 	case "GET /sandboxes/sb-uji/ssh":
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -129,6 +130,7 @@ func TestRealSSH(t *testing.T) {
 	s := newStub(t)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
+	t.Setenv("HOME", s.dir) // login menulis ~/.ssh/config
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(s.dir, "setelan 100% saya"))
 	t.Setenv("PATH", os.Getenv("PATH")+":/tidak ada") // xdg-open boleh gagal
 	u, err := user.Current()
@@ -140,7 +142,7 @@ func TestRealSSH(t *testing.T) {
 	defer func() { sshUser = old }()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err := run(ctx, []string{"login", srv.URL + "/dashboard"}); err != nil {
+	if err := run(ctx, []string{"login", "--server", srv.URL + "/dashboard"}); err != nil {
 		t.Fatal("login:", err)
 	}
 	if err := run(ctx, []string{"list"}); err != nil {
@@ -162,6 +164,20 @@ func TestRealSSH(t *testing.T) {
 		t.Fatal("nama yang tidak ada:", err)
 	}
 
+	// ssh biasa ke sbx_ID@sky-sbx. Nama itu hanya ada di sandbox (dan di container uji).
+	direct := func() ([]byte, error) {
+		return exec.CommandContext(ctx, "ssh", "-F", filepath.Join(s.dir, "setelan 100% saya", "sky-sbx", "ssh_config"), "-o", "BatchMode=yes",
+			"sbx_uji@"+sshHost, "id -un; id -Gn; echo $USER").CombinedOutput()
+	}
+	_, noAlias := user.Lookup("sbx_uji")
+	if noAlias == nil {
+		if out, err := direct(); err != nil {
+			t.Fatalf("ssh langsung: %v %s", err, out)
+		} else {
+			t.Logf("ssh langsung: %q", out)
+		}
+	}
+
 	// Kunci host yang tidak cocok ditolak.
 	s.badHost.Store(true)
 	mark = filepath.Join(s.dir, rand.Text())
@@ -170,6 +186,9 @@ func TestRealSSH(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("perintah berjalan di host palsu")
+	}
+	if out, err := direct(); err == nil || !strings.Contains(string(out), "HOST IDENTIFICATION HAS CHANGED") && !strings.Contains(string(out), "verification failed") {
+		t.Fatalf("ssh langsung menerima kunci host palsu: %v %s", err, out)
 	}
 	s.badHost.Store(false)
 
