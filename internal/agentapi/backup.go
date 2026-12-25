@@ -113,6 +113,10 @@ func (a *API) backupSave(w http.ResponseWriter, r *http.Request) {
 		}
 		k := objectPrefix(id) + c
 		if !extra[k] && !keep[k] {
+			if err := a.Store.BackupBroken(ctx, id, c); err != nil {
+				a.storeError(w, "cadangan sandbox", err)
+				return
+			}
 			http.Error(w, "ada potongan yang belum terunggah", http.StatusConflict)
 			return
 		}

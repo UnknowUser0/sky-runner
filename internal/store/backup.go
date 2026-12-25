@@ -73,6 +73,14 @@ func (s *Store) SaveBackup(ctx context.Context, hostID, id string, b Backup) err
 		WHERE s.id = $1 AND s.host_id = $2 AND `+backupable+` RETURNING true`, id, hostID, b.ImageVersion, b.Size, b.Chunks).Scan(&ok))
 }
 
+// BackupBroken: chunk milik cadangan yang tercatat ternyata tidak ada di bucket. Cadangan itu tidak bisa
+// dipulihkan, jadi dilupakan supaya agent mengunggah semuanya lagi.
+func (s *Store) BackupBroken(ctx context.Context, id, chunk string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE sandboxes SET backup_at = NULL, backup_chunks = NULL, updated_at = now()
+		WHERE id = $1 AND $2 = ANY(backup_chunks)`, id, chunk)
+	return err
+}
+
 func (s *Store) BackupFailed(ctx context.Context, hostID, id, reason string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE sandboxes s SET backup_error = $3, updated_at = now()
 		WHERE s.id = $1 AND s.host_id = $2 AND s.status = 'sleeping' AND s.backup_error IS DISTINCT FROM $3`, id, hostID, truncate(reason, 300))

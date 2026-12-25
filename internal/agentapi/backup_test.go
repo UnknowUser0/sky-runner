@@ -181,7 +181,7 @@ func TestSandboxBackup(t *testing.T) {
 	rtA, rtB := newRT(), newRT()
 	eventually := func(what string, ok func() bool) {
 		t.Helper()
-		for range 1000 {
+		for range 4000 { // CI dengan -race jauh lebih lambat
 			if ok() {
 				return
 			}
@@ -361,7 +361,6 @@ func TestSandboxBackup(t *testing.T) {
 	stopA()
 	gone(idA)
 	mem.mu.Lock()
-	saved := mem.objs
 	mem.objs = map[string][]byte{}
 	mem.mu.Unlock()
 	rtB = newRT()
@@ -379,10 +378,16 @@ func TestSandboxBackup(t *testing.T) {
 		t.Fatal("disk asli dibuang sebelum pemulihan berhasil")
 	}
 	same(rtA)
-	mem.mu.Lock()
-	mem.objs = saved
-	mem.mu.Unlock()
+	// Potongan yang hilang dari bucket diunggah lagi, bukan dianggap masih ada.
+	eventually("cadangan rusak diketahui", func() bool {
+		return strings.Contains(e.scalar(`SELECT coalesce(backup_error, '') FROM sandboxes`), "belum terunggah")
+	})
+	stopA()
+	stopA = run(e.token, rtA)
 	eventually("dicadangkan lagi", fresh)
+	if objs, _ := mem.count(); objs != 2 {
+		t.Fatalf("objek = %d", objs)
+	}
 
 	// Host dicabut: yang punya cadangan tidak dianggap hilang, dan barisnya tidak bisa ikut terhapus.
 	stopA()
