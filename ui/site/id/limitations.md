@@ -1,6 +1,6 @@
 # Batasan
 
-Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.10.0.
+Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.11.0.
 
 ## Tidak didukung
 

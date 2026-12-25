@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.10.0.
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.11.0.
 
 ## Non-goals v1
 
@@ -90,7 +90,7 @@ Ringkasan; detail di [security-model.md](security-model.md).
 
 ## Belum teruji
 
-- `sky-agent disk add` di disk fisik: pemeriksaan isinya hanya diuji lewat unit test. VM di dua disk, melepas disk, dan disk yang tercabut sudah diuji dengan microVM sungguhan. Itu sebelum v0.10.0: satu base image untuk semua disk baru diuji dengan urutan mount yang sama seperti jailer, belum dengan microVM.
+- `sky-agent disk add` di disk fisik: pemeriksaan isinya hanya diuji lewat unit test. VM di dua disk, melepas disk, dan disk yang tercabut sudah diuji dengan microVM sungguhan. Itu sebelum v0.11.0: satu base image untuk semua disk baru diuji dengan urutan mount yang sama seperti jailer, belum dengan microVM.
 - Sandbox: host ARM64 dan reverse proxy sungguhan. Terminal, SSH, penerusan port, port HTTP lewat Cloudflare, Docker, jaringan, restart controller, tidur, bangun, agent yang mati mendadak, dan penghapusan sudah diuji dengan microVM sungguhan di WSL2.
 - **Uji e2e resmi** ([test/e2e](../test/e2e/README.md)) belum tercatat, termasuk uji isolasi antar-VM dengan dua tenant bersamaan. Yang sudah terbukti adalah pemakaian nyata: job Go dan UI pada CI proyek ini, dengan Docker dan service container, berjalan di sky-runner. Hal yang masih ditandai "perlu dicek ulang" ada di [architecture.md](architecture.md).
 - Belum ada catatan uji untuk Prometheus, Grafana, langkah Dokploy, dan contoh konfigurasi nginx/Caddy di docs/install.md. Integration test berjalan di CI dengan Postgres 18.

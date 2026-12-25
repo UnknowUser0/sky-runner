@@ -28,7 +28,7 @@ Pakai cara ini di distro lain, atau bila Docker Anda kelola sendiri. Cukup dua b
 
 ```bash
 sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-V=0.10.0
+V=0.11.0
 sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
 sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
 sudo chmod 600 .env
@@ -173,7 +173,7 @@ Yang wajib hanya `SKY_PUBLIC_URL` dan `POSTGRES_PASSWORD`. Setelah mengubah `.en
 | `SKY_SMTP_*` | mati | Mengirim undangan lewat email |
 | `GRAFANA_ADMIN_*` | `admin` | Login Grafana, hanya dengan `docker compose --profile monitoring up -d` |
 
-`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` berlaku dengan `docker-compose.yml` dari rilis setelah v0.10.0.
+`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` berlaku dengan `docker-compose.yml` dari v0.11.0 ke atas.
 
 ## Undangan lewat email
 
