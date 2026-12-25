@@ -1044,7 +1044,18 @@
     },
     "Donasi": "Donate",
     "Gratis untuk semua": "Free for everyone",
-    "Donasi Anda membantu proyek ini terus berkembang.": "Your donation keeps this project going."
+    "Donasi Anda membantu proyek ini terus berkembang.": "Your donation keeps this project going.",
+    "Jadikan {name} admin?": "Make {name} an admin?",
+    "{name} bisa mengatur host, tenant, pengguna, dan semua pengaturan.": "{name} will be able to manage hosts, tenants, users, and all settings.",
+    "Jadikan admin": "Make admin",
+    "Jadikan {name} pengguna?": "Make {name} a user?",
+    "Sesi admin {name} langsung berakhir. Setelah itu ia hanya bisa memilih repo miliknya sendiri.": "{name}'s admin sessions end right away. After that they can only pick their own repos.",
+    "Jadikan pengguna": "Make user",
+    "Super admin": "Super admin",
+    "hanya masuk lewat GitHub": "signs in with GitHub only",
+    "Tidak bisa diubah admin lain": "Other admins can't change this account",
+    "Jadikan {name} pengguna": "Make {name} a user",
+    "Jadikan {name} admin": "Make {name} an admin"
   },
   "server": {
     "endpoint tidak ada": "endpoint not found",
@@ -1194,6 +1205,14 @@
     "Host-nya mati atau dilepas. Isinya hilang; buat sandbox baru untuk melanjutkan.": "Its host went down or was removed. Its contents are gone; create a new sandbox to continue.",
     "Agent di host-nya dimulai ulang. Isinya hilang; buat sandbox baru untuk melanjutkan.": "The agent on its host restarted. Its contents are gone; create a new sandbox to continue.",
     "Sandbox sedang dibangunkan. Bila host-nya penuh, ia menunggu sampai ada tempat.": "The sandbox is waking up. If its host is full, it waits for room.",
-    "Sandbox gagal dibangunkan. Berkasnya masih ada. Coba lagi, atau hubungi admin.": "The sandbox couldn't be woken up. Your files are still there. Try again, or contact your admin."
+    "Sandbox gagal dibangunkan. Berkasnya masih ada. Coba lagi, atau hubungi admin.": "The sandbox couldn't be woken up. Your files are still there. Try again, or contact your admin.",
+    "super admin tidak bisa diubah admin lain": "other admins can't change the super admin",
+    "isi disabled atau role": "set disabled or role",
+    "aktifkan akun ini dulu sebelum dijadikan admin": "turn this account on before making it an admin",
+    "akun ini belum pernah masuk": "this account has never signed in",
+    "akun ini hanya masuk lewat GitHub, sedangkan admin wajib masuk dengan email dan password": "this account only signs in with GitHub, but admins must sign in with email and password",
+    "Peran pengguna diubah": "User role changed",
+    "{name} dijadikan admin oleh {by}.": "{by} made {name} an admin.",
+    "{name} dijadikan pengguna oleh {by}.": "{by} made {name} a user."
   }
 }

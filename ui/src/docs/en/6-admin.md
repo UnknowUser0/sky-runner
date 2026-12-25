@@ -13,6 +13,23 @@ Without a GitHub App, sky-runner receives no jobs. Open [GitHub App](/dashboard#
 
 Admins sign in with email and password. Admin accounts can't sign in with GitHub.
 
+## Admins and the super admin
+
+The first account, created during setup, is the **super admin**. Other admins can't demote, turn off, or delete it, and the server refuses those requests even when they're sent straight to the API.
+
+On the [Users](/dashboard#/users) page, admins can:
+
+- **Make admin** for a user who has signed in at least once with email and password. Accounts that only sign in with GitHub can't become admins, because admins must sign in with a password.
+- **Make user** for any admin except the super admin. That person's admin sessions end right away.
+
+At least one active admin must always remain. Nobody can change their own account.
+
+To move the super admin role to another admin, run this on the control plane machine:
+
+```bash
+docker compose exec -T controller /sky-runner users set-super <email>
+```
+
 ## Labels, limits, and tenants
 
 - [Labels](/dashboard#/labels) sets the names used in `runs-on` and their VM sizes.

@@ -48,7 +48,7 @@ func (s *Store) CreateFirstUser(ctx context.Context, username, hash string) (*Us
 			return ErrSetupDone
 		}
 		u.Username, u.Role = username, "admin"
-		return tx.QueryRow(ctx, `INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id`, username, hash).Scan(&u.ID)
+		return tx.QueryRow(ctx, `INSERT INTO users (username, password_hash, super_admin) VALUES ($1, $2, true) RETURNING id`, username, hash).Scan(&u.ID)
 	})
 	if err != nil {
 		return nil, err
@@ -71,7 +71,8 @@ func (s *Store) UserByName(ctx context.Context, username string) (*User, string,
 
 func hashSession(tok string) []byte { h := sha256.Sum256([]byte(tok)); return h[:] }
 
-// CreateSession membuat token acak; hanya hash-nya yang disimpan.
+// CreateSession membuat token acak; hanya hash-nya yang disimpan. Waktu masuk terakhir ikut
+// dicatat, karena hanya akun yang pernah masuk yang bisa dinaikkan menjadi admin.
 func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -79,7 +80,8 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Durati
 	}
 	tok := base64.RawURLEncoding.EncodeToString(b)
 	_, err := s.Pool.Exec(ctx, `
-		WITH gc AS (DELETE FROM sessions WHERE expires_at < now())
+		WITH gc AS (DELETE FROM sessions WHERE expires_at < now()),
+		     seen AS (UPDATE users SET last_login_at = now() WHERE id = $2)
 		INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)`,
 		hashSession(tok), userID, ttl.String())
 	return tok, err

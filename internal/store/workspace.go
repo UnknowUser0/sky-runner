@@ -15,6 +15,9 @@ import (
 // ErrDisabled: akun dinonaktifkan admin.
 var ErrDisabled = errors.New("akun dinonaktifkan")
 
+// ErrProtected: super admin tidak bisa diubah lewat konsol, oleh admin mana pun.
+var ErrProtected = errors.New("super admin tidak bisa diubah admin lain")
+
 // UserRow adalah akun beserta status untuk halaman admin.
 type UserRow struct {
 	User
@@ -22,6 +25,10 @@ type UserRow struct {
 	CreatedAt time.Time  `json:"created_at"`
 	LastLogin *time.Time `json:"last_login"`
 	Tenants   int        `json:"tenants"`
+	// SuperAdmin: admin pertama, terlindung dari admin lain.
+	SuperAdmin bool `json:"super_admin"`
+	// HasPassword: bisa masuk dengan email dan password (syarat menjadi admin).
+	HasPassword bool `json:"has_password"`
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
@@ -31,7 +38,8 @@ func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
 func (s *Store) users(ctx context.Context, rest string, args ...any) ([]UserRow, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT `+userCols+`, disabled, created_at, last_login_at,
-		       (SELECT count(*) FROM user_installations ui WHERE ui.user_id = users.id)::int
+		       (SELECT count(*) FROM user_installations ui WHERE ui.user_id = users.id)::int,
+		       super_admin, password_hash IS NOT NULL
 		FROM users `+rest, args...)
 	if err != nil {
 		return nil, err
@@ -40,7 +48,7 @@ func (s *Store) users(ctx context.Context, rest string, args ...any) ([]UserRow,
 	out := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &u.Disabled, &u.CreatedAt, &u.LastLogin, &u.Tenants); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &u.Disabled, &u.CreatedAt, &u.LastLogin, &u.Tenants, &u.SuperAdmin, &u.HasPassword); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -72,12 +80,102 @@ func lastAdminGuard(ctx context.Context, tx pgx.Tx, id int64) error {
 	return nil
 }
 
+// lockUser mengunci baris user yang akan diubah. Super admin selalu ditolak di sini, jadi
+// perlindungannya berlaku di server untuk setiap jalur, bukan hanya disembunyikan di UI.
+func lockUser(ctx context.Context, tx pgx.Tx, id int64) (string, error) {
+	var role string
+	var super bool
+	err := tx.QueryRow(ctx, `SELECT role, super_admin FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&role, &super)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", ErrNotFound
+	case err != nil:
+		return "", err
+	case super:
+		return "", ErrProtected
+	}
+	return role, nil
+}
+
+// SetUserRole menaikkan pengguna menjadi admin ("admin") atau menurunkan admin menjadi pengguna
+// ("user"). by: email admin yang mengubah, untuk notifikasi admin.
+//
+// Yang bisa dinaikkan hanya akun aktif yang sudah pernah masuk dan punya password: admin wajib
+// masuk dengan email dan password (login GitHub ditolak untuk admin), jadi akun yang hanya
+// masuk lewat GitHub akan terkunci bila dijadikan admin.
+func (s *Store) SetUserRole(ctx context.Context, id int64, role, by string) error {
+	if role != "admin" && role != "user" {
+		return fmt.Errorf("%w: role harus admin atau user", ErrInvalidValue)
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		cur, err := lockUser(ctx, tx, id)
+		if err != nil || cur == role {
+			return err
+		}
+		var name string
+		var disabled, hasPassword, seen bool
+		if err := tx.QueryRow(ctx, `SELECT coalesce(github_login, username), disabled, password_hash IS NOT NULL, last_login_at IS NOT NULL
+			FROM users WHERE id = $1`, id).Scan(&name, &disabled, &hasPassword, &seen); err != nil {
+			return err
+		}
+		if role == "admin" {
+			switch {
+			case disabled:
+				return fmt.Errorf("%w: aktifkan akun ini dulu sebelum dijadikan admin", ErrConflict)
+			case !seen:
+				return fmt.Errorf("%w: akun ini belum pernah masuk", ErrConflict)
+			case !hasPassword:
+				return fmt.Errorf("%w: akun ini hanya masuk lewat GitHub, sedangkan admin wajib masuk dengan email dan password", ErrConflict)
+			}
+		} else if err := lastAdminGuard(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET role = $2 WHERE id = $1`, id, role); err != nil {
+			return err
+		}
+		body := name + " dijadikan admin oleh " + by + "."
+		if role == "user" {
+			// Sesi admin yang sedang terbuka tidak dipakai lagi; masuk ulang ke workspace pengguna.
+			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+				return err
+			}
+			body = name + " dijadikan pengguna oleh " + by + "."
+		}
+		return notifyAdmin(ctx, tx, "role_changed", "info", "Peran pengguna diubah", body, "#/users", "")
+	})
+}
+
+// SetSuperAdmin memindahkan status super admin ke admin aktif lain yang punya password.
+// Hanya dari server (CLI), karena konsol tidak boleh mengubah super admin.
+func (s *Store) SetSuperAdmin(ctx context.Context, username string) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var id int64
+		var role string
+		var disabled, hasPassword bool
+		err := tx.QueryRow(ctx, `SELECT id, role, disabled, password_hash IS NOT NULL FROM users WHERE lower(username) = lower($1) FOR UPDATE`, username).
+			Scan(&id, &role, &disabled, &hasPassword)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if role != "admin" || disabled || !hasPassword {
+			return fmt.Errorf("%w: super admin harus admin aktif yang masuk dengan password", ErrConflict)
+		}
+		// Dua langkah: indeks unik dicek per baris, jadi yang lama dilepas dulu.
+		if _, err := tx.Exec(ctx, `UPDATE users SET super_admin = false WHERE super_admin AND id <> $1`, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE users SET super_admin = true WHERE id = $1`, id)
+		return err
+	})
+}
+
 func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		var role string
-		if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		} else if err != nil {
+		role, err := lockUser(ctx, tx, id)
+		if err != nil {
 			return err
 		}
 		if disabled && role == "admin" {
@@ -101,10 +199,8 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		var role string
-		if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		} else if err != nil {
+		role, err := lockUser(ctx, tx, id)
+		if err != nil {
 			return err
 		}
 		if role == "admin" {
@@ -112,7 +208,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+		_, err = tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 		return err
 	})
 }

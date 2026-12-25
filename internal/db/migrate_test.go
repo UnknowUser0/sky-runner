@@ -35,7 +35,7 @@ func TestMigrateIdempotentAndConstraints(t *testing.T) {
 		}
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 18 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 19 {
 		t.Fatalf("schema_migrations = %d, %v", n, err)
 	}
 
@@ -51,6 +51,12 @@ func TestMigrateIdempotentAndConstraints(t *testing.T) {
 			t.Fatalf("seharusnya ditolak: %s", sql)
 		}
 	}
+
+	// Super admin: paling banyak satu, dan selalu berperan admin.
+	mustExec(`INSERT INTO users (username, password_hash, super_admin) VALUES ('a@contoh.com', 'x', true)`)
+	mustFail(`INSERT INTO users (username, password_hash, super_admin) VALUES ('b@contoh.com', 'x', true)`)
+	mustFail(`INSERT INTO users (username, role, super_admin) VALUES ('c@contoh.com', 'user', true)`)
+	mustFail(`UPDATE users SET role = 'user' WHERE username = 'a@contoh.com'`)
 
 	mustExec(`INSERT INTO tenants (installation_id, account_login, account_type) VALUES (1, 'acme', 'Organization')`)
 	mustFail(`INSERT INTO tenants (installation_id, account_login, account_type) VALUES (2, 'x', 'Enterprise')`)

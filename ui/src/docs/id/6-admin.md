@@ -13,6 +13,23 @@ Tanpa GitHub App, sky-runner tidak menerima job. Buka [GitHub App](/dashboard#/s
 
 Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub.
 
+## Admin dan super admin
+
+Akun pertama yang dibuat saat setup adalah **super admin**. Admin lain tidak bisa menurunkan, menonaktifkan, atau menghapusnya, dan server menolak permintaan itu walau dikirim langsung ke API.
+
+Di halaman [Pengguna](/dashboard#/users), admin bisa:
+
+- **Jadikan admin** untuk pengguna yang sudah pernah masuk dengan email dan password. Akun yang hanya masuk lewat GitHub tidak bisa dijadikan admin, karena admin wajib masuk dengan password.
+- **Jadikan pengguna** untuk admin selain super admin. Sesi admin orang itu langsung dicabut.
+
+Harus selalu tersisa minimal satu admin aktif. Tidak ada yang bisa mengubah akunnya sendiri.
+
+Untuk memindahkan super admin ke admin lain, jalankan di mesin control plane:
+
+```bash
+docker compose exec -T controller /sky-runner users set-super <email>
+```
+
 ## Label, limit, dan tenant
 
 - [Label](/dashboard#/labels) mengatur nama yang ditulis di `runs-on` beserta ukuran VM-nya.

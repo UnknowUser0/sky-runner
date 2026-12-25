@@ -66,6 +66,7 @@ type Admin interface {
 	UsersPage(ctx context.Context, f store.Query) (*store.Page[store.UserRow], error)
 	CreateUser(ctx context.Context, username, hash, role string) (*store.User, error)
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
+	SetUserRole(ctx context.Context, id int64, role, by string) error
 	DeleteUser(ctx context.Context, id int64) error
 	Labels(ctx context.Context) ([]store.LabelRow, error)
 	LabelSet(ctx context.Context) (*labels.Set, error)

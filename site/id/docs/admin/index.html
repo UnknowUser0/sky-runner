@@ -79,6 +79,17 @@
 <li><strong>Pendaftaran terbuka.</strong> Kalau diaktifkan, siapa saja yang punya akun GitHub bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.</li>
 </ul>
 <p>Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub.</p>
+<h2>Admin dan super admin</h2>
+<p>Akun pertama yang dibuat saat setup adalah <strong>super admin</strong>. Admin lain tidak bisa menurunkan, menonaktifkan, atau menghapusnya, dan server menolak permintaan itu walau dikirim langsung ke API.</p>
+<p>Di halaman <strong>Pengguna</strong>, admin bisa:</p>
+<ul>
+<li><strong>Jadikan admin</strong> untuk pengguna yang sudah pernah masuk dengan email dan password. Akun yang hanya masuk lewat GitHub tidak bisa dijadikan admin, karena admin wajib masuk dengan password.</li>
+<li><strong>Jadikan pengguna</strong> untuk admin selain super admin. Sesi admin orang itu langsung dicabut.</li>
+</ul>
+<p>Harus selalu tersisa minimal satu admin aktif. Tidak ada yang bisa mengubah akunnya sendiri.</p>
+<p>Untuk memindahkan super admin ke admin lain, jalankan di mesin control plane:</p>
+<pre><code class="language-bash">docker compose exec -T controller /sky-runner users set-super &lt;email&gt;
+</code></pre>
 <h2>Label, limit, dan tenant</h2>
 <ul>
 <li><strong>Label</strong> mengatur nama yang ditulis di <code>runs-on</code> beserta ukuran VM-nya.</li>

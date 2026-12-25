@@ -25,9 +25,12 @@ Dashboard web ada di alamat `SKY_PUBLIC_URL` (akun super admin dibuat di browser
 Akun admin lewat CLI:
 
 ```bash
-sky users                                         # daftar akun
+sky users                                         # daftar akun beserta perannya
 printf "%s\n" "Password-Baru-1!" | docker compose exec -T controller /sky-runner users set-password <email>
+docker compose exec -T controller /sky-runner users set-super <email>   # pindahkan super admin
 ```
+
+Akun pertama adalah super admin: admin lain tidak bisa menurunkan, menonaktifkan, atau menghapusnya dari konsol. Admin bisa menaikkan pengguna yang sudah pernah masuk dengan password menjadi admin, dan menurunkan admin lain menjadi pengguna, di halaman Pengguna.
 
 ### 1.2 Prometheus dan Grafana
 

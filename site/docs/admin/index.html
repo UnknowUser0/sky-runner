@@ -79,6 +79,17 @@
 <li><strong>Open sign-up.</strong> When it&#39;s on, anyone with a GitHub account can sign up and run jobs on your machines. Usage limits still apply.</li>
 </ul>
 <p>Admins sign in with email and password. Admin accounts can&#39;t sign in with GitHub.</p>
+<h2>Admins and the super admin</h2>
+<p>The first account, created during setup, is the <strong>super admin</strong>. Other admins can&#39;t demote, turn off, or delete it, and the server refuses those requests even when they&#39;re sent straight to the API.</p>
+<p>On the <strong>Users</strong> page, admins can:</p>
+<ul>
+<li><strong>Make admin</strong> for a user who has signed in at least once with email and password. Accounts that only sign in with GitHub can&#39;t become admins, because admins must sign in with a password.</li>
+<li><strong>Make user</strong> for any admin except the super admin. That person&#39;s admin sessions end right away.</li>
+</ul>
+<p>At least one active admin must always remain. Nobody can change their own account.</p>
+<p>To move the super admin role to another admin, run this on the control plane machine:</p>
+<pre><code class="language-bash">docker compose exec -T controller /sky-runner users set-super &lt;email&gt;
+</code></pre>
 <h2>Labels, limits, and tenants</h2>
 <ul>
 <li><strong>Labels</strong> sets the names used in <code>runs-on</code> and their VM sizes.</li>
