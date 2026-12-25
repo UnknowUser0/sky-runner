@@ -28,7 +28,7 @@ Use this on other distributions, or when you manage Docker yourself. You only ne
 
 ```bash
 sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-V=0.10.0
+V=0.11.0
 sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
 sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
 sudo chmod 600 .env
@@ -173,7 +173,7 @@ Only `SKY_PUBLIC_URL` and `POSTGRES_PASSWORD` are required. After you change `.e
 | `SKY_SMTP_*` | off | Sends invitations by email |
 | `GRAFANA_ADMIN_*` | `admin` | Grafana sign-in, only with `docker compose --profile monitoring up -d` |
 
-`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, and `SKY_LOG_LEVEL` take effect with the `docker-compose.yml` of releases after v0.10.0.
+`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, and `SKY_LOG_LEVEL` take effect with the `docker-compose.yml` of v0.11.0 and later.
 
 ## Invitations by email
 

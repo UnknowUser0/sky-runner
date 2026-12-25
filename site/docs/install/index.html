@@ -88,7 +88,7 @@ sudo ./scripts/install-controller.sh
 <h3>With Docker Compose</h3>
 <p>Use this on other distributions, or when you manage Docker yourself. You only need two files from the release:</p>
 <pre><code class="language-bash">sudo mkdir -p /opt/sky-runner &amp;&amp; cd /opt/sky-runner
-V=0.10.0
+V=0.11.0
 sudo curl -fsSLo docker-compose.yml &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml&quot;
 sudo curl -fsSLo .env &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example&quot;
 sudo chmod 600 .env
@@ -270,7 +270,7 @@ vmIdleTimeout=-1
 <td>Grafana sign-in, only with <code>docker compose --profile monitoring up -d</code></td>
 </tr>
 </tbody></table></div>
-<p><code>SKY_MASTER_KEY</code>, <code>SKY_TRUSTED_PROXIES</code>, and <code>SKY_LOG_LEVEL</code> take effect with the <code>docker-compose.yml</code> of releases after v0.10.0.</p>
+<p><code>SKY_MASTER_KEY</code>, <code>SKY_TRUSTED_PROXIES</code>, and <code>SKY_LOG_LEVEL</code> take effect with the <code>docker-compose.yml</code> of v0.11.0 and later.</p>
 <h2>Invitations by email</h2>
 <p>Without a mail server, the dashboard shows an invitation link for you to send yourself. To send it by email, fill in the <code>SKY_SMTP_*</code> lines in <code>.env</code> and run <code>docker compose up -d</code>.</p>
 <h2>Back up and update</h2>

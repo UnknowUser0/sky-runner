@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: sesuai v0.10.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
+Status: sesuai v0.11.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
 
 ## 0. Garis besar
 
@@ -258,13 +258,13 @@ Prasyarat: Docker Engine dengan Compose plugin **2.23.1 atau lebih baru** (`dock
 
    ```bash
    sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-   V=0.10.0   # versi rilis terbaru, tanpa "v"
+   V=0.11.0   # versi rilis terbaru, tanpa "v"
    sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
    sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
    sudo chmod 600 .env
    ```
 
-   Atau dari clone: `git clone --branch v0.10.0 https://github.com/UnknowUser0/sky-runner.git && cd sky-runner && cp .env.example .env`.
+   Atau dari clone: `git clone --branch v0.11.0 https://github.com/UnknowUser0/sky-runner.git && cd sky-runner && cp .env.example .env`.
 
 2. **Isi dua nilai wajib** di `.env`. Pakai `nano .env`, atau:
 
@@ -395,7 +395,7 @@ Semua variabel yang dibaca `docker-compose.yml`. Yang wajib hanya dua; sisanya p
 |---|---|---|---|
 | `SKY_PUBLIC_URL` | ya | - | Alamat control plane seperti dibuka di browser, `https://domain` tanpa path. Dipakai untuk Webhook URL, perintah pemasangan agent, dan cek Origin di konsol |
 | `POSTGRES_PASSWORD` | ya | - | Password database, dan kunci enkripsi kredensial GitHub App bila `SKY_MASTER_KEY` kosong. Jangan diganti setelah data ada ([operations.md §6](operations.md#6-rotasi-secret)) |
-| `SKY_VERSION` | - | versi di `docker-compose.yml` (0.10.0) | Tag image controller, tanpa `v`. Controller itu juga menentukan versi agent dan base image |
+| `SKY_VERSION` | - | versi di `docker-compose.yml` (0.11.0) | Tag image controller, tanpa `v`. Controller itu juga menentukan versi agent dan base image |
 | `SKY_IMAGE` | - | `ghcr.io/unknowuser0/sky-runner/controller` | Image controller lain, mis. hasil `docker build` sendiri (image rilis hanya `linux/amd64`) |
 | `SKY_HTTP_BIND` | - | `127.0.0.1` | Alamat di host tempat port controller dibuka. Proxy di mesin lain: isi IP privat mesin ini, jangan `0.0.0.0` di server yang terbuka ke internet |
 | `SKY_HTTP_PORT` | - | `8080` | Port controller di host. Proxy di jaringan Docker (Dokploy) tetap memakai `controller:8080` |
@@ -407,7 +407,7 @@ Semua variabel yang dibaca `docker-compose.yml`. Yang wajib hanya dua; sisanya p
 | `SKY_SMTP_HOST`, `SKY_SMTP_PORT`, `SKY_SMTP_USER`, `SKY_SMTP_PASSWORD`, `SKY_SMTP_FROM` | - | port `587` | Email undangan pengguna (§4.3). 587 = STARTTLS, 465 = TLS langsung. Host atau From kosong = tautan undangan disalin manual |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | - | `admin` / `admin` | Hanya untuk profile `monitoring`. Isi password sebelum Grafana pertama kali jalan |
 
-`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` baru diteruskan ke controller oleh `docker-compose.yml` setelah v0.10.0. Dengan `docker-compose.yml` v0.10.0 atau lebih lama, ketiganya diabaikan walau ada di `.env`.
+`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` diteruskan ke controller oleh `docker-compose.yml` mulai v0.11.0. Dengan `docker-compose.yml` v0.10.0 atau lebih lama, ketiganya diabaikan walau ada di `.env`.
 
 Konfigurasi host agent tidak ada di sini, melainkan di `/etc/sky-runner/agent.env` di setiap host (§5b). GitHub App, label, kuota, dan pengguna diatur di konsol dan disimpan di database.
 
