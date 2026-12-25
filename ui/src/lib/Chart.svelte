@@ -1,5 +1,6 @@
 <script>
   // Grafik waktu: series dengan `bar` ditumpuk jadi batang, satu seri `line` jadi garis.
+  // gaps: null berarti tidak ada data dan garisnya terputus (0 tetap digambar). full: puncak sumbu yang tetap.
   // at (indeks yang ditunjuk) bisa dibagi, supaya dua grafik menunjuk waktu yang sama.
   import { untrack } from 'svelte'
   import { gridStep } from './curve.js'
@@ -7,7 +8,7 @@
   import Scrub from './Scrub.svelte'
   import { date, num, tr } from './i18n.js'
 
-  let { data, step, series, line = false, fmt = (v) => num(v), at = $bindable(null), label } = $props()
+  let { data, step, series, line = false, gaps = false, full: ceil = 0, fmt = (v) => num(v), at = $bindable(null), label } = $props()
   const H = 210, L = 58, B = 28, T = 8
   let w = $state(0)
   let off = $state([]) // seri yang disembunyikan lewat legenda
@@ -19,20 +20,22 @@
     return grow(untrack(() => rows), next, (r) => (rows = r))
   })
   const max = $derived(Math.max(...data.map((d) => on.reduce((n, s) => n + d[s.key], 0)), 0))
-  const grid = $derived(gridStep(max))
-  const top = $derived(Math.max(grid, Math.ceil(max / grid - 1e-9) * grid))
+  const grid = $derived(gridStep(ceil || max))
+  const top = $derived(ceil || Math.max(grid, Math.ceil(max / grid - 1e-9) * grid))
   const Y = (v) => T + (H - T - B) * (1 - v / top)
   const band = $derived(Math.max(0, w - L) / Math.max(1, data.length))
   const X = (i) => L + band * (i + 0.5)
-  // Bucket tanpa VM bernilai 0: itu berarti tidak ada data, jadi garis melewatinya.
-  const pts = $derived(line ? rows.flatMap(([v], i) => (data[i]?.[series[0].key] ? [[X(i), Y(v)]] : [])) : [])
+  // Tanpa gaps, bucket bernilai 0 berarti tidak ada VM, jadi garis melewatinya.
+  const has = (i) => (gaps ? data[i]?.[series[0].key] != null : !!data[i]?.[series[0].key])
+  const path = $derived(line ? rows.map(([v], i) => (has(i) ? `${i && (!gaps || has(i - 1)) ? 'L' : 'M'}${X(i)} ${Y(v)}` : '')).join('').replace(/^L/, 'M') : '')
+  const none = $derived(gaps ? tr('Tidak ada data') : tr('Tidak ada VM'))
 
   const day = { day: 'numeric', month: 'short' }, hm = { hour: '2-digit', minute: '2-digit' }
-  const tick = (t) => date(t, step >= 21600 ? day : hm)
+  const tick = (t) => date(t, step >= 7200 ? day : hm)
   const full = (t) => date(t, step >= 86400 ? day : { ...day, ...hm })
   const every = $derived(Math.max(1, Math.ceil(76 / (band || 76))))
   const shown = $derived(at ?? data.length - 1)
-  const text = $derived(data[shown] ? `${full(data[shown].t)}: ` + on.map((s) => `${s.name} ${fmt(data[shown][s.key])}`).join(', ') : '')
+  const text = $derived(data[shown] ? `${full(data[shown].t)}: ` + on.map((s) => `${s.name} ${line && !has(shown) ? none : fmt(data[shown][s.key] ?? 0)}`).join(', ') : '')
   const toggle = (k) => (off = off.includes(k) ? off.filter((x) => x !== k) : [...off, k])
 </script>
 
@@ -43,8 +46,8 @@
     {/each}
     {#if at !== null && data[at]}<rect x={X(at) - band / 2} y={T} width={band} height={H - T - B} class="hit" />{/if}
     {#if line}
-      {#if pts.length}<path d={'M' + pts.map((p) => p.join(' ')).join('L')} style:stroke={series[0].color} />{/if}
-      {#if at !== null && rows[at] && data[at]?.[series[0].key]}<circle cx={X(at)} cy={Y(rows[at][0])} r="8" style:fill={series[0].color} />{/if}
+      {#if path}<path d={path} style:stroke={series[0].color} />{/if}
+      {#if at !== null && rows[at] && has(at)}<circle cx={X(at)} cy={Y(rows[at][0])} r="8" style:fill={series[0].color} />{/if}
     {:else}
       {#each rows as r, i}
         {#each r as v, j}
@@ -59,7 +62,7 @@
 </div>
 <div class="read" aria-hidden="true">
   <b>{at === null ? tr('Tunjuk grafik untuk rinciannya') : full(data[at]?.t)}</b>
-  {#if line && at !== null}<span>{data[at]?.[series[0].key] ? fmt(data[at][series[0].key]) : tr('Tidak ada VM')}</span>{/if}
+  {#if line && at !== null}<span>{has(at) ? fmt(data[at][series[0].key]) : none}</span>{/if}
 </div>
 {#if !line}
   <div class="legend" role="group" aria-label={tr('Seri yang ditampilkan')}>

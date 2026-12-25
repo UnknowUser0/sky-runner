@@ -91,6 +91,19 @@ const userNotes = [
   { kind: 'quota_low', severity: 'warn', title: 'Kuota job hari ini hampir habis', body: '170 dari 200 job terpakai (hari UTC). Job berikutnya ditolak setelah batas tercapai.', link: '#/', created_at: min(40) },
   { kind: 'job_rejected', severity: 'error', title: 'Job ditolak: lint', body: 'acme/app: ukuran VM melebihi batas spesifikasi tenant', link: '#/jobs/2', created_at: min(300) },
 ]
+// Host kedua belum pernah melapor (agent lama); yang lain sempat mati sebentar.
+const usage = (id, range) => {
+  const [step, n] = { '1h': [60, 60], '24h': [900, 96], '7d': [7200, 84] }[range]
+  const wave = (i, k) => (Math.sin(i / 7 + k) + 1) / 2 + (i % 11) / 40
+  const points = Array.from({ length: n }, (_, i) => {
+    const t = new Date(Math.floor(Date.now() / 1000 / step) * step * 1000 - (n - 1 - i) * step * 1000).toISOString()
+    return id === hosts[1].id || (i > 20 && i < 26) ? { t, cpu: null, mem: null, disk: null, read: null, write: null, rx: null, tx: null }
+      : { t, cpu: 12 + 60 * wave(i, 0), mem: 40 + 25 * wave(i, 2), disk: 36 + i / n, read: 4e6 * wave(i, 1), write: 22e6 * wave(i, 3), rx: 9e6 * wave(i, 4), tx: 1.4e6 * wave(i, 5) }
+  })
+  const sum = (k) => points.reduce((a, p) => a + (p[k] ?? 0) * step, 0)
+  return { step_sec: step, points, now: points.at(-1).cpu === null ? null : points.at(-1), rx_total: sum('rx'), tx_total: sum('tx') }
+}
+
 const stats = (range) => {
   const n = range === '24h' ? 24 : range === '7d' ? 28 : 30
   const step = range === '24h' ? 3600 : range === '7d' ? 21600 : 86400
@@ -284,6 +297,7 @@ export function mockApi(opts = {}) {
         if (p === '/github/oauth') return send(res, 200, { ok: true })
         if (p === '/overview') return send(res, 200, { ...overview(), fleet: fleetOf(allHosts) })
         if (/^\/hosts\/[^/]+$/.test(p) && m === 'DELETE') { const i = hosts.findIndex((h) => h.id === p.slice(7)); if (i >= 0) hosts.splice(i, 1); return send(res, 200, { ok: true }) }
+        if (p.startsWith('/host-usage/')) return send(res, 200, usage(p.split('/')[2], sp.get('range')))
         if (p === '/hosts' && m === 'GET') { const s = sp.get('sort'); return send(res, 200, pageOf(allHosts.filter((h) => has(q, h.name)).toSorted((a, b) => s === 'load' ? b.used_vcpu / b.vcpu - a.used_vcpu / a.vcpu : s === 'beat' ? b.last_heartbeat.localeCompare(a.last_heartbeat) : a.name.localeCompare(b.name)), at, allHosts.length)) }
         if (/^\/hosts\/[^/]+$/.test(p) && m === 'GET') { const h = allHosts.find((x) => x.id === p.slice(7)), l = jobs.filter((j) => j.host === h?.name); return h ? send(res, 200, { host: h, active: l.filter((j) => ['running', 'queued'].includes(j.status)), recent: l.slice(0, 6) }) : send(res, 404, { error: 'tidak ditemukan' }) }
         if (p === '/hosts' && m === 'POST') return send(res, 200, { id: 'jt-demo', command: 'curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --controller https://runner.contoh.com --join srj_demo0123456789', register_command: 'sudo sky-agent register --controller https://runner.contoh.com --join srj_demo0123456789 && sudo systemctl restart sky-agent', expires_in: 3600 })

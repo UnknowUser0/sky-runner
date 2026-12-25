@@ -875,6 +875,9 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 					return err
 				}
 			}
+			if err := addUsage(ctx, tx, hostID, info); err != nil {
+				return err
+			}
 		}
 		if err := tx.QueryRow(ctx, `
 			UPDATE hosts SET last_heartbeat_at = now(), agent_version = $2,

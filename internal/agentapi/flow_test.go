@@ -953,6 +953,41 @@ func TestHostStats(t *testing.T) {
 	}
 }
 
+// Laporan agent dijumlahkan per menit; yang tidak masuk akal diabaikan tanpa menggagalkan heartbeat.
+func TestHostUsage(t *testing.T) {
+	e, ctx := setup(t), context.Background()
+	beat := func(usage map[string]any) {
+		e.call("POST", "/agent/v1/heartbeat", e.token, map[string]any{"vms": []string{},
+			"host": map[string]any{"vcpu_total": 8, "memory_mib_total": 16384, "disk_gib_total": 200, "info": map[string]any{"usage": usage}}}, 200, nil)
+	}
+	id := e.scalar(`SELECT id FROM hosts`)
+	beat(nil)
+	beat(map[string]any{"sec": 10, "cpu": 101, "mem": 1, "disk": 1})
+	beat(map[string]any{"sec": 10, "cpu": 1, "mem": 1, "disk": 1, "rx": uint64(1) << 63})
+	if u, err := e.st.HostUsage(ctx, id, "1h"); err != nil || u.Now != nil || u.RxTotal != 0 || len(u.Points) != 60 || u.Points[59].CPU != nil {
+		t.Fatalf("%+v %v", u, err)
+	}
+	beat(map[string]any{"sec": 10, "cpu": 20, "mem": 50, "disk": 40, "read": 1000, "write": 0, "rx": 3000, "tx": 100})
+	beat(map[string]any{"sec": 30, "cpu": 40, "mem": 60, "disk": 40, "read": 3000, "write": 400, "rx": 1000, "tx": 100})
+	// Dua baris berarti menitnya berganti di antara dua laporan; angkanya tidak bisa dipastikan.
+	if e.scalar(`SELECT count(*)::text FROM host_usage`) == "1" {
+		u, err := e.st.HostUsage(ctx, id, "24h")
+		if err != nil || u.Now == nil || *u.Now.CPU != 30 || *u.Now.Mem != 55 || *u.Now.Read != 100 || *u.Now.Write != 10 || u.RxTotal != 4000 || u.TxTotal != 200 || len(u.Points) != 96 {
+			t.Fatalf("%+v %v", u, err)
+		}
+	}
+	if _, err := e.st.HostUsage(ctx, "h-tidak-ada", "1h"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := e.st.HostUsage(ctx, id, "1y"); !errors.Is(err, store.ErrInvalidValue) {
+		t.Fatal(err)
+	}
+	e.sql(`UPDATE host_usage SET t = t - interval '9 days'`)
+	if err := e.st.Housekeeping(ctx); err != nil || e.scalar(`SELECT count(*)::text FROM host_usage`) != "0" {
+		t.Fatal("data lama tidak dibersihkan", err)
+	}
+}
+
 func TestNotifications(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

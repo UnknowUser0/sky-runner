@@ -89,6 +89,8 @@
 </ol>
 <h2>Capacity</h2>
 <p>A host keeps 1 vCPU, 1 GiB of RAM, and 5 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there&#39;s really enough vCPU, RAM, and disk.</p>
+<h2>Machine usage</h2>
+<p>The host page charts CPU, RAM, disk space, disk reads and writes, and network over 1 hour, 24 hours, or 7 days. The numbers cover the whole machine, including VMs and other programs. The host needs agent v0.12.0 or newer. A gap in a line means the host didn&#39;t report at that time.</p>
 <h2>More than one disk</h2>
 <p>On the host page, under <strong>Disks</strong>, tick the disks VMs may use. At first that&#39;s only the main disk. The host needs agent v0.7.0 or newer.</p>
 <ul>
