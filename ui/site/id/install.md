@@ -28,7 +28,7 @@ Pakai cara ini di distro lain, atau bila Docker Anda kelola sendiri. Cukup dua b
 
 ```bash
 sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-V=0.13.0
+V=0.13.1
 sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
 sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
 sudo chmod 600 .env
