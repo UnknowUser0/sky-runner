@@ -1,6 +1,6 @@
 # Arsitektur sky-runner
 
-Status: **sesuai kode** (v0.13.0). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
+Status: **sesuai kode** (v0.13.1). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
 
 ## 1. Ringkasan
 
