@@ -136,6 +136,12 @@ func TestWorkspaces(t *testing.T) {
 	}
 
 	userJobs(t, st, user)
+	// Admin juga melihat label nonaktif di /me/labels karena tenant miliknya tetap dilayani.
+	var adminLabels []store.LabelRow
+	getList(t, admin, "/api/v1/me/labels", &adminLabels)
+	if len(adminLabels) != 2 || slices.IndexFunc(adminLabels, func(l store.LabelRow) bool { return l.Name == "sky-runner-off" && !l.Enabled }) < 0 {
+		t.Fatalf("me/labels admin = %v", adminLabels)
+	}
 
 	// --- limit global dan override tenant, masing-masing bisa dimatikan ---
 	if code, _, _ := admin.do("PUT", "/api/v1/limits", map[string]any{"limits": map[string]any{"max_parallel": map[string]any{"enabled": true, "value": 0}}}); code != 400 {
@@ -327,8 +333,9 @@ func TestLabelsCRUD(t *testing.T) {
 	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-huge", off); code != 200 {
 		t.Fatalf("nonaktifkan = %d", code)
 	}
-	if set, _ := st.LabelSet(t.Context()); set.Match([]string{"sky-runner-huge"}).Reject == "" {
-		t.Fatal("label nonaktif masih dilayani")
+	// Tetap dikenali tetapi bertanda Off: store hanya melayaninya untuk tenant milik admin.
+	if set, _ := st.LabelSet(t.Context()); !set.Match([]string{"sky-runner-huge"}).Off {
+		t.Fatal("label nonaktif tidak bertanda Off")
 	}
 	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-small", map[string]any{"vcpu": 2, "memory_mib": 4096, "disk_gib": 20, "enabled": false}); code != 409 {
 		t.Fatalf("matikan label aktif terakhir = %d, mau 409", code)
@@ -337,7 +344,7 @@ func TestLabelsCRUD(t *testing.T) {
 	if code, _, _ := admin.do("PUT", "/api/v1/labels/sky-runner-huge", map[string]any{"vcpu": 16, "memory_mib": 65536, "disk_gib": 200}); code != 200 {
 		t.Fatalf("ubah label nonaktif = %d", code)
 	}
-	if set, _ := st.LabelSet(t.Context()); set.Match([]string{"sky-runner-huge"}).Reject == "" {
+	if set, _ := st.LabelSet(t.Context()); !set.Match([]string{"sky-runner-huge"}).Off {
 		t.Fatal("ubah ukuran menyalakan label nonaktif")
 	}
 	if code, _, _ := admin.do("DELETE", "/api/v1/labels/sky-runner-huge", nil); code != 200 {

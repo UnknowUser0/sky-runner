@@ -15,7 +15,7 @@ Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub
 
 ## Label, limit, dan tenant
 
-- [Label](/dashboard#/labels) mengatur nama yang ditulis di `runs-on` beserta ukuran VM-nya.
+- [Label](/dashboard#/labels) mengatur nama yang ditulis di `runs-on` beserta ukuran VM-nya. Label nonaktif tidak dilayani untuk user biasa, tetapi tetap bisa dipakai tenant yang terhubung ke akun admin.
 - [Limit](/dashboard#/limits) berlaku untuk semua tenant.
 - [Tenant](/dashboard#/tenants) adalah akun atau organisasi yang memasang GitHub App. Tiap tenant bisa diberi batas sendiri atau ditangguhkan.
 

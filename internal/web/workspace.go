@@ -665,12 +665,18 @@ func (c *Console) meJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // meLabels: label yang sedang dilayani, supaya user tahu apa yang bisa ditulis di runs-on.
+// Admin juga melihat label nonaktif (enabled=false) karena tenant miliknya tetap dilayani.
 func (c *Console) meLabels(w http.ResponseWriter, r *http.Request) {
-	c.cached(w, r, 0, []string{"labels"}, func(ctx context.Context) (any, error) {
+	admin := c.user(r).Role == "admin"
+	key := int64(0) // cache bersama untuk user biasa
+	if admin {
+		key = c.user(r).ID
+	}
+	c.cached(w, r, key, []string{"labels"}, func(ctx context.Context) (any, error) {
 		all, err := c.A.Labels(ctx)
 		out := []store.LabelRow{}
 		for _, l := range all {
-			if l.Enabled {
+			if l.Enabled || admin {
 				out = append(out, l)
 			}
 		}

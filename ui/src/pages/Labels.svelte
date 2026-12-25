@@ -92,7 +92,7 @@
         </div>
       {/each}
     </section>
-    <div class="note"><p>{tr('Perubahan berlaku untuk job berikutnya. Workflow yang memakai label nonaktif akan ditolak.')}</p></div>
+    <div class="note"><p>{tr('Perubahan berlaku untuk job berikutnya. Workflow yang memakai label nonaktif akan ditolak, kecuali dari tenant milik akun admin.')}</p></div>
   {:else if !err}<p class="soft wait">{tr('Memuat…')}</p>{/if}
 </div>
 

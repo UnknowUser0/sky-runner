@@ -138,6 +138,16 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	}
 
 	reason := d.Reject
+	if reason == "" && d.Off {
+		// Label nonaktif hanya untuk tenant milik admin, sama seperti limit (effectiveLimits).
+		admin, err := adminOwned(ctx, tx, ev.InstallationID)
+		if err != nil {
+			return "", "", err
+		}
+		if !admin {
+			reason = "label sedang dinonaktifkan admin: " + d.Label
+		}
+	}
 	switch {
 	case reason != "":
 	case t.suspended:
@@ -447,19 +457,26 @@ func (s *Store) RegisterHost(ctx context.Context, joinToken string, h HostInfo) 
 // effectiveLimits menggabungkan limit global (settings) dengan override tenant.
 // Tenant milik akun admin tidak dibatasi apa pun.
 func effectiveLimits(ctx context.Context, tx pgx.Tx, installation int64, override []byte) (LimitSet, error) {
-	var admin bool
-	if err := tx.QueryRow(ctx, `SELECT `+adminOwnedSQL, installation).Scan(&admin); err != nil {
+	admin, err := adminOwned(ctx, tx, installation)
+	if err != nil {
 		return nil, err
 	}
 	if admin {
 		return unlimited(), nil
 	}
 	var raw []byte
-	err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, settingLimits).Scan(&raw)
+	err = tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, settingLimits).Scan(&raw)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
 	return Effective(parseGlobal(raw), parseOverride(override)), nil
+}
+
+// adminOwned: true bila tenant dimiliki akun admin (bebas limit dan boleh memakai label nonaktif).
+func adminOwned(ctx context.Context, tx pgx.Tx, installation int64) (bool, error) {
+	var admin bool
+	err := tx.QueryRow(ctx, `SELECT `+adminOwnedSQL, installation).Scan(&admin)
+	return admin, err
 }
 
 func nullableJSON(b json.RawMessage) any {

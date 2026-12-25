@@ -29,7 +29,12 @@ type file struct {
 }
 
 // Set adalah daftar label yang valid. Nol nilai tidak dipakai; gunakan Parse/Load.
-type Set struct{ m map[string]Size }
+// off: label nonaktif. Tetap dikenali supaya tenant milik admin bisa memakainya;
+// keputusan menolak ada di store karena hanya store yang tahu pemilik tenant.
+type Set struct {
+	m   map[string]Size
+	off map[string]bool
+}
 
 // Parse memvalidasi isi labels.yaml.
 func Parse(b []byte) (*Set, error) {
@@ -78,6 +83,11 @@ func New(m map[string]Size) (*Set, error) {
 	return &Set{m: m}, nil
 }
 
+// WithOff mengembalikan Set yang sama dengan label off ditandai nonaktif.
+func (s *Set) WithOff(off map[string]bool) *Set {
+	return &Set{m: s.m, off: off}
+}
+
 // Sizes mengembalikan salinan peta nama ke ukuran (untuk mengisi database dari file).
 func (s *Set) Sizes() map[string]Size {
 	out := make(map[string]Size, len(s.m))
@@ -96,11 +106,13 @@ func Load(path string) (*Set, error) {
 	return Parse(b)
 }
 
-// Names mengembalikan nama label terurut (untuk log dan CLI).
+// Names mengembalikan nama label aktif terurut (untuk log dan CLI).
 func (s *Set) Names() []string {
 	out := make([]string, 0, len(s.m))
 	for k := range s.m {
-		out = append(out, k)
+		if !s.off[k] {
+			out = append(out, k)
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -117,6 +129,7 @@ type Decision struct {
 	Label  string // label sky-runner yang dipilih
 	Size   Size
 	Reject string // non-kosong: job milik kita tetapi ditolak
+	Off    bool   // label dinonaktifkan admin: hanya tenant milik admin yang dilayani
 }
 
 // Match memutuskan apakah job dengan label ini dilayani (architecture §8).
@@ -148,7 +161,7 @@ func (s *Set) Match(jobLabels []string) Decision {
 		if !ok {
 			d.Reject = "label tidak dikenal: " + d.Label
 		} else {
-			d.Size = size
+			d.Size, d.Off = size, s.off[d.Label]
 			for _, a := range arches {
 				if a != images.Label(size.Image) {
 					d.Reject = fmt.Sprintf("%s memakai image %s, bukan %s", d.Label, images.Label(size.Image), a)

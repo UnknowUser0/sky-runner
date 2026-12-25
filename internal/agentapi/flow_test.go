@@ -72,6 +72,7 @@ type env struct {
 	token string
 	seq   int
 	concl string // conclusion pada webhook completed (default success)
+	lh    *labels.Holder
 }
 
 const secret = "whsec-test"
@@ -101,11 +102,12 @@ func setup(t *testing.T) *env {
 	st := store.New(pool)
 	gh := &fakeGitHub{fork: map[int64]bool{}}
 	mux := http.NewServeMux()
-	mux.Handle("POST /webhook", &webhook.Handler{Secret: []byte(secret), Labels: labels.NewHolder(ls), Store: st, Log: log})
+	lh := labels.NewHolder(ls)
+	mux.Handle("POST /webhook", &webhook.Handler{Secret: []byte(secret), Labels: lh, Store: st, Log: log})
 	(&agentapi.API{Store: st, JIT: gh, Log: log, PollInterval: 10 * time.Millisecond}).Register(mux, func(h http.Handler) http.Handler { return h })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	e := &env{t: t, srv: srv, st: st, gh: gh,
+	e := &env{t: t, srv: srv, st: st, gh: gh, lh: lh,
 		rec: &reconcile.Reconciler{Store: st, GitHub: gh, Log: log, HeartbeatTimeout: time.Minute, BootTimeout: time.Minute, IdleTimeout: time.Minute}}
 
 	join, err := st.CreateJoinToken(ctx, time.Hour, "")
@@ -1076,6 +1078,43 @@ func TestAdminTenantUnlimited(t *testing.T) {
 	rows, err := e.st.Tenants(ctx)
 	if err != nil || len(rows) == 0 || !rows[0].Unlimited || rows[0].MaxJobs != 0 {
 		t.Fatalf("tenant admin: %+v %v", rows, err)
+	}
+}
+
+// Label nonaktif: job user biasa ditolak, job dari tenant milik admin tetap dilayani.
+func TestOffLabelOnlyForAdminTenant(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if err := e.st.SeedLabels(ctx, e.lh.Get().Sizes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.UpdateLabel(ctx, "sky-runner-small", store.LabelRow{Name: "sky-runner-small", VCPU: 2, MemoryMiB: 4096, DiskGiB: 20}); err != nil {
+		t.Fatal(err)
+	}
+	set, err := e.st.LabelSet(ctx) // sama seperti konsol setelah label diubah
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.lh.Set(set)
+
+	e.hook("", "queued", 6000, 1, true, "") // hook memakai sky-runner-small
+	if got := e.scalar(`SELECT status || ':' || coalesce(reject_reason, '') FROM jobs WHERE id = 6000`); got != "rejected:label sedang dinonaktifkan admin: sky-runner-small" {
+		t.Fatalf("user biasa memakai label nonaktif: %s", got)
+	}
+	if n := e.scalar(`SELECT count(*)::text FROM vm_requests WHERE job_id = 6000`); n != "0" {
+		t.Fatalf("job ditolak tetap membuat vm_request: %s", n)
+	}
+
+	if _, err := e.st.Pool.Exec(ctx, `WITH u AS (INSERT INTO users (username, role, password_hash) VALUES ('boss@test.local', 'admin', 'x') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, 77 FROM u`); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("", "queued", 6001, 1, true, "")
+	if got := e.scalar(`SELECT status FROM jobs WHERE id = 6001`); got != "queued" {
+		t.Fatalf("tenant admin ditolak label nonaktif: %s", got)
+	}
+	if got := e.scalar(`SELECT label || ':' || vcpu FROM vm_requests WHERE job_id = 6001`); got != "sky-runner-small:2" {
+		t.Fatalf("vm_request tenant admin: %s", got)
 	}
 }
 
