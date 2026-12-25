@@ -24,3 +24,22 @@ func TestNew(t *testing.T) {
 		}
 	}
 }
+
+// Alamat dari New harus ditandatangani dengan path yang benar-benar dikirim, yaitu diawali garis miring.
+func TestPresignSignsSentPath(t *testing.T) {
+	for _, endpoint := range []string{"https://acc.r2.cloudflarestorage.com", "https://acc.r2.cloudflarestorage.com/"} {
+		b, err := New(endpoint, "kotak", "auto", "k", "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for want, u := range map[string]*url.URL{"/kotak": b.base, "/kotak/sb/1.zst": b.base.JoinPath("sb/1.zst")} {
+			sent, err := url.Parse(presign(u, "GET", "auto", "k", "s", time.Now(), time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.EscapedPath() != want || sent.EscapedPath() != want {
+				t.Errorf("ditandatangani %q, dikirim %q, seharusnya %q", u.EscapedPath(), sent.EscapedPath(), want)
+			}
+		}
+	}
+}

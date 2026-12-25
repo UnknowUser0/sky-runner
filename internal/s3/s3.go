@@ -37,7 +37,8 @@ func New(endpoint, bucket, region, accessKey, secret string) (*Bucket, error) {
 	if bucket == "" || strings.Trim(bucket, "abcdefghijklmnopqrstuvwxyz0123456789.-") != "" {
 		return nil, fmt.Errorf("nama bucket S3 tidak valid: %q", bucket)
 	}
-	return &Bucket{base: u.JoinPath(bucket), region: region, accessKey: accessKey, secret: secret, http: &http.Client{Timeout: 20 * time.Second}}, nil
+	u.Path = "/" + bucket // bukan JoinPath: tanpa path awal hasilnya tidak diawali "/", dan tanda tangannya salah
+	return &Bucket{base: u, region: region, accessKey: accessKey, secret: secret, http: &http.Client{Timeout: 20 * time.Second}}, nil
 }
 
 // Presign mengembalikan alamat yang mengizinkan satu method atas satu objek selama ttl. key hanya boleh berisi
