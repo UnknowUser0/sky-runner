@@ -91,7 +91,7 @@ func (g gitlab) event(ctx context.Context, m *Manager, c *conn, r *http.Request,
 	}
 	switch p.Status {
 	case "pending":
-		if !underOwner(p.Project.Path, c.owner) {
+		if !c.covers(p.Project.Path) {
 			return ev, labels.Decision{}, nil // ditolak pemanggil
 		}
 		// Payload tidak memuat tag job, hanya tag runner yang sudah mengambilnya.
@@ -145,3 +145,64 @@ func (g gitlab) deleteRunner(ctx context.Context, c *conn, _ string, id int64) e
 }
 
 func (gitlab) isFork(context.Context, *conn, string, int64) (bool, error) { return false, nil }
+
+func (gitlab) oauth() oauth { return oauth{"/oauth/authorize", "/oauth/token", "api"} }
+
+func (g gitlab) me(ctx context.Context, c *conn) (int64, string, error) {
+	var u struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+	}
+	err := g.api(ctx, c, http.MethodGet, "/user", nil, &u)
+	return u.ID, u.Username, err
+}
+
+type gitlabProject struct {
+	ID         int64  `json:"id"`
+	Path       string `json:"path_with_namespace"`
+	Visibility string `json:"visibility"`
+	Builds     string `json:"builds_access_level"`
+}
+
+func (p gitlabProject) repo() Repo {
+	return Repo{ID: p.ID, Name: p.Path, Private: p.Visibility != "public"}
+}
+
+func (g gitlab) repos(ctx context.Context, c *conn) ([]Repo, error) {
+	out := []Repo{}
+	for page := 1; page <= 10; page++ {
+		var l []gitlabProject
+		// 40 = Maintainer, peran terendah yang boleh memasang webhook dan membuat runner.
+		if err := g.api(ctx, c, http.MethodGet, fmt.Sprintf("/projects?min_access_level=40&archived=false&per_page=100&page=%d", page), nil, &l); err != nil {
+			return nil, err
+		}
+		for _, p := range l {
+			if p.Builds != "disabled" {
+				out = append(out, p.repo())
+			}
+		}
+		if len(l) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (g gitlab) repo(ctx context.Context, c *conn, id int64) (Repo, error) {
+	var p gitlabProject
+	err := g.api(ctx, c, http.MethodGet, fmt.Sprintf("/projects/%d", id), nil, &p)
+	return p.repo(), err
+}
+
+func (g gitlab) addHook(ctx context.Context, c *conn, r Repo, url, secret string) (int64, error) {
+	var h struct {
+		ID int64 `json:"id"`
+	}
+	in := map[string]any{"url": url, "token": secret, "job_events": true, "push_events": false, "enable_ssl_verification": true}
+	err := g.api(ctx, c, http.MethodPost, fmt.Sprintf("/projects/%d/hooks", r.ID), in, &h)
+	return h.ID, err
+}
+
+func (g gitlab) deleteHook(ctx context.Context, c *conn, r Repo, hook int64) error {
+	return g.api(ctx, c, http.MethodDelete, fmt.Sprintf("/projects/%d/hooks/%d", r.ID, hook), nil, nil)
+}

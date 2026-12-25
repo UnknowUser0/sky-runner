@@ -25,6 +25,10 @@ test('keadaan pengguna', () => {
   expect(kind(me())).toBe('ok')
   expect(kind(me({ user: {} }))).toBe('todo')
   expect(kind(me({}, []))).toBe('busy')
+  const gl = { ...t, provider: 'gitlab' }
+  expect(kind(me({ user: { logins: { gitlab: 'g' } }, app_ready: false }, [{ ...gl, repo_count: 0 }]))).toBe('busy') // belum ada repo aktif
+  expect(kind(me({ user: { logins: { gitlab: 'g' } }, app_ready: false }, [{ ...gl, repo_count: 1 }]))).toBe('ok')
+  expect(kind(me({ app_ready: false }))).toBe('bad')
   expect(kind(me({ hosts_ready: false }))).toBe('bad')
   expect(kind(me({}, [{ ...t, suspended: true }]))).toBe('bad')
   expect(kind(me({}, [{ ...t, jobs_today: 10 }]))).toBe('full')

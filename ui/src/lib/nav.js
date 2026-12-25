@@ -2,7 +2,7 @@ import { tr } from './i18n.js'
 
 // Butir menu yang sedang aktif: kunci terpanjang yang menjadi awal alamat. '' hanya cocok dengan beranda.
 export function activeKey(keys, seg) {
-  const path = (seg[0] === 'logs' ? ['jobs'] : seg[0] === 'settings' && !seg[1] ? ['settings', 'github'] : seg).join('/')
+  const path = (seg[0] === 'logs' ? ['jobs'] : seg[0] === 'settings' && !seg[1] ? ['settings', 'apps'] : seg).join('/')
   return keys.filter((k) => path === k || (k && path.startsWith(k + '/'))).sort((a, b) => b.length - a.length)[0] ?? null
 }
 

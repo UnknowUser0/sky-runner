@@ -30,6 +30,7 @@ export const trs = serverText(Object.assign({}, ...books.toReversed().map((b) =>
 
 const lf = new Intl.ListFormat(locale)
 export const list = (l) => lf.format(l)
+export const either = (l) => new Intl.ListFormat(locale, { type: 'disjunction' }).format(l)
 // Jam selalu 24 jam supaya muat di muka jam.
 export const date = (t, options) => new Date(t).toLocaleString(locale, { hourCycle: 'h23', ...options })
 

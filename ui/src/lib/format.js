@@ -1,3 +1,4 @@
+import { logins } from './platform.js'
 import { date, tr } from './i18n.js'
 export function ago(t) {
   if (!t) return '-'
@@ -59,5 +60,8 @@ export async function copy(text) {
   }
 }
 
-// Akun yang mendaftar lewat GitHub memakai alamat noreply; tampilkan nama GitHub-nya.
-export const userName = (u) => (u.github_login && /@users\.noreply\.github\.com$/.test(u.email) ? '@' + u.github_login : u.email)
+// Akun yang mendaftar lewat GitHub, GitLab, atau Gitea memakai alamat noreply; tampilkan namanya di sana.
+export const userName = (u) => {
+  const [login] = Object.values(logins(u))
+  return login && /@users\.noreply\./.test(u.email) ? '@' + login : u.email
+}

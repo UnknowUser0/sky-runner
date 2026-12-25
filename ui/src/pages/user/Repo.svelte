@@ -44,7 +44,7 @@
   }
 </script>
 
-{#if !t}<NotFound title={tr('Akun tidak ditemukan')} text={tr('Akun GitHub ini tidak terkait dengan Anda.')} back={['#/repos', tr('Semua akun')]} />{:else}
+{#if !t}<NotFound title={tr('Akun tidak ditemukan')} text={tr('Akun ini tidak terkait dengan Anda.')} back={['#/repos', tr('Semua akun')]} />{:else}
   <div class="body">
     <Head title={tr('Repo di {login}', { login: t.login })} sub={tr('Tentukan repo mana yang boleh memakai runner.')} back={['#/repos', tr('Semua akun')]} />
     {#if d && mode}

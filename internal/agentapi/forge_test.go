@@ -41,6 +41,9 @@ func newForge(t *testing.T, answers map[string]string) *fakeForge {
 			w.WriteHeader(503)
 		case !ok:
 			w.WriteHeader(404)
+		case a == "tolak":
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"token dicabut"}`)
 		default:
 			_, _ = io.WriteString(w, a)
 		}
@@ -256,5 +259,127 @@ func TestGitLabFlow(t *testing.T) {
 		if r.Repo != "" {
 			t.Fatalf("repo terlihat publik: %+v", r)
 		}
+	}
+}
+
+// Akun pengguna: webhook bertanda tangan per repo, repo berganti nama, dan token yang diperbarui sendiri.
+func TestForgeAccountFlow(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	f := newForge(t, map[string]string{
+		"POST /login/oauth/access_token":                                 `{"access_token":"akses-1","refresh_token":"segar-1","expires_in":3600}`,
+		"GET /api/v1/user":                                               `{"id":7,"login":"rina"}`,
+		"GET /api/v1/repositories/40":                                    `{"id":40,"full_name":"tim/app"}`,
+		"GET /api/v1/repositories/41":                                    `{"id":41,"full_name":"tim/lain"}`,
+		"POST /api/v1/repos/tim/app/hooks":                               `{"id":3,"events":["workflow_job"]}`,
+		"POST /api/v1/repos/tim/lain/hooks":                              `{"id":4,"events":["workflow_job"]}`,
+		"GET /api/v1/repos/tim/baru/actions/runs/1":                      `{"event":"push","path":"ci.yml@refs/heads/main"}`,
+		"POST /api/v1/repos/tim/baru/actions/runners/registration-token": `{"token":"reg-rahasia"}`,
+		"POST /api/actions/runner.v1.RunnerService/Register":             `{"runner":{"id":"9","uuid":"u-9","token":"tok-runner","ephemeral":true}}`,
+	})
+	// Aplikasi disimpan langsung: server palsu ini tidak menolak code percobaan.
+	if err := e.forges.SaveApp(ctx, forge.Gitea, forge.App{BaseURL: f.URL, ClientID: "app", Secret: "s"}); err == nil {
+		t.Fatal("server yang menerima code palsu harus ditolak")
+	}
+	b, _ := e.forges.Box.Seal([]byte(fmt.Sprintf(`{"base_url":%q,"client_id":"app","secret":"s"}`, f.URL)), "forge.app.gitea")
+	if err := e.st.PutSettings(ctx, map[string][]byte{"forge.app.gitea": b}); err != nil {
+		t.Fatal(err)
+	}
+	_, id, err := e.forges.SignIn(ctx, forge.Gitea, "c", "https://sky/auth/gitea/callback", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[int64]string{}
+	for _, repo := range []int64{40, 41} {
+		if err := e.forges.Enable(ctx, id, repo, "https://sky"); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		last := f.log[len(f.log)-1]
+		f.mu.Unlock()
+		var in struct {
+			Config struct{ Secret, URL string } `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(last[strings.Index(last, "{"):]), &in); err != nil || in.Config.URL != fmt.Sprintf("https://sky/webhook/%d?repo=%d", id, repo) {
+			t.Fatalf("webhook = %s (%v)", last, err)
+		}
+		secrets[repo] = in.Config.Secret
+	}
+	seq := 0
+	post := func(url string, signer, repo int64, name string) int {
+		t.Helper()
+		seq++
+		body := fmt.Sprintf(`{"action":"queued","workflow_job":{"id":%d,"run_id":1,"name":"build","labels":["sky-runner-small"]},"repository":{"id":%d,"full_name":%q,"private":false}}`, seq, repo, name)
+		m := hmac.New(sha256.New, []byte(secrets[signer]))
+		m.Write([]byte(body))
+		req, _ := http.NewRequest("POST", fmt.Sprintf("%s/webhook/%d%s", e.srv.URL, id, url), strings.NewReader(body))
+		req.Header.Set("X-Gitea-Event", "workflow_job")
+		req.Header.Set("X-Gitea-Delivery", fmt.Sprint("akun-", seq))
+		req.Header.Set("X-Gitea-Signature", hex.EncodeToString(m.Sum(nil)))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	jobs := func() (n int) {
+		t.Helper()
+		if err := e.st.Pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE installation_id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Admin repo 41 yang tahu secret-nya tidak bisa memalsukan job repo 40.
+	if a, b, c := post("?repo=40", 41, 40, "tim/app"), post("?repo=41", 41, 40, "tim/app"), post("", 41, 41, "tim/lain"); a != 401 || b != 202 || c != 404 || jobs() != 0 {
+		t.Fatalf("job palsu: %d %d %d, job %d", a, b, c, jobs())
+	}
+	if s := post("?repo=99", 40, 99, "tim/x"); s != 404 {
+		t.Fatalf("repo yang tidak aktif = %d", s)
+	}
+	// Nama baru di payload diterima hanya bila API membenarkannya.
+	if post("?repo=40", 40, 40, "tim/baru"); jobs() != 0 {
+		t.Fatal("nama palsu diterima")
+	}
+	f.mu.Lock()
+	f.answers["GET /api/v1/repositories/40"] = `{"id":40,"full_name":"tim/baru"}`
+	f.answers["POST /login/oauth/access_token"] = `{"access_token":"akses-2","refresh_token":"segar-2","expires_in":3600}`
+	f.mu.Unlock()
+	// Token habis: webhook berikutnya memperbaruinya dulu. Dua sekaligus hanya memakai refresh token sekali.
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE forges SET token_expires_at = now() - interval '1 minute' WHERE installation_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() { _, _ = e.forges.IsFork(ctx, id, "tim/baru", 1) })
+	}
+	wg.Wait()
+	f.mu.Lock()
+	n := strings.Count(strings.Join(f.log, "\n"), "segar-1")
+	f.mu.Unlock()
+	if n != 1 || !f.saw("token akses-2") {
+		t.Fatalf("refresh token dipakai %d kali", n)
+	}
+	if s := post("?repo=40", 40, 40, "tim/baru"); s != 202 || jobs() != 1 {
+		t.Fatalf("job = %d, jumlah %d", s, jobs())
+	}
+	e.rec.Once(ctx) // cek fork
+	if _, rc := e.boot(); rc.Token != "tok-runner" {
+		t.Fatalf("runner = %+v", rc)
+	}
+	// Refresh token ditolak: pemiliknya diberi tahu, sekali per token.
+	f.mu.Lock()
+	f.answers["POST /login/oauth/access_token"] = "tolak"
+	f.mu.Unlock()
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE forges SET token_expires_at = date_trunc('second', now()) WHERE installation_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := e.forges.RefreshDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.st.Pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE kind = 'forge_expired' AND installation_id = $1`, id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("notifikasi = %d (%v)", n, err)
 	}
 }

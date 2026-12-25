@@ -12,7 +12,8 @@
   import { confirmDialog } from '../lib/confirm.svelte.js'
   import CopyField from '../lib/CopyField.svelte'
   import PasswordInput from '../lib/PasswordInput.svelte'
-  import { date, lang, tr, trh, trs } from '../lib/i18n.js'
+  import { either, date, lang, tr, trh, trs } from '../lib/i18n.js'
+  import { linkable, logins, platformName } from '../lib/platform.js'
 
   let { st, reload } = $props()
   let err = $state('')
@@ -77,11 +78,13 @@
       : { title: tr('Jadikan {name} pengguna?', { name }), message: tr('Sesi admin {name} langsung berakhir. Setelah itu ia hanya bisa memilih repo miliknya sendiri.', { name }), action: tr('Jadikan pengguna') })
     if (ok) act(() => api('PATCH', '/users/' + u.id, { role }))
   }
+  const via = $derived(linkable(st))
+  const accounts = (u) => Object.entries(logins(u)).map(([p, name]) => `${platformName(p)} @${name}`).join(', ')
   const revoke = (i) => act(() => api('DELETE', '/invites/' + i.id))
   async function signup(e) {
     const el = e.currentTarget, open = el.checked
     el.checked = !open // berubah setelah server menyetujui
-    if (open && !(await confirmDialog({ title: tr('Buka pendaftaran untuk siapa saja?'), message: tr('Semua orang yang punya akun GitHub bisa mendaftar sendiri dan menjalankan job di host Anda. Batas di halaman Limit tetap berlaku untuk mereka.'), action: tr('Buka pendaftaran') }))) return
+    if (open && !(await confirmDialog({ title: tr('Buka pendaftaran untuk siapa saja?'), message: tr('Semua orang yang punya akun {platforms} bisa mendaftar sendiri dan menjalankan job di host Anda. Batas di halaman Limit tetap berlaku untuk mereka.', { platforms: either(via.map(platformName)) }), action: tr('Buka pendaftaran') }))) return
     act(async () => {
       await api('PUT', '/signup', { open })
       await reload()
@@ -93,7 +96,7 @@
 
 {#snippet urow(u)}
   <div class="tr fold" style="--cols: minmax(240px, 1fr) 130px 340px">
-    <span class="lead"><b>{self(u) ? tr('{name} (Anda)', { name: userName(u) }) : userName(u)}</b><small>{#if u.super_admin}{tr('Super admin')}, {/if}{#if !u.has_password}{tr('hanya masuk lewat GitHub')}, {/if}{u.github_login ? tr('@{github_login}, {tenants} akun atau organisasi', { github_login: u.github_login, tenants: u.tenants }) : tr('GitHub belum dikaitkan')}, {u.last_login ? tr('masuk {last_login}', { last_login: ago(u.last_login) }) : tr('belum pernah masuk')}</small></span>
+    <span class="lead"><b>{self(u) ? tr('{name} (Anda)', { name: userName(u) }) : userName(u)}</b><small>{#if u.super_admin}{tr('Super admin')},{' '}{/if}{#if !u.has_password}{tr('tanpa password')},{' '}{/if}{accounts(u) || tr('belum mengaitkan akun')}, {u.last_login ? tr('masuk {last_login}', { last_login: ago(u.last_login) }) : tr('belum pernah masuk')}</small></span>
     {#if u.disabled}<Status kind="off" label={tr('Nonaktif')} />{:else}<Status kind="ok" label={tr('Aktif')} />{/if}
     {#if u.super_admin && !self(u)}
       <span class="end full soft">{tr('Tidak bisa diubah admin lain')}</span>
@@ -115,10 +118,10 @@
   {#if failed}<p class="error" role="alert">{failed}</p>{/if}
   <section class="narrow">
     <div class="sec"><h2>{tr('Pendaftaran')}</h2></div>
-    <label class="check"><input type="checkbox" role="switch" checked={st.open_signup} disabled={!st.github_link && !st.open_signup} onchange={signup} /><span>{tr('Siapa saja boleh mendaftar lewat GitHub')}<small>{st.open_signup ? tr('Terbuka. Orang yang masuk dengan GitHub langsung mendapat akun pengguna.') : tr('Tertutup. Akun baru hanya lewat undangan atau dibuat admin.')}</small></span></label>
-    {#if !st.github_link}<p class="hint">{@html trh('Masuk dengan GitHub belum aktif. <a href="#/settings/github">Isi Client ID dan Client secret</a> lebih dulu.')}</p>{/if}
+    <label class="check"><input type="checkbox" role="switch" checked={st.open_signup} disabled={!via.length && !st.open_signup} onchange={signup} /><span>{tr('Siapa saja boleh mendaftar sendiri')}<small>{st.open_signup && via.length ? tr('Terbuka. Orang yang masuk dengan {platforms} langsung mendapat akun pengguna.', { platforms: either(via.map(platformName)) }) : tr('Tertutup. Akun baru hanya lewat undangan atau dibuat admin.')}</small></span></label>
+    {#if !via.length}<p class="hint">{@html trh('Belum ada cara mendaftar. <a href="#/settings/apps">Hubungkan GitHub, GitLab, atau Gitea</a> lebih dulu.')}</p>{/if}
   </section>
-  <Search value={q} label={tr('Cari email atau nama GitHub')} onsearch={(q) => replaceQuery({ q, admin: '', user: '', invite: '' })} />
+  <Search value={q} label={tr('Cari email atau nama akun')} onsearch={(q) => replaceQuery({ q, admin: '', user: '', invite: '' })} />
   {#if invites.d?.total}
     <section>
       <div class="sec"><h2>{tr('Undangan menunggu')}</h2></div>

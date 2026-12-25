@@ -67,6 +67,7 @@ func (r *Reconciler) Once(ctx context.Context) {
 	}
 	step("requeue_orphaned", func() (int64, error) { return r.Store.RequeueOrphanedRequests(ctx) })
 	step("housekeeping", func() (int64, error) { return 0, r.Store.Housekeeping(ctx) })
+	step("forge_tokens", func() (int64, error) { return r.Forges.RefreshDue(ctx) })
 	step("admission", func() (int64, error) { return r.admit(ctx) })
 	step("runner_cleanup", func() (int64, error) { return r.cleanRunners(ctx) })
 }

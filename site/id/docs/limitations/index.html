@@ -124,8 +124,9 @@
 <ul>
 <li><strong>GitLab belum diuji dengan server sungguhan.</strong> Gitea sudah diuji dengan versi 1.26.2, tetapi belum di dalam VM.</li>
 <li><strong>Host butuh image-v0.9.0.</strong> Base image yang lebih lama tidak bisa menjalankan job ini.</li>
-<li><strong>Hanya admin yang melihat tenant ini</strong>, dan log job dibuka di Gitea atau GitLab.</li>
-<li><strong>Webhook dipasang manual.</strong> GitLab Free tidak punya webhook grup, jadi pasang di tiap project.</li>
+<li><strong>Login pengguna belum diuji dengan server GitLab dan Gitea sungguhan.</strong> Satu server GitLab dan satu server Gitea untuk login; server lain lewat access token dengan webhook manual.</li>
+<li><strong>Izin aplikasinya luas.</strong> GitLab hanya punya scope <code>api</code> untuk ini, dan Gitea sebelum 1.23 memberi akses penuh ke akun.</li>
+<li><strong>Log job dibuka di Gitea atau GitLab</strong>, bukan di dashboard.</li>
 <li><strong>Job fork yang ditolak di Gitea bisa berjalan beberapa detik</strong> bila diambil VM dengan label yang sama. Server lalu menghentikan VM itu.</li>
 </ul>
 <h2>Perilaku GitHub yang perlu diketahui</h2>

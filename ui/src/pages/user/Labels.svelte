@@ -24,7 +24,12 @@
   let chosen = $state('')
   const l = $derived(rows.find((r) => r.name === chosen) ?? usable[1] ?? usable[0] ?? sorted[0])
   const pick = $derived(l?.name)
+  // GitLab menulis label di tags; GitHub dan Gitea di runs-on.
+  const gitlab = $derived(accounts.some((t) => t.provider === 'gitlab'))
+  const others = $derived(!gitlab || accounts.some((t) => t.provider !== 'gitlab'))
+  const line = $derived(others ? `runs-on: ${pick}` : `tags: [${pick}]`)
   const example = $derived(['jobs:', '  test:', `    runs-on: ${pick}`, '    steps:', '      - uses: actions/checkout@v4', '      - run: npm test'])
+  const job = $derived(['test:', `  tags: [${pick}]`, '  script:', '    - npm test'].join('\n'))
   const flash = (el) => void animate(el, { scale: [1.08, 1] }, { type: 'spring', stiffness: 400, damping: 14 })
 </script>
 
@@ -53,17 +58,21 @@
           {:else if l.yes.length}<li><Icon name="check" />{tr('Bisa dipakai di {accounts}', { accounts: l.yes.join(', ') })}</li>{/if}
           {#each l.no as [login, b]}<li><Icon name="x" />{tr('Tidak bisa di {login}, batasnya {b}', { login, b })}</li>{/each}
         </ul>
-        {#key pick}<CopyBtn value="runs-on: {pick}" text={tr('Salin baris runs-on')} label={tr('Salin runs-on: {pick}', { pick })} cls="main" />{/key}
+        {#key pick}<CopyBtn value={line} text={tr('Salin barisnya')} label={tr('Salin {name}', { name: line })} cls="main" />{/key}
       </div>
     </section>
     <div class="cols" style="--min: 380px">
       <section>
         <div class="sec"><h2>{tr('Contoh pemakaian')}</h2></div>
-        <div class="code"><pre>{#each example as line, i}{#if i === 2}{'    '}{#key pick}<mark use:flash>{line.trim()}</mark>{/key}{:else}{line}{/if}{'\n'}{/each}</pre><CopyBtn value={example.join('\n')} text={tr('Salin contoh')} cls="sm" /></div>
+        {#if others}<div class="code"><pre>{#each example as line, i}{#if i === 2}{'    '}{#key pick}<mark use:flash>{line.trim()}</mark>{/key}{:else}{line}{/if}{'\n'}{/each}</pre><CopyBtn value={example.join('\n')} text={tr('Salin contoh')} cls="sm" /></div>{/if}
+        {#if gitlab}
+          <p class="soft gl">{@html trh('Di <code>.gitlab-ci.yml</code>:')}</p>
+          <div class="code"><pre>{job}</pre><CopyBtn value={job} text={tr('Salin contoh')} cls="sm" /></div>
+        {/if}
       </section>
       <section>
         <div class="sec"><h2>{tr('Kalau job ditolak')}</h2></div>
-        <div class="tr"><span><b>{tr('Nama label tidak ada di halaman ini')}</b><small>{tr('Periksa ejaannya di baris runs-on.')}</small></span></div>
+        <div class="tr"><span><b>{tr('Nama label tidak ada di halaman ini')}</b><small>{tr('Periksa ejaannya di baris runs-on atau tags.')}</small></span></div>
         <div class="tr"><span><b>{tr('Repo belum diizinkan')}</b><small>{@html trh('Aktifkan repo itu di halaman <a href="#/repos">Repo</a>.')}</small></span></div>
         <div class="tr"><span><b>{tr('Label lebih besar dari batas akun')}</b><small>{tr('Pakai ukuran yang lebih kecil, atau minta admin menaikkan batasnya.')}</small></span></div>
       </section>
@@ -86,6 +95,7 @@
   ul { display: grid; gap: 6px; margin: 20px 0; }
   li { display: flex; gap: 8px; }
   li :global(svg) { margin-top: 2px; }
+  .gl { margin: 16px 0 8px; }
   .tr { --cols: minmax(0, 1fr); }
   mark { display: inline-block; background: #ffc61a; color: #17150f; padding: 0 6px; margin-left: -6px; transform-origin: 0 50%; }
   @container main (max-width: 760px) { .pick { grid-template-columns: minmax(0, 1fr); gap: 20px; } .machine { padding: 20px; } }

@@ -89,7 +89,7 @@ On Dokploy, deploy this repository as a Compose service, set `SKY_PUBLIC_URL` an
 
 **3. Open `https://runner.example.com` right away** and create the super admin account. Until an account exists, anyone who reaches the address can create it.
 
-**4. Connect GitHub.** Go to **Settings → GitHub App**. The page shows every value to copy into GitHub, then asks for the App ID and private key.
+**4. Connect GitHub, GitLab, or Gitea.** Go to **Settings → Applications**. Each tab shows the values to copy into that platform, then asks for the credentials it gives you.
 
 **5. Add a host.** Go to **Machines → Hosts → Add host** and run the command it shows on your KVM machine:
 

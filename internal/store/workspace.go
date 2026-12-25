@@ -39,7 +39,7 @@ func (s *Store) users(ctx context.Context, rest string, args ...any) ([]UserRow,
 	rows, err := s.Pool.Query(ctx, `
 		SELECT `+userCols+`, disabled, created_at, last_login_at,
 		       (SELECT count(*) FROM user_installations ui WHERE ui.user_id = users.id)::int,
-		       super_admin, password_hash IS NOT NULL
+		       super_admin, password_hash IS NOT NULL, `+forgeLogins("users")+`
 		FROM users `+rest, args...)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func (s *Store) users(ctx context.Context, rest string, args ...any) ([]UserRow,
 	out := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &u.Disabled, &u.CreatedAt, &u.LastLogin, &u.Tenants, &u.SuperAdmin, &u.HasPassword); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &u.Disabled, &u.CreatedAt, &u.LastLogin, &u.Tenants, &u.SuperAdmin, &u.HasPassword, &u.Logins); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -125,7 +125,7 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role, by string) erro
 			case !seen:
 				return fmt.Errorf("%w: akun ini belum pernah masuk", ErrConflict)
 			case !hasPassword:
-				return fmt.Errorf("%w: akun ini hanya masuk lewat GitHub, sedangkan admin wajib masuk dengan email dan password", ErrConflict)
+				return fmt.Errorf("%w: akun ini belum punya password, sedangkan admin wajib masuk dengan email dan password", ErrConflict)
 			}
 		} else if err := lastAdminGuard(ctx, tx, id); err != nil {
 			return err
@@ -208,6 +208,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 				return err
 			}
 		}
+		if err := dropUserForges(ctx, tx, id, ""); err != nil { // token miliknya tidak boleh tertinggal
+			return err
+		}
 		_, err = tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 		return err
 	})
@@ -245,7 +248,8 @@ func (s *Store) SyncUserInstallations(ctx context.Context, userID int64, in []In
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM user_installations WHERE user_id = $1 AND NOT (installation_id = ANY($2::bigint[]))`, userID, ids)
+		_, err := tx.Exec(ctx, `DELETE FROM user_installations ui USING tenants t WHERE ui.user_id = $1 AND NOT (ui.installation_id = ANY($2::bigint[]))
+			AND t.installation_id = ui.installation_id AND t.provider = 'github'`, userID, ids)
 		return err
 	})
 }

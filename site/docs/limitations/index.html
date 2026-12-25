@@ -124,8 +124,9 @@
 <ul>
 <li><strong>GitLab hasn&#39;t been tested against a real server yet.</strong> Gitea has been tested with version 1.26.2, but not yet inside a VM.</li>
 <li><strong>Hosts need image-v0.9.0.</strong> Older base images can&#39;t run these jobs.</li>
-<li><strong>Only admins see these tenants</strong>, and job logs open on Gitea or GitLab.</li>
-<li><strong>You add webhooks by hand.</strong> GitLab Free has no group webhooks, so add one to each project.</li>
+<li><strong>User sign-in hasn&#39;t been tested against real GitLab and Gitea servers yet.</strong> Sign-in covers one GitLab server and one Gitea server; others connect with an access token and a webhook you add by hand.</li>
+<li><strong>The application needs broad access.</strong> GitLab only offers the <code>api</code> scope for this, and Gitea before 1.23 gives full access to the account.</li>
+<li><strong>Job logs open on Gitea or GitLab</strong>, not in the dashboard.</li>
 <li><strong>A rejected fork job on Gitea can run for a few seconds</strong> if a VM with the same label picks it up. The server then stops that VM.</li>
 </ul>
 <h2>GitHub behavior to know about</h2>

@@ -71,15 +71,24 @@
 <main id="main">
 <h1>Running the server</h1>
 <p>This page is for admins.</p>
-<h2>Connect GitHub</h2>
-<p>Without a GitHub App, sky-runner receives no jobs. Open <strong>GitHub App</strong> and follow the steps. The server address must be https and reachable from the internet.</p>
-<h2>Connect Gitea or GitLab</h2>
-<p>Open <strong>Gitea and GitLab</strong>. One connection covers one organization, group, or user.</p>
+<h2>Connect GitHub, GitLab, and Gitea</h2>
+<p>All three are set up on one page: <strong>Applications</strong>. Connect at least one, because no jobs come in without it. The server address must be https and reachable from the internet.</p>
+<ul>
+<li><strong><strong>GitHub</strong>.</strong> Create one GitHub App and follow the four steps.</li>
+<li><strong><strong>GitLab</strong>.</strong> Create an application in GitLab with the Redirect URI shown, <strong>Confidential</strong> checked, and the <code>api</code> scope. Then fill in its Application ID and Secret.</li>
+<li><strong><strong>Gitea</strong>.</strong> Create an OAuth2 application in Gitea with the Redirect URI shown and <strong>Confidential Client</strong> checked. Then fill in its Client ID and Client Secret.</li>
+</ul>
+<p>Users can then link their account and choose their own repos, and the webhook is installed for them. The sign-in button for each platform appears once <strong>sign-up is open</strong>.</p>
+<p>Sign-in works with one GitLab server and one Gitea server. Gitea before 1.23 gives the application full access to the user&#39;s account; newer versions limit it.</p>
+<h3>Access token connections</h3>
+<p>Optional. Use one for a second server, or for a single organization or group you manage yourself without user sign-in.</p>
 <ol>
 <li>Create an access token. On Gitea it needs repository (read and write), organization (read), and user (read), and its owner must be an admin of the repositories. On GitLab it needs the <code>api</code> scope, and its owner must be Maintainer or Owner of the projects.</li>
-<li>Fill in the server address, the owner, and the token, then select <strong>Connect</strong>.</li>
+<li>Fill in the server address, the owner, and the token on that platform&#39;s tab, then select <strong>Add a connection</strong>.</li>
 <li>Add the webhook on Gitea or GitLab with the address and secret shown. Select only <strong>Workflow Job</strong> on Gitea, or <strong>Job events</strong> on GitLab.</li>
 </ol>
+<p>Only admins can see tenants from these connections.</p>
+<h3>Before you start</h3>
 <p>If sky-runner has a private IP address, Gitea blocks the webhook until you add that address to <code>ALLOWED_HOST_LIST</code> in the <code>[webhook]</code> section of <code>app.ini</code>.</p>
 <p>Both this server and the VMs must be able to reach the Gitea or GitLab address. Update the base image on your hosts to image-v0.9.0 or newer first.</p>
 <p>On Gitea, write the label in <code>runs-on</code>:</p>
@@ -92,18 +101,18 @@
   tags: [sky-runner-small]
   script: make
 </code></pre>
-<p>Each connection appears as a <strong>tenant</strong> with the same limits as the others. Only admins can see it, and job logs open on Gitea or GitLab.</p>
+<p>Each linked account and each connection is a <strong>tenant</strong> with the same limits as the others. Job logs open on Gitea or GitLab.</p>
 <h2>Who can use it</h2>
 <ul>
 <li><strong>Invitations.</strong> Invite people by email on the <strong>Users</strong> page. The link is valid for 7 days.</li>
-<li><strong>Open sign-up.</strong> When it&#39;s on, anyone with a GitHub account can sign up and run jobs on your machines. Usage limits still apply.</li>
+<li><strong>Open sign-up.</strong> When it&#39;s on, anyone with an account on a connected platform (GitHub, GitLab, or Gitea) can sign up and run jobs on your machines. Usage limits still apply.</li>
 </ul>
-<p>Admins sign in with email and password. Admin accounts can&#39;t sign in with GitHub.</p>
+<p>Admins sign in with email and password. Admin accounts can&#39;t sign in with GitHub, GitLab, or Gitea.</p>
 <h2>Admins and the super admin</h2>
 <p>The first account, created during setup, is the <strong>super admin</strong>. Other admins can&#39;t demote, turn off, or delete it, and the server refuses those requests even when they&#39;re sent straight to the API.</p>
 <p>On the <strong>Users</strong> page, admins can:</p>
 <ul>
-<li><strong>Make admin</strong> for a user who has signed in at least once with email and password. Accounts that only sign in with GitHub can&#39;t become admins, because admins must sign in with a password.</li>
+<li><strong>Make admin</strong> for a user who has signed in at least once with email and password. Accounts without a password can&#39;t become admins, because admins must sign in with a password.</li>
 <li><strong>Make user</strong> for any admin except the super admin. That person&#39;s admin sessions end right away.</li>
 </ul>
 <p>At least one active admin must always remain. Nobody can change their own account.</p>
@@ -112,9 +121,9 @@
 </code></pre>
 <h2>Labels, limits, and tenants</h2>
 <ul>
-<li><strong>Labels</strong> sets the names used in <code>runs-on</code> and their VM sizes. A label that&#39;s off isn&#39;t served for regular users, but tenants linked to an admin account can still use it.</li>
+<li><strong>Labels</strong> sets the names used in <code>runs-on</code> or <code>tags</code> and their VM sizes. A label that&#39;s off isn&#39;t served for regular users, but tenants linked to an admin account can still use it.</li>
 <li><strong>Limits</strong> apply to every tenant.</li>
-<li><strong>Tenants</strong> are the accounts or organizations that installed the GitHub App. Each tenant can get its own limits or be suspended.</li>
+<li><strong>Tenants</strong> are the accounts or organizations that installed the GitHub App, plus GitLab and Gitea accounts and connections. Each tenant can get its own limits or be suspended.</li>
 </ul>
 <p>Changes apply to the next job, without a restart.</p>
 <h2>Sandboxes</h2>

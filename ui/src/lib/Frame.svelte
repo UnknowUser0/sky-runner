@@ -7,7 +7,7 @@
   import { ago } from './format.js'
   import { activeKey } from './nav.js'
   import { notes, loadNotes } from './notes.svelte.js'
-  import { githubError } from './flash.js'
+  import { linkError } from './flash.js'
   import { calm, enter, fold, spring } from './motion.js'
   import Icon from './Icon.svelte'
   import Menu from './Menu.svelte'
@@ -150,7 +150,7 @@
       </Menu>
     </header>
     <main bind:this={main} id="main" tabindex="-1">
-      {#if githubError}<div class="flash"><div class="note bad" role="alert"><p><b>{tr('GitHub belum terkait.')}</b> {githubError}</p></div></div>{/if}
+      {#if linkError}<div class="flash"><div class="note bad" role="alert"><p><b>{tr('Akun belum terkait.')}</b> {linkError}</p></div></div>{/if}
       {@render children()}
     </main>
   </div>

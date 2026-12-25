@@ -41,7 +41,7 @@ func githubLink(t *testing.T, base string, jar []*http.Cookie) {
 	for _, ck := range resp.Cookies() {
 		bad.AddCookie(ck)
 	}
-	if r, _ := noFollow.Do(bad); !strings.Contains(r.Header.Get("Location"), "github_error") {
+	if r, _ := noFollow.Do(bad); !strings.Contains(r.Header.Get("Location"), "link_error") {
 		t.Fatalf("state salah harus ditolak: %s", r.Header.Get("Location"))
 	}
 	// Callback tanpa cookie sesi (Strict tidak ikut dari github.com) tetap mengaitkan ke pemulanya.

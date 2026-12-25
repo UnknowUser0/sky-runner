@@ -16,7 +16,7 @@
 
   const pages = [
     [tr('Ringkasan'), '/'], [tr('Host'), '/hosts'], [tr('Job'), '/jobs'], [tr('Tenant'), '/tenants'], [tr('Limit'), '/limits'], [tr('Label'), '/labels'], [tr('Pengguna'), '/users'],
-    [tr('Notifikasi'), '/notifications'], [tr('Pengaturan GitHub App'), '/settings/github'], [tr('Gitea dan GitLab'), '/settings/forges'], [tr('Pembaruan'), '/settings/updates'], [tr('Akun'), '/settings/account'],
+    [tr('Notifikasi'), '/notifications'], [tr('Aplikasi'), '/settings/apps'], ['GitHub App', '/settings/apps/github'], ['GitLab', '/settings/apps/gitlab'], ['Gitea', '/settings/apps/gitea'], [tr('Pembaruan'), '/settings/updates'], [tr('Akun'), '/settings/account'],
   ]
   $effect(() => {
     if (open) q = ''

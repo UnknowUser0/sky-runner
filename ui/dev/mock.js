@@ -48,6 +48,10 @@ const jobs = Array.from({ length: 42 }, (_, i) => {
   }
 })
 Object.assign(jobs[1], { provider: 'gitea', installation_id: 4503599627370496, tenant: 'tim-gitea', repo: 'tim-gitea/api' })
+let apps = { gitlab: { base_url: 'https://gitlab.com', client_id: '5f0c7d3e9b1a' }, gitea: null }
+const appRows = () => ['gitlab', 'gitea'].map((kind) => ({ kind, callback_url: `https://runner.contoh.com/auth/${kind}/callback`, connected: !!apps[kind], base_url: '', client_id: '', ...apps[kind] }))
+const glRepos = Array.from({ length: 14 }, (_, i) => ({ id: 700 + i, full_name: ['tim-web/situs', 'tim-web/internal/api', 'octocat/catatan'][i] ?? 'octocat/proyek-' + i, private: i % 3 === 0, selected: i === 1 }))
+let glLinked = true
 let forges = [{ id: 4503599627370496, kind: 'gitea', base_url: 'https://git.contoh.com', owner: 'tim-gitea', webhook_secret: 'contoh-rahasia-gitea', webhook_url: 'https://runner.contoh.com/webhook/4503599627370496', broken: false }]
 const tenants = [
   { installation_id: 11820001, login: 'acme', type: 'Organization', suspended: false, allow_fork_jobs: false, active_vms: 9, max_parallel: 16, jobs_today: 143, max_jobs: 500, minutes_today: 812.4, max_minutes: 2400, max_timeout: 120, runner_group_id: 1 },
@@ -203,7 +207,7 @@ export function mockApi(opts = {}) {
         const quiet = (req.headers.referer ?? '').includes('?sepi')
         await new Promise((r) => setTimeout(r, 120))
         if (quiet && /^\/(runners|(me\/)?running)$/.test(p)) return send(res, 200, livePage([], url.searchParams))
-        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, open_signup: openSignup, github_signin: openSignup, ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, github_configured: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
+        if (p === '/state') return send(res, 200, { needs_setup: needsSetup, version: '0.3.1', authenticated: authed && !needsSetup, github_link: true, open_signup: openSignup, github_signin: openSignup, forge_link: ['gitlab', 'gitea'], forge_signin: openSignup ? ['gitlab', 'gitea'] : [], ...(authed && !needsSetup ? { user: role === 'user' ? { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', logins: glLinked && opts.initial !== 'baru' ? { gitlab: 'octo-gl' } : {}, avatar: '' } : { id: 1, email: 'admin@contoh.com', role }, connected: configured, ...(role === 'admin' ? { agent_version: 'v0.5.1' } : {}), update: { current: '0.3.1', latest: { version: '0.3.2', name: 'v0.3.2' }, available: true } } : {}) })
         if (p === '/invite/lookup') return JSON.parse(body || '{}').token === 'mock-token' ? send(res, 200, { email: 'baru@contoh.com' }) : send(res, 404, { error: 'Undangan tidak berlaku atau sudah kedaluwarsa. Minta admin mengirim ulang.' })
         if (p === '/invite/accept') { authed = true; return send(res, 200, { ok: true }) }
         if (p === '/setup') { needsSetup = false; authed = true; return send(res, 200, { ok: true }) }
@@ -221,7 +225,15 @@ export function mockApi(opts = {}) {
         if (p === '/capacity') { const live = hosts.filter((h) => h.status === 'active'); const add = (k) => live.reduce((n, h) => n + h[k], 0); return send(res, 200, { total: { vcpu: add('vcpu'), memory_mib: add('memory_mib'), disk_gib: add('disk_gib') }, used: { vcpu: add('used_vcpu'), memory_mib: add('used_memory_mib'), disk_gib: 420 }, running: add('active_vms'), queued: jobs.filter((j) => j.status === 'queued').length, servers }) }
         if (p === '/runners') return send(res, 200, livePage(many ? manyRunners(+(many[1] ?? 1000), +(req.headers.referer.match(/pemilik=(\d+)/)?.[1] ?? 48)) : activeRunners(), sp))
         if (!authed) return send(res, 401, { error: 'belum masuk' })
-        if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat' }, installations: opts.initial === 'baru' ? [] : tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode, repo_count: t.login === 'budi-dev' ? myRepos.filter((r) => r.selected).length : t.repo_count })), app_ready: true, hosts_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
+        if (p === '/me') return send(res, 200, { user: { id: 3, email: 'octo@contoh.com', role, github_login: opts.initial === 'baru' ? '' : 'octocat', logins: glLinked && opts.initial !== 'baru' ? { gitlab: 'octo-gl' } : {} }, installations: opts.initial === 'baru' ? [] : [...(glLinked ? [{ ...tenants[2], installation_id: 4503599627370600, login: 'octo-gl', type: 'User', provider: 'gitlab', suspended: false, repo_mode: 'selected', repo_count: glRepos.filter((r) => r.selected).length }] : [])].concat(tenants.slice(2, 3).concat(tenants.slice(0, 1)).map((t) => ({ ...t, repo_mode: t.login === 'budi-dev' ? myMode : t.repo_mode, repo_count: t.login === 'budi-dev' ? myRepos.filter((r) => r.selected).length : t.repo_count }))), app_ready: true, hosts_ready: true, install_url: 'https://github.com/apps/skyxrunner/installations/new' })
+        if (p === '/me/logins/gitlab' && m === 'DELETE') { glLinked = false; return send(res, 200, { ok: true }) }
+        if (p.startsWith('/me/installations/4503599627370600/repos')) {
+          const r = glRepos.find((r) => String(r.id) === p.split('/')[5])
+          if (r?.id === 705 && m === 'PUT') return send(res, 400, { error: 'Anda harus Maintainer atau Owner di project ini' })
+          if (r) { r.selected = m === 'PUT'; return send(res, 200, { ok: true }) }
+          const on = glRepos.filter((r) => r.selected).length
+          return send(res, 200, { ...pageOf(glRepos.filter((r) => has(q, r.full_name) && (!sp.get('allowed') || r.selected)), at, glRepos.length), mode: 'selected', selected: on })
+        }
         if (p === '/me/labels') return send(res, 200, labelRows.filter((l) => l.enabled))
         const mine = opts.initial === 'baru' ? [] : jobs.filter((j) => ['acme', 'budi-dev'].includes(j.tenant))
         if (p === '/me/running') return send(res, 200, running(mine))
@@ -320,7 +332,13 @@ export function mockApi(opts = {}) {
           if (t) { if ('suspended' in b) t.suspended = b.suspended; if ('allow_fork_jobs' in b) t.allow_fork_jobs = b.allow_fork_jobs; for (const [k, o] of Object.entries(b.limits ?? {})) { if (o.mode === 'inherit') delete t.overrides[k]; else t.overrides[k] = L(o.mode === 'custom', o.value) } sync(t) }
           return send(res, 200, { ok: true })
         }
-        if (p === '/forges' && m === 'GET') return send(res, 200, { forges })
+        if (p === '/forges' && m === 'GET') return send(res, 200, { forges, apps: appRows() })
+        if (p.startsWith('/forges/apps/')) {
+          const kind = p.slice(13), b = JSON.parse(body || '{}')
+          if (b.client_secret === 'salah') return send(res, 400, { error: 'GitLab menolak Client ID atau Client secret' })
+          apps = { ...apps, [kind]: m === 'DELETE' ? null : { base_url: b.base_url, client_id: b.client_id } }
+          return send(res, 200, { ok: true })
+        }
         if (p === '/forges' && m === 'POST') {
           const b = JSON.parse(body)
           if (b.token === 'salah') return send(res, 400, { error: 'GitLab menolak token. Scope yang dibutuhkan: api' })

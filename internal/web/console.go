@@ -232,6 +232,13 @@ func (c *Console) Register(mux *http.ServeMux) {
 		mux.Handle("GET /api/v1/forges", c.authed(c.forgeList))
 		mux.Handle("POST /api/v1/forges", c.authed(c.forgeConnect))
 		mux.Handle("DELETE /api/v1/forges/{id}", c.authed(c.forgeDisconnect))
+		mux.Handle("PUT /api/v1/forges/apps/{kind}", c.authed(c.forgeAppPut))
+		mux.Handle("DELETE /api/v1/forges/apps/{kind}", c.authed(c.forgeAppDelete))
+		mux.Handle("GET /auth/{kind}/start", limit(http.HandlerFunc(c.forgeStart)))
+		mux.Handle("GET /auth/{kind}/callback", limit(http.HandlerFunc(c.forgeCallback)))
+		mux.Handle("DELETE /api/v1/me/logins/{kind}", c.authedAny(c.meForgeUnlink))
+		mux.Handle("PUT /api/v1/me/installations/{id}/repos/{repo}", c.authedAny(c.meForgeRepo(true)))
+		mux.Handle("DELETE /api/v1/me/installations/{id}/repos/{repo}", c.authedAny(c.meForgeRepo(false)))
 	}
 	mux.Handle("GET /api/v1/updates", c.authed(c.updates))
 	mux.Handle("GET /api/", c.api(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -532,9 +539,21 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"needs_setup": n == 0, "version": c.Version, "authenticated": false, "open_signup": open,
 		"github_link": link, "github_signin": signin}
+	if out["forge_link"], out["forge_signin"], err = c.forgeLogins(ctx, open); err != nil {
+		c.fail(w, err)
+		return
+	}
 	if u := c.user(r); u != nil {
 		out["authenticated"], out["user"] = true, u
-		out["github_configured"] = st.Configured
+		out["connected"] = st.Configured || len(out["forge_link"].([]string)) > 0
+		if u.Role == "admin" && out["connected"] == false && c.Forges != nil {
+			l, err := c.Forges.Store.Forges(ctx) // koneksi access token saja juga sudah bisa menerima job
+			if err != nil {
+				c.fail(w, err)
+				return
+			}
+			out["connected"] = len(l) > 0
+		}
 		if u.Role == "admin" {
 			out["agent_version"] = c.AgentVersion
 		}

@@ -8,7 +8,7 @@ Seluruh pengaturan dilakukan di browser; di server hanya ada dua langkah (jalank
 
 1. **Server**: jalankan control plane dengan Docker Compose. Nilai yang wajib hanya `SKY_PUBLIC_URL` (alamat yang kamu buka di browser) dan `POSTGRES_PASSWORD` (skrip pemasang mengisinya acak).
 2. **Browser, pertama kali**: buka `SKY_PUBLIC_URL`. Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
-3. **Browser, menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah disediakan, lalu tempel App ID dan private key. Tersimpan terenkripsi di database (§4).
+3. **Browser, menu Pengaturan, Aplikasi**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah disediakan, lalu tempel App ID dan private key. Tersimpan terenkripsi di database (§4).
 4. **Tambah host** (mesin ber-KVM): satu perintah dari **Mesin → Host → Tambah host** (§5b), lalu pilih image yang boleh dijalankan. Tambah host sebanyak yang dibutuhkan (§5d).
 5. **Pengguna** memasang GitHub App itu di akun/organisasinya dan menulis `runs-on: sky-runner-medium`.
 
@@ -159,14 +159,18 @@ Setelah terhubung, dashboard menampilkan tautan instalasi (`https://github.com/a
 
 #### Pengaitan akun GitHub pengguna
 
-Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, lihat bawah), lalu mengaitkan akun GitHub-nya dari workspace mereka. Agar pengguna bisa memilih repo sendiri, GitHub App perlu kredensial OAuth. Di halaman App di GitHub: centang **Request user authorization (OAuth) during installation** dan isi **Callback URL** dengan `<SKY_PUBLIC_URL>/auth/github/callback` (nilainya ditampilkan di dashboard, Pengaturan, GitHub App). Lalu buat **Client secret**, dan isi **Client ID** serta secret-nya di dashboard. Setelah itu pengguna melihat tombol *Kaitkan GitHub* di workspace mereka. Pengguna hanya melihat workspace user (akun/organisasi miliknya, pilihan repo, pemakaian, job); semua pengaturan tetap milik admin. Token GitHub pengguna hanya dipakai saat masuk atau pengaitan dan tidak disimpan.
+Pengguna masuk dengan email dan password (dibuat admin atau lewat undangan, lihat bawah), lalu mengaitkan akun GitHub-nya dari workspace mereka. Agar pengguna bisa memilih repo sendiri, GitHub App perlu kredensial OAuth. Di halaman App di GitHub: centang **Request user authorization (OAuth) during installation** dan isi **Callback URL** dengan `<SKY_PUBLIC_URL>/auth/github/callback` (nilainya ditampilkan di dashboard, Pengaturan, Aplikasi). Lalu buat **Client secret**, dan isi **Client ID** serta secret-nya di dashboard. Setelah itu pengguna melihat tombol *Kaitkan GitHub* di workspace mereka. Pengguna hanya melihat workspace user (akun/organisasi miliknya, pilihan repo, pemakaian, job); semua pengaturan tetap milik admin. Token GitHub pengguna hanya dipakai saat masuk atau pengaitan dan tidak disimpan.
+
+#### GitLab dan Gitea
+
+Di **Pengaturan → Aplikasi**, buka tab GitLab atau Gitea. Buat aplikasi OAuth di platform itu dengan Redirect URI yang ditampilkan (`<SKY_PUBLIC_URL>/auth/gitlab/callback` atau `/auth/gitea/callback`), lalu isi alamat server, Client ID, dan secret-nya. Di GitLab centang *Confidential* dan scope `api`; di Gitea centang *Confidential Client*. Pengguna lalu mengaitkan akunnya dan mengaktifkan repo sendiri; webhook dipasang otomatis. Berbeda dengan GitHub, token pengguna disimpan terenkripsi karena dipakai untuk mendaftarkan runner ([ADR-0008](adr/0008-gitlab-gitea-login.md)).
 
 #### Pendaftaran terbuka atau lewat undangan
 
-Setelah Client ID dan secret terisi, admin memilih siapa yang boleh membuat akun baru di **Akses → Pengguna**, bagian Pendaftaran:
+Setelah Client ID dan secret minimal satu platform terisi, admin memilih siapa yang boleh membuat akun baru di **Akses → Pengguna**, bagian Pendaftaran:
 
-- **Tertutup** (bawaan): akun baru hanya lewat undangan atau dibuat admin. Tombol **Masuk dengan GitHub** disembunyikan, kecuali masih ada akun aktif yang dulu mendaftar lewat GitHub dan tidak punya password.
-- **Terbuka**: halaman masuk menampilkan **Masuk dengan GitHub**, dan siapa saja yang masuk dengan GitHub langsung mendapat akun pengguna dan bisa memakai runner. App harus bisa dipasang di *Any account*. Periksa dulu halaman **Limit**, karena orang yang tidak dikenal ikut memakai host Anda.
+- **Tertutup** (bawaan): akun baru hanya lewat undangan atau dibuat admin. Tombol masuk GitHub, GitLab, dan Gitea disembunyikan, kecuali masih ada akun aktif tanpa password yang hanya bisa masuk lewat platform itu.
+- **Terbuka**: halaman masuk menampilkan tombol untuk tiap platform yang dihubungkan, dan siapa saja yang masuk lewat sana langsung mendapat akun pengguna dan bisa memakai runner. App harus bisa dipasang di *Any account*. Periksa dulu halaman **Limit**, karena orang yang tidak dikenal ikut memakai host Anda.
 
 Menutup pendaftaran tidak menghapus akun yang sudah dibuat; nonaktifkan akunnya di halaman yang sama. Akun admin selalu masuk dengan email dan password.
 
@@ -386,7 +390,7 @@ Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diu
 
    Opsional: `GRAFANA_ADMIN_PASSWORD` (bila memakai profile monitoring), `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai, `SKY_VERSION` untuk menahan versi. Daftar lengkap ada di §5e.
 3. **Domain**: tab Domains → Add Domain → service `controller`, port `8080`, HTTPS dengan Let's Encrypt. Isi host yang sama dengan `SKY_PUBLIC_URL`.
-4. **Deploy**, lalu buka `SKY_PUBLIC_URL` di browser: buat akun super admin, lalu isi GitHub App di menu **GitHub App** (§4) dan tambah host (§5b). Cek log service `controller` bila halaman tidak muncul (harus ada `controller berjalan`).
+4. **Deploy**, lalu buka `SKY_PUBLIC_URL` di browser: buat akun super admin, lalu isi GitHub App di menu **Pengaturan, Aplikasi** (§4) dan tambah host (§5b). Cek log service `controller` bila halaman tidak muncul (harus ada `controller berjalan`).
 
 Catatan:
 
@@ -530,7 +534,7 @@ Batasannya:
 | Modal tetap di "Host terdaftar" lebih dari semenit | Agent tidak berjalan atau tidak menjangkau control plane | `journalctl -u sky-agent -f` di mesin agent |
 | Host di WSL2 terputus setelah terminal ditutup | WSL dimatikan karena dianggap menganggur | Atur `.wslconfig` (§6.6) |
 | Recent Deliveries `401` | Webhook secret berbeda | Salin ulang Webhook secret dari halaman GitHub App di dashboard ke pengaturan App di GitHub |
-| Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu GitHub App (§4.2) |
+| Recent Deliveries `503` | GitHub App belum dihubungkan di controller | Isi App ID dan private key di menu Pengaturan, Aplikasi (§4.2) |
 | Dashboard: “GitHub menolak App ID atau private key” | App ID salah, atau `.pem` bukan milik App itu | Cek App ID (angka di bagian atas halaman App) dan unduh private key baru |
 | Lupa password super admin | - | `docker compose exec -T controller /sky-runner users set-password <email>` (password baru dari stdin) |
 | Job tetap `queued` di GitHub | Label salah ketik, kuota habis, fork ditolak, belum ada host agent, semua host penuh atau `draining` (`sky hosts`) | `docker compose logs controller \| grep job`; alasan penolakan tercatat di field `reason` |

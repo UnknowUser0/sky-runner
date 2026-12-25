@@ -474,7 +474,7 @@ type pending struct {
 }
 
 func (c *Console) linkFail(w http.ResponseWriter, r *http.Request, msg, back string) {
-	http.Redirect(w, r, "/dashboard?github_error="+url.QueryEscape(msg)+back, http.StatusFound)
+	http.Redirect(w, r, "/dashboard?link_error="+url.QueryEscape(msg)+back, http.StatusFound)
 }
 
 func (c *Console) secureCookie(r *http.Request) bool {
@@ -491,12 +491,14 @@ func (c *Console) githubStart(w http.ResponseWriter, r *http.Request) {
 		c.linkFail(w, r, "Login GitHub belum diatur admin.", "")
 		return
 	}
+	http.Redirect(w, r, c.OAuth.AuthorizeURL(id, base+"/auth/github/callback", c.oauthBegin(w, r, "github")), http.StatusFound)
+}
+
+// oauthBegin mencatat siapa yang memulai alur dan mengembalikan state acaknya, yang juga disimpan di cookie.
+func (c *Console) oauthBegin(w http.ResponseWriter, r *http.Request, platform string) string {
 	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
-		c.linkFail(w, r, "Gagal membuat state.", "")
-		return
-	}
-	state := base64.RawURLEncoding.EncodeToString(b)
+	_, _ = rand.Read(b) // tidak pernah gagal sejak Go 1.24
+	state := platform + "." + base64.RawURLEncoding.EncodeToString(b)
 	var p pending
 	if u := c.user(r); u != nil {
 		p.user = u.ID
@@ -506,26 +508,32 @@ func (c *Console) githubStart(w http.ResponseWriter, r *http.Request) {
 	}
 	c.oauthPending.Store(state, p)
 	time.AfterFunc(10*time.Minute, func() { c.oauthPending.Delete(state) })
-	// Lax: callback datang dari github.com (navigasi lintas situs), Strict tidak akan terkirim.
-	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Value: state, Path: "/auth/github", MaxAge: 600,
+	// Lax: callback datang dari situs platform (navigasi lintas situs), Strict tidak akan terkirim.
+	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Value: state, Path: "/auth/" + platform, MaxAge: 600,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.secureCookie(r)})
-	http.Redirect(w, r, c.OAuth.AuthorizeURL(id, base+"/auth/github/callback", state), http.StatusFound)
+	return state
+}
+
+// oauthEnd memeriksa state di callback dan mengembalikan alur yang dimulai oauthBegin. false = jawaban sudah dikirim.
+func (c *Console) oauthEnd(w http.ResponseWriter, r *http.Request, platform string) (p pending, ok bool) {
+	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Path: "/auth/" + platform, MaxAge: -1})
+	ck, err := r.Cookie(oauthCookie)
+	state := r.URL.Query().Get("state")
+	if err == nil && strings.HasPrefix(state, platform+".") && subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) == 1 {
+		if v, found := c.oauthPending.LoadAndDelete(state); found {
+			return v.(pending), true
+		}
+	}
+	c.linkFail(w, r, "Sesi kedaluwarsa. Coba lagi.", "")
+	return p, false
 }
 
 func (c *Console) githubCallback(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Path: "/auth/github", MaxAge: -1})
-	ck, err := r.Cookie(oauthCookie)
+	p, ok := c.oauthEnd(w, r, "github")
+	if !ok {
+		return
+	}
 	q := r.URL.Query()
-	if err != nil || q.Get("state") == "" || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(q.Get("state"))) != 1 {
-		c.linkFail(w, r, "Sesi kedaluwarsa. Coba lagi.", "")
-		return
-	}
-	uid, found := c.oauthPending.LoadAndDelete(q.Get("state"))
-	if !found {
-		c.linkFail(w, r, "Sesi kedaluwarsa. Coba lagi.", "")
-		return
-	}
-	p := uid.(pending)
 	userID, back := p.user, p.back
 	if q.Get("error") != "" || q.Get("code") == "" {
 		c.linkFail(w, r, "Permintaan ke GitHub dibatalkan.", back)
@@ -636,7 +644,7 @@ func (c *Console) me(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		// hosts_ready: ada host yang menerima job baru. Jumlah dan nama host tetap urusan admin.
-		out := map[string]any{"user": map[string]any{"github_login": u.GitHubLogin}, "installations": t, "app_ready": st.Configured, "hosts_ready": o.HostsByStatus["active"] > 0}
+		out := map[string]any{"user": map[string]any{"github_login": u.GitHubLogin, "logins": u.Logins}, "installations": t, "app_ready": st.Configured, "hosts_ready": o.HostsByStatus["active"] > 0}
 		if st.Slug != "" {
 			out["install_url"] = c.githubWeb() + "/apps/" + st.Slug + "/installations/new"
 		}
@@ -732,6 +740,7 @@ func sortRepos(l []github.Repo) {
 }
 
 type repoItem struct {
+	ID       int64  `json:"id,omitempty"` // hanya GitLab dan Gitea
 	FullName string `json:"full_name"`
 	Private  bool   `json:"private"`
 	Selected bool   `json:"selected"`
@@ -745,6 +754,10 @@ func (c *Console) meRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	if c.Forges != nil && store.IsForge(id) {
+		c.forgeRepos(ctx, w, r, id)
+		return
+	}
 	mode, sel, err := c.A.TenantRepos(ctx, id)
 	if err != nil {
 		c.fail(w, err)
@@ -774,7 +787,7 @@ func (c *Console) meRepos(w http.ResponseWriter, r *http.Request) {
 	q, onlyAllowed := query(r), r.URL.Query().Get("allowed") != ""
 	list, selected := []repoItem{}, 0
 	for _, rp := range repos {
-		it := repoItem{rp.FullName, rp.Private, chosen[rp.FullName]}
+		it := repoItem{FullName: rp.FullName, Private: rp.Private, Selected: chosen[rp.FullName]}
 		if it.Selected {
 			selected++
 		}
@@ -803,6 +816,10 @@ func (c *Console) meReposPut(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
 	if !readJSONLimited(w, r, &in) {
+		return
+	}
+	if store.IsForge(id) { // repo di sana diaktifkan satu per satu, bersama webhook-nya
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
