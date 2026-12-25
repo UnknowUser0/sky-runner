@@ -107,7 +107,6 @@
     "Admin": "Admin",
     "Kaitkan ulang": "Link again",
     "Versi": "Version",
-    "Sesi": "Session",
     "Lupa password? Jalankan <code>sky users set-password {email}</code> di mesin control plane.": "Forgot your password? Run <code>sky users set-password {email}</code> on the control plane machine.",
     "Buka workspace admin": "Open admin workspace",
     "Keluar": "Sign out",

@@ -12,7 +12,7 @@ jobs:
 
 There is no `config.sh`, no registration token to copy, and no runner that stays alive between jobs. Jobs on sky-runner don't use GitHub-hosted runner minutes.
 
-> **Status: early stage, release [v0.12.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.12.0).** The Go and UI jobs of [this project's own CI](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) have run on sky-runner since 21 December 2026. The [formal end-to-end test](test/e2e/README.md), which includes isolation between VMs, **has not been recorded yet**, and the ARM64 images have never run on ARM hardware. See [limitations](docs/limitations.md).
+> **Status: early stage, release [v0.13.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.13.0).** The Go and UI jobs of [this project's own CI](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) have run on sky-runner since 21 December 2026. The [formal end-to-end test](test/e2e/README.md), which includes isolation between VMs, **has not been recorded yet**, and the ARM64 images have never run on ARM hardware. See [limitations](docs/limitations.md).
 
 sky-runner is free and has no paid tier. If it helps you, you can [sponsor the maintainer](https://github.com/sponsors/UnknowUser0).
 
@@ -76,8 +76,8 @@ The script is for Debian and Ubuntu. On another distro, or if you manage Docker 
 
 ```bash
 mkdir -p ~/sky-runner && cd ~/sky-runner    # docker needs sudo unless you are in the docker group
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.12.0/docker-compose.yml
-curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.12.0/.env.example && chmod 600 .env
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.13.0/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.13.0/.env.example && chmod 600 .env
 nano .env                                # set SKY_PUBLIC_URL, and POSTGRES_PASSWORD (e.g. openssl rand -hex 24)
 docker compose config -q && docker compose pull && docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz  # ok

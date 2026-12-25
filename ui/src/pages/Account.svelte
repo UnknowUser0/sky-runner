@@ -27,35 +27,34 @@
   }
 </script>
 
-<section class="narrow">
-  <div class="sec"><h2>{user ? tr('Identitas') : tr('Akun')}</h2></div>
-  <dl class="defs">
-    {#if userName(u) === u.email}<dt>{tr('Email')}</dt><dd>{u.email}</dd>{/if}
-    {#if !user}<dt>{tr('Peran')}</dt><dd>{tr('Admin')}</dd>{/if}
-    {#if !user}<dt>{tr('Versi')}</dt><dd>sky-runner {st.version}</dd>{/if}
-  </dl>
-</section>
-<section class="narrow">
-  <div class="sec"><h2>{tr('Akun terkait')}</h2></div>
-  <p class="soft">{user ? tr('Kaitkan sampai tiga platform ke satu akun, lalu masuk lewat yang mana saja.') : tr('Repo dari akun yang dikaitkan bisa memakai runner. Admin tetap masuk dengan email dan password.')}</p>
-  {#each shown as p (p)}
-    <div class="tr" style="--cols: 24px minmax(0, 1fr) auto">
-      <Icon name={p} size={24} />
-      <span><b>{platformName(p)}</b><small>{mine[p] ? '@' + mine[p] : tr('Belum dikaitkan')}</small></span>
-      <span class="end">
-        {#if linkable(st).includes(p)}<a class="btn sm" class:text={mine[p]} href="/auth/{p}/start" aria-label={mine[p] ? tr('Kaitkan ulang {name}', { name: platformName(p) }) : tr('Kaitkan {name}', { name: platformName(p) })}>{mine[p] ? tr('Kaitkan ulang') : tr('Kaitkan')}</a>{/if}
-        {#if mine[p] && p !== 'github'}<button class="btn text sm danger" onclick={() => unlink(p)} aria-label={tr('Putuskan {name}', { name: platformName(p) })}>{tr('Putuskan')}</button>{/if}
-      </span>
+<div class="cols" style="--min: 420px">
+  <section>
+    <div class="sec"><h2>{user ? tr('Identitas') : tr('Akun')}</h2></div>
+    <dl class="defs">
+      {#if userName(u) === u.email}<dt>{tr('Email')}</dt><dd>{u.email}</dd>{/if}
+      {#if !user}<dt>{tr('Peran')}</dt><dd>{tr('Admin')}</dd>{/if}
+      {#if !user}<dt>{tr('Versi')}</dt><dd>sky-runner {st.version}</dd>{/if}
+    </dl>
+    {#if !user}<p style="margin: 18px 0 0">{@html trh('Lupa password? Jalankan <code>sky users set-password {email}</code> di mesin control plane.', { email: u.email })}</p>{/if}
+    <div class="acts" style="margin-top: 18px">
+      {#if user && u.role === 'admin'}<button class="btn" onclick={() => setWs('admin')}>{tr('Buka workspace admin')}</button>{/if}
+      <button class="btn" onclick={onlogout}>{tr('Keluar')}</button>
     </div>
-  {:else}<p style="margin-top: 14px">{#if user}{tr('Admin belum menghubungkan satu platform pun.')}{:else}{@html trh('Belum ada platform yang bisa dikaitkan. <a href="#/settings/apps">Hubungkan dulu</a>')}{/if}</p>{/each}
-  {#if err}<p class="error" role="alert">{err}</p>{/if}
-</section>
+  </section>
+  <section>
+    <div class="sec"><h2>{tr('Akun terkait')}</h2></div>
+    <p class="soft">{user ? tr('Kaitkan sampai tiga platform ke satu akun, lalu masuk lewat yang mana saja.') : tr('Repo dari akun yang dikaitkan bisa memakai runner. Admin tetap masuk dengan email dan password.')}</p>
+    {#each shown as p (p)}
+      <div class="tr" style="--cols: 24px minmax(0, 1fr) auto">
+        <Icon name={p} size={24} />
+        <span><b>{platformName(p)}</b><small>{mine[p] ? '@' + mine[p] : tr('Belum dikaitkan')}</small></span>
+        <span class="end">
+          {#if linkable(st).includes(p)}<a class="btn sm" class:text={mine[p]} href="/auth/{p}/start" aria-label={mine[p] ? tr('Kaitkan ulang {name}', { name: platformName(p) }) : tr('Kaitkan {name}', { name: platformName(p) })}>{mine[p] ? tr('Kaitkan ulang') : tr('Kaitkan')}</a>{/if}
+          {#if mine[p] && p !== 'github'}<button class="btn text sm danger" onclick={() => unlink(p)} aria-label={tr('Putuskan {name}', { name: platformName(p) })}>{tr('Putuskan')}</button>{/if}
+        </span>
+      </div>
+    {:else}<p style="margin-top: 14px">{#if user}{tr('Admin belum menghubungkan satu platform pun.')}{:else}{@html trh('Belum ada platform yang bisa dikaitkan. <a href="#/settings/apps">Hubungkan dulu</a>')}{/if}</p>{/each}
+    {#if err}<p class="error" role="alert">{err}</p>{/if}
+  </section>
+</div>
 <CliDevices />
-<section class="narrow">
-  <div class="sec"><h2>{tr('Sesi')}</h2></div>
-  {#if !user}<p style="margin-bottom: 18px">{@html trh('Lupa password? Jalankan <code>sky users set-password {email}</code> di mesin control plane.', { email: u.email })}</p>{/if}
-  <div class="acts">
-    {#if user && u.role === 'admin'}<button class="btn" onclick={() => setWs('admin')}>{tr('Buka workspace admin')}</button>{/if}
-    <button class="btn" onclick={onlogout}>{tr('Keluar')}</button>
-  </div>
-</section>
