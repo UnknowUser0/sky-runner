@@ -1,6 +1,6 @@
 # Batasan
 
-Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.11.0.
+Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.12.0.
 
 ## Tidak didukung
 
@@ -45,7 +45,7 @@ Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang be
 
 ## Sandbox
 
-- **Disknya ada di satu host, tanpa cadangan.** Bila host itu rusak, isinya hilang.
+- **Tanpa penyimpanan R2 atau S3, disknya hanya ada di satu host.** Bila host itu rusak, isinya hilang. Dengan penyimpanan itu, disk dicadangkan saat sandbox tidur, jadi perubahan setelahnya masih bisa hilang.
 - **Tidur mematikan VM.** Program yang berjalan berhenti, karena isi memori tidak disimpan.
 - **Port HTTP yang dibagikan tidak punya jaminan ketersediaan.** Lalu lintasnya lewat layanan gratis Cloudflare, dan alamatnya acak.
 

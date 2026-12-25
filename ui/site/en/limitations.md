@@ -1,6 +1,6 @@
 # Limitations
 
-What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.11.0.
+What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.12.0.
 
 ## Not supported
 
@@ -45,7 +45,7 @@ What sky-runner doesn't do, how it differs from GitHub's own runners, and what h
 
 ## Sandboxes
 
-- **The disk lives on one host, without a backup.** If that host breaks, the contents are gone.
+- **Without R2 or S3 storage, the disk lives on one host only.** If that host breaks, the contents are gone. With it, the disk is backed up when the sandbox sleeps, so changes made since then can still be lost.
 - **Sleeping turns the VM off.** Running programs stop, because memory isn't saved.
 - **Shared HTTP ports have no uptime guarantee.** They go through a free Cloudflare service, and the address is random.
 
