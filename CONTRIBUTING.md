@@ -6,7 +6,7 @@ Terima kasih sudah mau membantu. Dokumen ini singkat; detail desain ada di [docs
 
 - Laporan keamanan: lewat [SECURITY.md](SECURITY.md), bukan issue publik.
 - Perubahan besar (fitur baru, mengubah model keamanan, hypervisor lain, platform baru): buka issue dulu untuk diskusi. Keputusan arsitektur dicatat sebagai ADR di `docs/adr/`.
-- Non-goal saat ini: macOS, Windows, GitLab, menjalankan agent di container. PR untuk ini kemungkinan ditolak sampai ada ADR yang disetujui.
+- Non-goal saat ini: macOS, Windows, CI selain GitHub Actions, Gitea Actions, dan GitLab CI, menjalankan agent di container. PR untuk ini kemungkinan ditolak sampai ada ADR yang disetujui.
 
 ## Lingkungan pengembangan
 

@@ -7,6 +7,7 @@
   import NotFound from '../lib/NotFound.svelte'
   import Select from '../lib/Select.svelte'
   import Status from '../lib/Status.svelte'
+  import { platformName } from '../lib/platform.js'
   import { tr, trh } from '../lib/i18n.js'
 
   let { id } = $props()
@@ -50,7 +51,7 @@
 
 {#if t && form}
   <div class="body">
-    <Head title={t.login} sub={tr('{type}. {active_vms} VM sedang berjalan.', { type: t.type === 'Organization' ? tr('Organisasi') : tr('Akun pribadi'), active_vms: t.active_vms })} back={['#/tenants', tr('Semua tenant')]}>
+    <Head title={t.login} sub={tr('{type}, {platform}. {active_vms} VM sedang berjalan.', { type: t.type === 'Organization' ? tr('Organisasi') : tr('Akun pribadi'), platform: platformName(t.provider), active_vms: t.active_vms })} back={['#/tenants', tr('Semua tenant')]}>
       {#if t.suspended}<Status kind="rej" label={tr('Ditangguhkan')} />{:else}<Status kind="ok" label={tr('Aktif')} />{/if}
     </Head>
     {#if data.err}<p class="error" role="alert">{data.err}</p>{/if}

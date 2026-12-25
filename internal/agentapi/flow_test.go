@@ -23,9 +23,11 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/agent"
 	"github.com/UnknowUser0/sky-runner/internal/agentapi"
 	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/labels"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
+	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/webhook"
 )
@@ -64,15 +66,16 @@ func (f *fakeGitHub) GetWorkflowRun(_ context.Context, _ int64, repo string, run
 }
 
 type env struct {
-	t     *testing.T
-	srv   *httptest.Server
-	st    *store.Store
-	gh    *fakeGitHub
-	rec   *reconcile.Reconciler
-	token string
-	seq   int
-	concl string // conclusion pada webhook completed (default success)
-	lh    *labels.Holder
+	forges *forge.Manager
+	t      *testing.T
+	srv    *httptest.Server
+	st     *store.Store
+	gh     *fakeGitHub
+	rec    *reconcile.Reconciler
+	token  string
+	seq    int
+	concl  string // conclusion pada webhook completed (default success)
+	lh     *labels.Holder
 }
 
 const secret = "whsec-test"
@@ -104,11 +107,17 @@ func setup(t *testing.T) *env {
 	mux := http.NewServeMux()
 	lh := labels.NewHolder(ls)
 	mux.Handle("POST /webhook", &webhook.Handler{Secret: []byte(secret), Labels: lh, Store: st, Log: log})
-	(&agentapi.API{Store: st, JIT: gh, Log: log, PollInterval: 10 * time.Millisecond}).Register(mux, func(h http.Handler) http.Handler { return h })
+	box, err := secretbox.New("kunci-uji-yang-cukup-panjang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forges := &forge.Manager{Store: st, Box: box, Labels: lh, Log: log}
+	mux.Handle("POST /webhook/{id}", forges)
+	(&agentapi.API{Store: st, JIT: gh, Forges: forges, Log: log, PollInterval: 10 * time.Millisecond}).Register(mux, func(h http.Handler) http.Handler { return h })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	e := &env{t: t, srv: srv, st: st, gh: gh, lh: lh,
-		rec: &reconcile.Reconciler{Store: st, GitHub: gh, Log: log, HeartbeatTimeout: time.Minute, BootTimeout: time.Minute, IdleTimeout: time.Minute}}
+	e := &env{t: t, srv: srv, st: st, gh: gh, lh: lh, forges: forges,
+		rec: &reconcile.Reconciler{Store: st, GitHub: gh, Forges: forges, Log: log, HeartbeatTimeout: time.Minute, BootTimeout: time.Minute, IdleTimeout: time.Minute}}
 
 	join, err := st.CreateJoinToken(ctx, time.Hour, "")
 	if err != nil {

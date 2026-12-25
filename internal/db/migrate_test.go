@@ -35,7 +35,7 @@ func TestMigrateIdempotentAndConstraints(t *testing.T) {
 		}
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 19 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 20 {
 		t.Fatalf("schema_migrations = %d, %v", n, err)
 	}
 

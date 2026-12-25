@@ -5,7 +5,7 @@ Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang be
 ## Tidak didukung
 
 - **Runner macOS dan Windows.** Firecracker hanya menjalankan guest Linux.
-- **CI selain GitHub Actions**, seperti GitLab, Gitea, dan Forgejo.
+- **CI selain GitHub Actions, Gitea Actions, dan GitLab CI**, seperti Forgejo dan Jenkins.
 - **Job GPU** dan PCI passthrough.
 - **Host di dalam container sistem**, seperti LXC, Proxmox CT, OpenVZ, atau Docker.
 - **WSL2 untuk produksi.** Host berhenti saat Windows tidur atau restart.
@@ -21,6 +21,14 @@ Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang be
 | `sudo` | Tanpa password | Tanpa password |
 | systemd | Ada | Tidak ada, `systemctl` tidak berfungsi |
 | IPv6 | Ada | Mati |
+
+## Gitea dan GitLab
+
+- **GitLab belum diuji dengan server sungguhan.** Gitea sudah diuji dengan versi 1.26.2, tetapi belum di dalam VM.
+- **Host butuh image-v0.9.0.** Base image yang lebih lama tidak bisa menjalankan job ini.
+- **Hanya admin yang melihat tenant ini**, dan log job dibuka di Gitea atau GitLab.
+- **Webhook dipasang manual.** GitLab Free tidak punya webhook grup, jadi pasang di tiap project.
+- **Job fork yang ditolak di Gitea bisa berjalan beberapa detik** bila diambil VM dengan label yang sama. Server lalu menghentikan VM itu.
 
 ## Perilaku GitHub yang perlu diketahui
 

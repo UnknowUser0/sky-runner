@@ -289,6 +289,8 @@
     "Job ini tidak ada atau bukan milik akun Anda.": "This job doesn't exist or doesn't belong to your account.",
     "Job #{id}": "Job #{id}",
     "Buka di GitHub": "Open on GitHub",
+    "Buka di {platform}": "Open on {platform}",
+    "Log bisa dibaca di {platform}.": "Read the log on {platform}.",
     "Lihat log": "View log",
     "Job ini ditolak.": "This job was rejected.",
     "Lihat label yang bisa dipakai": "See the labels you can use",
@@ -473,9 +475,9 @@
     "Ikuti global": "Use global",
     "Nilai sendiri": "Custom value",
     "Matikan": "Turn off",
-    "{type}. {active_vms} VM sedang berjalan.": {
-      "one": "{type}. {active_vms} VM running.",
-      "other": "{type}. {active_vms} VMs running."
+    "{type}, {platform}. {active_vms} VM sedang berjalan.": {
+      "one": "{type}, {platform}. {active_vms} VM running.",
+      "other": "{type}, {platform}. {active_vms} VMs running."
     },
     "Organisasi": "Organization",
     "Akun pribadi": "Personal account",
@@ -501,7 +503,7 @@
     "Perubahan disimpan.": "Changes saved.",
     "Tenant tidak ditemukan": "Tenant not found",
     "Tidak ada tenant dengan ID {id}.": "There's no tenant with ID {id}.",
-    "Akun dan organisasi yang memasang GitHub App. Pemakaian dihitung per hari (UTC).": "Accounts and organizations that installed the GitHub App. Usage is counted per day (UTC).",
+    "Akun dan organisasi yang terhubung dari GitHub, Gitea, atau GitLab. Pemakaian dihitung per hari (UTC).": "Accounts and organizations connected from GitHub, Gitea or GitLab. Usage is counted per day (UTC).",
     "Cari tenant": "Search tenants",
     "Belum ada tenant": "No tenants yet",
     "Tenant muncul saat sebuah akun atau organisasi memasang GitHub App.": "A tenant appears when an account or organization installs the GitHub App.",
@@ -1056,7 +1058,27 @@
     "hanya masuk lewat GitHub": "signs in with GitHub only",
     "Tidak bisa diubah admin lain": "Other admins can't change this account",
     "Jadikan {name} pengguna": "Make {name} a user",
-    "Jadikan {name} admin": "Make {name} an admin"
+    "Jadikan {name} admin": "Make {name} an admin",
+    "Gitea dan GitLab": "Gitea and GitLab",
+    "Jalankan job Gitea Actions dan GitLab CI di VM yang sama. Satu koneksi untuk satu organisasi, grup, atau pengguna.": "Run Gitea Actions and GitLab CI jobs on the same VMs. One connection covers one organization, group or user.",
+    "Koneksi disimpan. Pasang webhook-nya dengan nilai di atas.": "Connection saved. Add its webhook with the values above.",
+    "Putuskan koneksi?": "Disconnect?",
+    "Job baru dari {owner} tidak diterima lagi dan antreannya dibatalkan. Riwayat job tetap ada.": "New jobs from {owner} are no longer accepted and its queue is canceled. Job history is kept.",
+    "Token tersimpan tidak bisa dibuka. Putuskan koneksi ini, lalu hubungkan lagi dan perbarui webhook secret.": "The saved token can't be opened. Disconnect, then connect again and update the webhook secret.",
+    "Di Settings, Webhooks: centang hanya Job events. GitLab Free tidak punya webhook grup, jadi pasang di tiap project.": "In Settings, Webhooks: select only Job events. GitLab Free has no group webhooks, so add it to each project.",
+    "Di Settings, Webhooks, Add webhook, Gitea: pilih Custom Events lalu centang hanya Workflow Job.": "In Settings, Webhooks, Add webhook, Gitea: choose Custom Events, then select only Workflow Job.",
+    "Tambah koneksi": "Add a connection",
+    "Alamat server": "Server address",
+    "Alamat ini harus bisa dijangkau dari server sky-runner dan dari dalam VM. VM memblokir jaringan privat kecuali diizinkan di host.": "Both the sky-runner server and the VMs must be able to reach this address. VMs block private networks unless the host allows them.",
+    "Grup atau pengguna": "Group or user",
+    "Organisasi atau pengguna": "Organization or user",
+    "Scope: <code>api</code>. Pemilik token harus Maintainer atau Owner di project yang dipakai.": "Scope: <code>api</code>. The token's owner must be Maintainer or Owner of the projects you use.",
+    "Izin: repository <code>read and write</code>, organization <code>read</code>, user <code>read</code>. Pemilik token harus admin di repo yang dipakai.": "Permissions: repository <code>read and write</code>, organization <code>read</code>, user <code>read</code>. The token's owner must be an admin of the repositories you use.",
+    "Memeriksa token…": "Checking the token…",
+    "Untuk mengganti token, isi lagi server dan pemilik yang sama. Webhook tidak berubah.": "To replace a token, enter the same server and owner again. The webhook stays the same.",
+    "Platform": "Platform",
+    "Putuskan": "Disconnect",
+    "Hubungkan": "Connect"
   },
   "server": {
     "endpoint tidak ada": "endpoint not found",
@@ -1214,6 +1236,19 @@
     "akun ini hanya masuk lewat GitHub, sedangkan admin wajib masuk dengan email dan password": "this account only signs in with GitHub, but admins must sign in with email and password",
     "Peran pengguna diubah": "User role changed",
     "{name} dijadikan admin oleh {by}.": "{by} made {name} an admin.",
-    "{name} dijadikan pengguna oleh {by}.": "{by} made {name} a user."
+    "{name} dijadikan pengguna oleh {by}.": "{by} made {name} a user.",
+    "mengambil job yang ditolak": "it picked up a rejected job",
+    "platform harus gitea atau gitlab": "platform must be gitea or gitlab",
+    "pemilik dan token wajib diisi": "owner and token are required",
+    "token berisi karakter yang tidak valid": "the token contains invalid characters",
+    "alamat server harus seperti https://git.contoh.com": "the server address must look like https://git.example.com",
+    "pemilik tidak ditemukan di server itu": "owner not found on that server",
+    "Gitea menolak token. Izin yang dibutuhkan: repository (read and write), organization (read), dan user (read)": "Gitea rejected the token. Permissions needed: repository (read and write), organization (read) and user (read)",
+    "server itu tidak menjawab seperti Gitea": "that server does not answer like Gitea",
+    "GitLab menolak token. Scope yang dibutuhkan: api": "GitLab rejected the token. Scope needed: api",
+    "grup atau pengguna tidak ditemukan, atau token tidak punya akses ke sana": "group or user not found, or the token has no access to it",
+    "server itu tidak menjawab seperti GitLab": "that server does not answer like GitLab",
+    "server menjawab {status}": "the server answered {status}",
+    "jawaban {path} bukan JSON yang dikenal": "the answer from {path} is not the expected JSON"
   }
 }

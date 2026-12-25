@@ -58,7 +58,7 @@ More detail: [architecture](docs/architecture.md) and [security model](docs/secu
 | Network | A public domain with your own TLS reverse proxy (nginx, Caddy, Traefik, Dokploy) in front of the controller on port 8080 |
 | Resources | At least 4 GiB RAM and 20 GiB disk. 16 GiB RAM and 100 GiB disk or more recommended |
 
-Out of scope: macOS and Windows runners, GitLab and Gitea, GPUs. The VM image is much smaller than `ubuntu-latest`; see [limitations](docs/limitations.md).
+Out of scope: macOS and Windows runners, GPUs, and CI systems other than GitHub Actions, Gitea Actions and GitLab CI. The VM image is much smaller than `ubuntu-latest`; see [limitations](docs/limitations.md).
 
 ## Quickstart
 

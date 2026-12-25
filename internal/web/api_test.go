@@ -16,8 +16,10 @@ import (
 
 	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
+	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 )
 
@@ -100,6 +102,11 @@ func newConsole(t *testing.T) (*httptest.Server, *fakeGH, *store.Store) {
 	c := &Console{Relay: &fakeVM{}, recheck: 50 * time.Millisecond, A: st, GH: gh, Version: "test", AgentVersion: "v9", Cache: ca, Log: log,
 		OAuth: &github.OAuth{WebURL: fake.URL, APIURL: fake.URL, APIVersion: "test"},
 		dist:  fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
+	box, err := secretbox.New("kunci-uji-yang-cukup-panjang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Forges = &forge.Manager{Store: st, Box: box, Log: log}
 	mux := http.NewServeMux()
 	c.Register(mux)
 	srv := httptest.NewServer(mux)

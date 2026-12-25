@@ -51,7 +51,7 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | Jaringan | Domain publik dengan reverse proxy ber-TLS milikmu (nginx, Caddy, Traefik, Dokploy) ke controller `:8080` |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
-Non-goals v1: runner macOS/iOS dan Windows, GitLab/Gitea, GPU. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
+Non-goals v1: runner macOS/iOS dan Windows, GPU, dan CI selain GitHub Actions, Gitea Actions, dan GitLab CI. Image guest jauh lebih kecil dari `ubuntu-latest`; lihat [docs/limitations.md](docs/limitations.md).
 
 ## Quickstart
 

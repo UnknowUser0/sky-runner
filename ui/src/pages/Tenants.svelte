@@ -7,6 +7,7 @@
   import Pager from '../lib/Pager.svelte'
   import Search from '../lib/Search.svelte'
   import Status from '../lib/Status.svelte'
+  import { platformName } from '../lib/platform.js'
   import { tr } from '../lib/i18n.js'
 
   const q = $derived(route.q.q ?? '')
@@ -14,7 +15,7 @@
 </script>
 
 <div class="body">
-  <Head title={tr('Tenant')} sub={tr('Akun dan organisasi yang memasang GitHub App. Pemakaian dihitung per hari (UTC).')}>
+  <Head title={tr('Tenant')} sub={tr('Akun dan organisasi yang terhubung dari GitHub, Gitea, atau GitLab. Pemakaian dihitung per hari (UTC).')}>
     <Search value={q} width="260px" label={tr('Cari tenant')} onsearch={(q) => replaceQuery({ q, page: '' })} />
   </Head>
   {#if list.err}<p class="error" role="alert">{list.err}</p>{/if}
@@ -25,7 +26,7 @@
       <div class="tr th"><span>{tr('Nama')}</span><span>{tr('VM bersamaan')}</span><span>{tr('Job hari ini')}</span><span>{tr('Menit VM hari ini')}</span><span>{tr('Status')}</span></div>
       {#each list.d.items as t (t.installation_id)}
         <a class="tr fold" href={'#/tenants/' + t.installation_id}>
-          <span><b>{t.login}</b><small>{t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}{t.unlimited ? ', ' + tr('milik admin') : ''}</small></span>
+          <span><b>{t.login}</b><small>{platformName(t.provider)}, {t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}{t.unlimited ? ', ' + tr('milik admin') : ''}</small></span>
           <span class="opt"><Meter used={t.active_vms} max={t.max_parallel} /></span>
           <span class="opt"><Meter used={t.jobs_today} max={t.max_jobs} /></span>
           <span class="opt"><Meter used={Math.round(t.minutes_today)} max={t.max_minutes} /></span>
