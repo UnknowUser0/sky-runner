@@ -7,6 +7,7 @@
   import { go } from '../lib/router.svelte.js'
   import { hostState } from '../lib/state.js'
   import Head from '../lib/Head.svelte'
+  import MachineUsage from '../lib/MachineUsage.svelte'
   import Meter from '../lib/Meter.svelte'
   import Modal from '../lib/Modal.svelte'
   import NotFound from '../lib/NotFound.svelte'
@@ -110,6 +111,8 @@
       {:else if h.status !== 'unhealthy'}<div class="note"><p>{@html trh('<b>Agent {want} tersedia.</b> Host berhenti menerima job baru, menunggu VM yang berjalan selesai, lalu memasang versi itu sendiri.', { want })}</p><button class="btn main sm" onclick={() => act(() => post(`/hosts/${id}/upgrade`))}>{tr('Upgrade agent')}</button></div>{/if}
     {/if}
     {#if h.status === 'draining'}<div class="note"><p>{@html trh('<b>Host ini sedang dikosongkan.</b> Job baru tidak dikirim ke sini. VM yang berjalan dibiarkan selesai.')}</p></div>{/if}
+
+    {#if h.status !== 'revoked'}{#key id}<MachineUsage {id} />{/key}{/if}
 
     {#if h.status !== 'revoked'}
       <section>

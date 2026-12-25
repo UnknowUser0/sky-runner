@@ -37,6 +37,9 @@ func sysInfo(disks []hoststats.Disk) json.RawMessage {
 	if up := firstLine("/proc/uptime"); up != "" {
 		info["uptime_sec"] = strings.Fields(up)[0]
 	}
+	if u := machineUsage(disks); u != nil {
+		info["usage"] = u
+	}
 	b, _ := json.Marshal(info)
 	return b
 }

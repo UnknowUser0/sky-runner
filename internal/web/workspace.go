@@ -68,6 +68,17 @@ func (c *Console) stats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (c *Console) hostUsage(w http.ResponseWriter, r *http.Request) {
+	rng := r.URL.Query().Get("range")
+	c.cachedFor(w, r, 10*time.Second, 0, nil, func(ctx context.Context) (any, error) {
+		u, err := c.A.HostUsage(ctx, r.PathValue("id"), rng)
+		if errors.Is(err, store.ErrInvalidValue) {
+			err = fmt.Errorf("%w: rentang harus 1h, 24h, atau 7d", store.ErrInvalidValue)
+		}
+		return u, err
+	})
+}
+
 func (c *Console) limitsGet(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := timeout(r)
 	defer cancel()

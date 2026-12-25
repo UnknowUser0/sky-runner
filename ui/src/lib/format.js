@@ -1,5 +1,5 @@
 import { logins } from './platform.js'
-import { date, tr } from './i18n.js'
+import { date, num, tr } from './i18n.js'
 export function ago(t) {
   if (!t) return '-'
   const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000)
@@ -21,6 +21,13 @@ export function duration(a, b) {
 
 export const clock = (t) => (t ? date(t, { dateStyle: 'medium', timeStyle: 'medium' }) : '-')
 export const gib = (mib) => Math.round(mib / 1024)
+
+// 1500000 -> '1,5 MB'. Satuan desimal, sama seperti yang dipakai penyedia internet dan disk.
+export function bytes(n) {
+  const i = n < 1000 ? 0 : Math.min(5, Math.floor(Math.log10(n) / 3))
+  const v = n / 1000 ** i
+  return num(v < 10 && i ? Math.round(v * 10) / 10 : Math.round(v)) + '\u00a0' + ['B', 'KB', 'MB', 'GB', 'TB', 'PB'][i]
+}
 
 export const time = (t) => (t ? date(t, { timeStyle: 'medium' }) : '-')
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '')

@@ -62,6 +62,7 @@ type Admin interface {
 	DeleteSession(ctx context.Context, tok string) error
 
 	Stats(ctx context.Context, rng string) (*store.Stats, error)
+	HostUsage(ctx context.Context, id, rng string) (*store.HostUsage, error)
 	GlobalLimits(ctx context.Context) (store.LimitSet, error)
 	SetGlobalLimits(ctx context.Context, in store.LimitSet) error
 	UsersPage(ctx context.Context, f store.Query) (*store.Page[store.UserRow], error)
@@ -209,6 +210,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/overview", c.authed(c.overview))
 	mux.Handle("GET /api/v1/hosts", c.authed(c.hosts))
 	mux.Handle("GET /api/v1/hosts/{id}", c.authed(c.host))
+	mux.Handle("GET /api/v1/host-usage/{id}", c.authed(c.hostUsage))
 	mux.Handle("POST /api/v1/hosts", c.authed(c.hostNew))
 	mux.Handle("GET /api/v1/hosts/join/{id}", c.authed(c.joinStatus))
 	mux.Handle("POST /api/v1/hosts/{id}/revoke", c.authed(c.hostRevoke))

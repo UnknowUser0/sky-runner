@@ -116,7 +116,8 @@ func (s *Store) Housekeeping(ctx context.Context) error {
 		WHERE status = 'pending' AND created_at < now() - interval '24 hours';
 		UPDATE jobs SET status = 'orphaned', updated_at = now()
 		WHERE status IN ('queued', 'running') AND queued_at < now() - interval '3 days';
-		DELETE FROM webhook_deliveries WHERE received_at < now() - interval '7 days';`)
+		DELETE FROM webhook_deliveries WHERE received_at < now() - interval '7 days';
+		DELETE FROM host_usage WHERE t < now() - interval '8 days';`)
 	return err
 }
 

@@ -25,6 +25,10 @@ ls -l /dev/kvm
 
 A host keeps 1 vCPU, 1 GiB of RAM, and 5 GiB on each disk for its own system. VMs use the rest, without overcommit: a new VM is created only if there's really enough vCPU, RAM, and disk.
 
+## Machine usage
+
+The host page charts CPU, RAM, disk space, disk reads and writes, and network over 1 hour, 24 hours, or 7 days. The numbers cover the whole machine, including VMs and other programs. The host needs agent v0.12.0 or newer. A gap in a line means the host didn't report at that time.
+
 ## More than one disk
 
 On the host page, under **Disks**, tick the disks VMs may use. At first that's only the main disk. The host needs agent v0.7.0 or newer.

@@ -1,6 +1,6 @@
 # Arsitektur sky-runner
 
-Status: **sesuai kode** (v0.13.1). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
+Status: **sesuai kode** (v0.14.0). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
 
 ## 1. Ringkasan
 
@@ -65,6 +65,7 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 | `vm_requests` | id internal | **Permintaan kapasitas**: satu per job `queued` yang lolos validasi. Inilah antrean yang di-claim agent |
 | `vms` | id internal (dipakai juga sebagai nama runner) | Satu microVM. Terhubung ke `vm_requests`, dan ke `jobs` setelah runner mengambil job |
 | `hosts` | id internal | Host agent terdaftar: kapasitas vCPU/RAM/disk (setelah cadangan host), heartbeat terakhir, versi, status `active` / `unhealthy` / `draining` / `revoked` |
+| `host_usage` | host + menit | Pemakaian seluruh mesin per menit (CPU, RAM, disk, I/O disk, jaringan) untuk grafik di halaman host. Dikirim agent v0.12.0 lewat `info.usage` di heartbeat; dihapus setelah 8 hari |
 | `sandboxes` | `sb-` + id acak | VM milik satu pengguna (§10.5) |
 | `cli_tokens` | hash token | Perangkat yang masuk lewat `sky-sbx`, 30 hari |
 | `host_join_tokens` | hash token | Token sekali pakai untuk mendaftarkan host baru |
@@ -338,6 +339,7 @@ VM milik pengguna, bukan job. Datanya di tabel `sandboxes` (migrasi 0015); view 
 - **Tidur** (migrasi 0018): `active_at` diperbarui selama ada terminal atau SSH. Setelah `idle_minutes`, controller menandai `suspending` dan heartbeat menyuruh agent menidurkannya. Guest menghentikan programnya dan menulis semuanya ke disk (`halt` di port 7002), lalu VM, jaringan, dan slotnya dilepas; `scratch.ext4` dan hard link base image-nya tetap di chroot. Status `sleeping` dihitung 0 vCPU dan 0 RAM di view `machines`.
 - **Bangun**: konsol atau `sky-sbx` mengisi `wake_requested_at` dan memperbaruinya selama pengguna menunggu. Claim host yang sama menyalakannya bila host dan jatah cukup, mendahului job. Yang gagal kembali tidur dengan sebabnya. Agent melaporkan disk yang tersimpan di heartbeat (`asleep`), jadi host yang mati tidak menghilangkan sandbox.
 - **Cadangan** (migrasi 0021, opsional): heartbeat menyuruh host mencadangkan sandbox tidur yang `claimed_at`-nya lebih baru dari `backup_at`. Agent memotong `scratch.ext4` per 64 MiB, melewati yang kosong, dan mengunggah yang berubah ke `sandboxes/<id>/<sha256>` (gzip) lewat alamat S3 bertanda tangan dari controller (`internal/s3`). Controller baru mencatat daftar potongannya setelah semuanya ada di bucket, lalu membuang yang tidak dipakai.
+  Potongan dikerjakan bersamaan sebanyak setengah jumlah core, paling banyak 4, dan masing-masing menampung hasil kompresinya di RAM (paling banyak 64 MiB). cgroup VM berbobot CPU 10 kali agent, jadi VM didahulukan saat CPU penuh.
 - **Pindah host**: bila host-nya dicabut atau 5 menit tanpa heartbeat, claim host lain boleh mengambil sandbox yang dibangunkan. Cadangan yang sesuai dengan isi terakhir dipakai langsung; yang lebih lama hanya setelah pemiliknya setuju (`POST /me/sandboxes/{id}/restore`). `home_host_id` mengingat host asal: disk di sana tidak dihapus sampai sandbox menyala di host baru, dan dipakai lagi bila host asal kembali lebih dulu.
 - **OS** (`internal/images`, `OSes`): dipilih saat membuat sandbox dan tidak bisa diganti. Hanya host yang punya image OS itu yang dipakai.
 - **Syarat host**: agent v0.8.0 (Debian: v0.9.0) dan base image v0.8.0 dengan arsitektur yang sama. Image emulasi tidak dipakai.

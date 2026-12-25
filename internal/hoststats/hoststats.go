@@ -56,3 +56,15 @@ type Res struct {
 	MemoryMiB int `json:"memory_mib"`
 	DiskGiB   int `json:"disk_gib"`
 }
+
+// Usage adalah pemakaian seluruh mesin (bukan hanya VM atau agent) sejak laporan sebelumnya, dikirim di info.
+type Usage struct {
+	Seconds    float64 `json:"sec"`
+	CPU        float64 `json:"cpu"`  // persen semua core
+	Memory     float64 `json:"mem"`  // persen
+	Disk       float64 `json:"disk"` // persen terisi, semua disk yang dilaporkan
+	ReadBytes  uint64  `json:"read"`
+	WriteBytes uint64  `json:"write"`
+	RxBytes    uint64  `json:"rx"`
+	TxBytes    uint64  `json:"tx"`
+}

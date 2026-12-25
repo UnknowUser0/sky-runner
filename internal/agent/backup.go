@@ -11,6 +11,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
+	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -68,6 +71,10 @@ func (c *HTTPClient) RestoreInfo(ctx context.Context, id string) (b Backup, err 
 	_, err = c.post(ctx, "/agent/v1/vms/"+id+"/restore", struct{}{}, &b)
 	return b, err
 }
+
+// backupWorkers: potongan yang dikerjakan bersamaan dalam satu cadangan. Tiap pekerja menampung satu potongan
+// terkompresi di RAM (paling banyak chunkSize), jadi jumlahnya dibatasi.
+func backupWorkers(cpus int) int { return min(4, max(1, cpus/2)) }
 
 // backupJob: cadangan yang sedang berjalan. Satu pada satu waktu, supaya tidak mengganggu VM lain.
 type backupJob struct {
@@ -145,23 +152,39 @@ func (m *Manager) runBackup(ctx context.Context, id string) error {
 		return err
 	}
 	b := Backup{ImageVersion: version, Size: fi.Size()}
-	sent := map[string]bool{}
-	for off := int64(0); off < b.Size; off += chunkSize {
-		sum := ""
+	b.Chunks = make([]string, (b.Size+chunkSize-1)/chunkSize)
+	n := backupWorkers(runtime.NumCPU())
+	// Wadah dipakai ulang dan sudah seukuran satu potongan: yang tumbuh sendiri memakai RAM berkali lipat.
+	bufs := make(chan *bytes.Buffer, n)
+	for range n {
+		bufs <- bytes.NewBuffer(make([]byte, 0, chunkSize+1<<20))
+	}
+	defer debug.FreeOSMemory() // wadahnya langsung kembali ke sistem
+	var sent sync.Map
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(n)
+	for i := range b.Chunks {
+		off := int64(i) * chunkSize
 		part := io.NewSectionReader(f, off, min(chunkSize, b.Size-off))
-		if !hole(f, off, off+part.Size()) {
-			if sum, err = hashChunk(ctx, part); err != nil {
-				return err
-			}
-		}
-		b.Chunks = append(b.Chunks, sum)
-		if sum == "" || sent[sum] {
+		if hole(f, off, off+part.Size()) {
 			continue
 		}
-		if err := m.upload(ctx, id, sum, part); err != nil {
-			return err
-		}
-		sent[sum] = true
+		g.Go(func() error {
+			sum, err := hashChunk(gctx, part)
+			if err != nil {
+				return err
+			}
+			b.Chunks[i] = sum
+			if _, dup := sent.LoadOrStore(sum, true); sum == "" || dup {
+				return nil
+			}
+			gz := <-bufs
+			defer func() { bufs <- gz }()
+			return m.upload(gctx, id, sum, part, gz)
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
 	}
 	return m.Ctrl.SaveBackup(ctx, id, b)
 }
@@ -203,15 +226,15 @@ var zeros [blockSize]byte
 
 func isZero(b []byte) bool { return bytes.Equal(b, zeros[:len(b)]) }
 
-func (m *Manager) upload(ctx context.Context, id, sum string, part *io.SectionReader) error {
-	var gz bytes.Buffer // S3 menuntut Content-Length, jadi hasil kompresinya ditampung dulu
+func (m *Manager) upload(ctx context.Context, id, sum string, part *io.SectionReader, gz *bytes.Buffer) error {
+	gz.Reset() // S3 menuntut Content-Length, jadi hasil kompresinya ditampung dulu
 	return retry(ctx, func() error {
 		u, err := m.Ctrl.UploadURL(ctx, id, sum)
 		if err != nil || u == "" {
 			return err
 		}
 		if gz.Len() == 0 {
-			zw, _ := gzip.NewWriterLevel(&gz, gzip.BestSpeed)
+			zw, _ := gzip.NewWriterLevel(gz, gzip.BestSpeed)
 			if _, err := io.Copy(zw, io.NewSectionReader(part, 0, part.Size())); err != nil {
 				return err
 			}

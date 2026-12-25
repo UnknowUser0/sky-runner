@@ -44,6 +44,9 @@ func PrepareCgroup() (string, error) {
 			return "", err
 		}
 	}
+	// Saat CPU penuh, VM didahulukan sepuluh kali dari agent (bobot bawaan 100), yang sibuk saat mencadangkan
+	// sandbox. Gagal pun VM tetap bisa berjalan.
+	_ = os.WriteFile(filepath.Join(vms, "cpu.weight"), []byte("1000"), 0o644)
 	return strings.TrimPrefix(filepath.Join(self, "vms"), "/"), nil
 }
 

@@ -25,6 +25,10 @@ ls -l /dev/kvm
 
 Host menyisihkan 1 vCPU, 1 GiB RAM, dan 5 GiB di tiap disk untuk sistemnya sendiri. Sisanya dipakai VM, tanpa overcommit: VM baru dibuat hanya kalau vCPU, RAM, dan disk benar-benar cukup.
 
+## Pemakaian mesin
+
+Halaman host menampilkan grafik CPU, RAM, disk terisi, baca dan tulis disk, serta jaringan selama 1 jam, 24 jam, atau 7 hari. Angkanya untuk seluruh mesin, termasuk VM dan program lain. Host butuh agent v0.12.0 atau lebih baru. Garis yang terputus berarti host tidak melapor saat itu.
+
 ## Lebih dari satu disk
 
 Di halaman host, bagian **Disk**, centang disk yang boleh dipakai VM. Awalnya hanya disk utama. Host butuh agent v0.7.0 atau lebih baru.
