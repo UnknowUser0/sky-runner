@@ -53,7 +53,7 @@ Each linked account and each connection is a [tenant](/dashboard#/tenants) with 
 - **Invitations.** Invite people by email on the [Users](/dashboard#/users) page. The link is valid for 7 days.
 - **Open sign-up.** When it's on, anyone with an account on a connected platform (GitHub, GitLab, or Gitea) can sign up and run jobs on your machines. Usage limits still apply.
 
-Admins sign in with email and password. Admin accounts can't sign in with GitHub, GitLab, or Gitea.
+Admins who have a password sign in with their email and that password, not with GitHub, GitLab, or Gitea. Admins without a password sign in with their platform account.
 
 ## Admins and the super admin
 
@@ -61,7 +61,7 @@ The first account, created during setup, is the **super admin**. Other admins ca
 
 On the [Users](/dashboard#/users) page, admins can:
 
-- **Make admin** for a user who has signed in at least once with email and password. Accounts without a password can't become admins, because admins must sign in with a password.
+- **Make admin** for a user who has signed in at least once, including with GitHub, GitLab, or Gitea. If the account has no password, whoever controls its platform account also controls the console, so make sure that account uses 2FA.
 - **Make user** for any admin except the super admin. That person's admin sessions end right away.
 
 At least one active admin must always remain. Nobody can change their own account.
@@ -97,7 +97,7 @@ Two things are for admins only:
 
 An agent upgrade puts every sandbox on that host to sleep once its jobs finish. Their contents stay.
 
-A sandbox's disk lives on one host only, unless R2 or S3 storage is set in the server's `.env`. With that set, the disk is backed up every time the sandbox sleeps, and another host can continue it if its host goes down.
+A sandbox's disk lives on one host only, unless R2 or S3 storage is set in the server's `.env`. With that set, the disk is backed up every time the sandbox sleeps, and another host can continue it if its host goes down. Deleting a sandbox also deletes its backup, usually within a minute.
 
 Create one private bucket and one API key limited to that bucket, fill in `SKY_S3_ENDPOINT`, `SKY_S3_BUCKET`, `SKY_S3_ACCESS_KEY`, and `SKY_S3_SECRET_KEY`, then run `docker compose up -d`. Hosts need agent v0.11.0. The Sandbox page shows when the last backup was made, and why if one failed.
 

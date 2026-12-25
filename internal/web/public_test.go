@@ -94,8 +94,14 @@ func TestOpenSignup(t *testing.T) {
 	if _, err := st.Pool.Exec(t.Context(), `UPDATE users SET disabled = false, role = 'admin' WHERE github_id = 5`); err != nil {
 		t.Fatal(err)
 	}
-	if jar, _ := githubSignIn(t, srv.URL); len(jar) != 0 {
-		t.Fatal("admin tidak boleh masuk lewat GitHub")
+	if jar, msg := githubSignIn(t, srv.URL); len(jar) == 0 {
+		t.Fatalf("admin tanpa password terkunci: %q", msg)
+	}
+	if _, err := st.Pool.Exec(t.Context(), `UPDATE users SET password_hash = 'x' WHERE github_id = 5`); err != nil {
+		t.Fatal(err)
+	}
+	if jar, msg := githubSignIn(t, srv.URL); len(jar) != 0 || !strings.Contains(msg, "punya password") {
+		t.Fatalf("admin dengan password masuk lewat GitHub: %q", msg)
 	}
 }
 

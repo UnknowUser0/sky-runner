@@ -199,7 +199,7 @@ func (c *Console) forgeCallback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrDisabled):
 		msg = "Akun ini dinonaktifkan admin."
 	case errors.Is(err, store.ErrAdminLogin):
-		msg = "Akun admin masuk dengan email dan password."
+		msg = "Akun admin ini punya password. Masuk dengan email dan password."
 	case errors.Is(err, store.ErrConflict):
 		msg = strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": ")
 	default:

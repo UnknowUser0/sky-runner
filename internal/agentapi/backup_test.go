@@ -401,13 +401,23 @@ func TestSandboxBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Sandbox dihapus: isinya di bucket ikut dibuang setelah semua alamat unggah kedaluwarsa.
+	// Sandbox dihapus: isinya di bucket langsung dibuang, walau host-nya tidak pernah melapor lagi.
 	if err := e.st.StopSandbox(ctx, u, id); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := backups.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if objs, _ := mem.count(); objs != 0 || e.scalar(`SELECT status FROM sandboxes`) != "stopping" {
+		t.Fatalf("objek = %d", objs)
+	}
+	// Unggahan yang masih berjalan saat dihapus disapu setelah semua alamat unggah kedaluwarsa.
+	mem.mu.Lock()
+	mem.objs["sandboxes/"+id+"/"+hash] = []byte("telat")
+	mem.mu.Unlock()
 	e.rec.PurgeBackups = backups.Purge
 	e.rec.Once(ctx)
-	if objs, _ := mem.count(); objs != 2 || e.scalar(`SELECT status FROM sandboxes`) != "destroyed" {
+	if objs, _ := mem.count(); objs != 1 || e.scalar(`SELECT status FROM sandboxes`) != "destroyed" {
 		t.Fatalf("objek = %d", objs)
 	}
 	e.sql(`UPDATE sandboxes SET updated_at = now() - interval '2 hours'`)

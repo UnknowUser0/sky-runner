@@ -46,7 +46,7 @@ func TestUserRoles(t *testing.T) {
 		return code
 	}
 
-	// --- naik jadi admin: hanya akun yang sudah pernah masuk dengan password ---
+	// --- naik jadi admin: hanya akun yang sudah pernah masuk ---
 	if code := role(sup, "budi@contoh.com", "admin"); code != 409 {
 		t.Fatalf("naikkan akun yang belum pernah masuk = %d, mau 409", code)
 	}
@@ -63,8 +63,25 @@ func TestUserRoles(t *testing.T) {
 	if code, _, _ := budi.do("GET", "/api/v1/overview", nil); code != 200 {
 		t.Fatalf("budi setelah jadi admin = %d, mau 200", code)
 	}
-	if code, _, _ := sup.do("PATCH", "/api/v1/users/"+itoa(git.ID), map[string]any{"role": "admin"}); code != 409 {
-		t.Fatalf("akun yang hanya masuk lewat GitHub dijadikan admin = %d, mau 409", code)
+	// Akun tanpa password tetap masuk lewat GitHub setelah jadi admin; yang punya password tidak.
+	ids["git"] = git.ID
+	if code := role(sup, "git", "admin"); code != 200 {
+		t.Fatalf("akun yang hanya masuk lewat GitHub dijadikan admin = %d", code)
+	}
+	if u, err := st.GitHubUser(ctx, 77, "gitonly", "", false); err != nil || u.Role != "admin" {
+		t.Fatalf("admin tanpa password masuk lewat GitHub = %+v %v", u, err)
+	}
+	if ok, err := st.HasGitHubOnlyUser(ctx); err != nil || !ok {
+		t.Fatalf("tombol masuk GitHub hilang untuk admin tanpa password: %v", err)
+	}
+	if code := role(sup, "git", "user"); code != 200 {
+		t.Fatalf("turunkan admin GitHub = %d", code)
+	}
+	if err := st.LinkGitHub(ctx, ids["ani@contoh.com"], 78, "ani", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GitHubUser(ctx, 78, "ani", "", false); !errors.Is(err, store.ErrAdminLogin) {
+		t.Fatalf("admin dengan password masuk lewat GitHub = %v", err)
 	}
 	if code, _, _ := sup.do("PATCH", "/api/v1/users/"+itoa(ids["budi@contoh.com"]), map[string]any{}); code != 400 {
 		t.Fatalf("PATCH tanpa isi = %d, mau 400", code)
@@ -96,8 +113,8 @@ func TestUserRoles(t *testing.T) {
 		t.Fatalf("sesi budi setelah diturunkan = %d, mau 401", code)
 	}
 	var n int
-	if err := st.Pool.QueryRow(ctx, `SELECT count(*)::int FROM notifications WHERE kind = 'role_changed'`).Scan(&n); err != nil || n != 2 {
-		t.Fatalf("notifikasi perubahan peran = %d %v, mau 2", n, err)
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*)::int FROM notifications WHERE kind = 'role_changed'`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("notifikasi perubahan peran = %d %v, mau 4", n, err)
 	}
 
 	// --- pindah super admin hanya dari server (CLI) ---

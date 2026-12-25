@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ErrAdminLogin: akun admin hanya masuk dengan email dan password.
-var ErrAdminLogin = errors.New("akun admin masuk dengan email dan password")
+// ErrAdminLogin: admin yang punya password hanya masuk dengan itu, supaya akun platform yang dibobol tidak membuka control plane.
+var ErrAdminLogin = errors.New("admin yang punya password masuk dengan email dan password")
 
 // ForgeAccount adalah akun GitLab atau Gitea yang baru menyetujui aplikasi kita. Rahasianya terenkripsi.
 type ForgeAccount struct {
@@ -49,15 +49,14 @@ func (s *Store) LinkForge(ctx context.Context, userID int64, a ForgeAccount, cre
 		case userID != 0 && owner != 0 && owner != userID:
 			return fmt.Errorf("%w: akun ini sudah dikaitkan ke pengguna lain", ErrConflict)
 		case userID == 0 && owner != 0:
-			var disabled bool
-			var role string
-			if err := tx.QueryRow(ctx, `SELECT disabled, role FROM users WHERE id = $1 FOR UPDATE`, owner).Scan(&disabled, &role); err != nil {
+			var disabled, needsPassword bool
+			if err := tx.QueryRow(ctx, `SELECT disabled, role = 'admin' AND password_hash IS NOT NULL FROM users WHERE id = $1 FOR UPDATE`, owner).Scan(&disabled, &needsPassword); err != nil {
 				return err
 			}
 			if disabled {
 				return ErrDisabled
 			}
-			if role == "admin" {
+			if needsPassword {
 				return ErrAdminLogin
 			}
 			uid = owner
@@ -177,7 +176,7 @@ func (s *Store) HasForgeOnlyUser(ctx context.Context, kind string) (bool, error)
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users u JOIN user_installations ui ON ui.user_id = u.id
 		JOIN forges f USING (installation_id) JOIN tenants t USING (installation_id)
-		WHERE u.role = 'user' AND NOT u.disabled AND u.password_hash IS NULL AND f.external_id IS NOT NULL AND t.provider = $1)`, kind).Scan(&ok)
+		WHERE NOT u.disabled AND u.password_hash IS NULL AND f.external_id IS NOT NULL AND t.provider = $1)`, kind).Scan(&ok)
 	return ok, err
 }
 

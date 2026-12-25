@@ -1129,7 +1129,8 @@
     "Publik": "Public",
     "Putuskan {name}": "Disconnect {name}",
     "Putuskan {name}?": "Disconnect {name}?",
-    "Repo dari akun yang dikaitkan bisa memakai runner. Admin tetap masuk dengan email dan password.": "Repos from a linked account can use runners. Admins still sign in with email and password.",
+    "Repo dari akun yang dikaitkan bisa memakai runner. Admin yang punya password tetap masuk dengan password itu.": "Repos from a linked account can use runners. Admins with a password still sign in with it.",
+    "Akun ini masuk tanpa password, jadi siapa pun yang menguasai {accounts} juga menguasai konsol ini.": "This account signs in without a password, so whoever controls {accounts} also controls this console.",
     "Repo tidak muncul? Anda harus Maintainer atau Owner, dan CI/CD di project itu harus aktif.": "Repo missing? You must be a Maintainer or Owner, and CI/CD must be on in that project.",
     "Repo tidak muncul? Anda harus admin di repo itu, dan Actions harus aktif di sana.": "Repo missing? You must be an admin of it, and Actions must be on there.",
     "Salin barisnya": "Copy the line",
@@ -1202,7 +1203,7 @@
     "Terjadi kesalahan di server.": "Something went wrong on the server.",
     "Akun GitHub ini belum terdaftar. Minta undangan ke admin.": "This GitHub account isn't registered. Ask an admin for an invitation.",
     "Akun ini dinonaktifkan admin.": "An admin turned off this account.",
-    "Akun admin masuk dengan email dan password.": "Admin accounts sign in with email and password.",
+    "Akun admin ini punya password. Masuk dengan email dan password.": "This admin account has a password. Sign in with email and password.",
     "Tidak bisa membaca repo dari GitHub. Coba lagi sebentar.": "Couldn't read repos from GitHub. Try again in a moment.",
     "GitHub App sudah dilepas dari akun ini. Pasang lagi lewat tombol Pasang GitHub App.": "The GitHub App was removed from this account. Install it again with the Install the GitHub App button.",
     "Pilih minimal satu repo, atau pilih “Semua repo”.": "Choose at least one repo, or choose “All repos”.",
@@ -1351,7 +1352,6 @@
     "repo ini sudah diaktifkan akun lain": "another account has already turned on this repo",
     "{name} mendaftar lewat {platform}.": "{name} signed up with {platform}.",
     "Sambungan {name} terputus": "{name} disconnected",
-    "Job dari {owner} tidak bisa dijalankan sampai Anda mengaitkan {name} lagi.": "Jobs from {owner} cannot run until you link {name} again.",
-    "akun ini belum punya password, sedangkan admin wajib masuk dengan email dan password": "this account has no password, and admins must sign in with email and password"
+    "Job dari {owner} tidak bisa dijalankan sampai Anda mengaitkan {name} lagi.": "Jobs from {owner} cannot run until you link {name} again."
   }
 }

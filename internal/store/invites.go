@@ -109,15 +109,15 @@ func (s *Store) SetUserEmail(ctx context.Context, old, email string) error {
 }
 
 // GitHubUser mencari akun yang terkait ke akun GitHub ini, atau membuatnya bila create.
-// ErrNotFound: belum terdaftar dan create=false. ErrDisabled: dinonaktifkan admin.
+// ErrNotFound: belum terdaftar dan create=false. ErrDisabled: dinonaktifkan admin. ErrAdminLogin: harus memakai password.
 func (s *Store) GitHubUser(ctx context.Context, ghID int64, login, avatar string, create bool) (*User, error) {
 	var u User
-	var disabled bool
+	var disabled, needsPassword bool
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			UPDATE users SET github_login = $2, github_avatar = $3, last_login_at = CASE WHEN disabled THEN last_login_at ELSE now() END
-			WHERE github_id = $1 RETURNING `+userCols+`, disabled`, ghID, login, avatar).
-			Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &disabled)
+			UPDATE users SET github_login = $2, github_avatar = $3, last_login_at = CASE WHEN disabled OR (role = 'admin' AND password_hash IS NOT NULL) THEN last_login_at ELSE now() END
+			WHERE github_id = $1 RETURNING `+userCols+`, disabled, role = 'admin' AND password_hash IS NOT NULL`, ghID, login, avatar).
+			Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &disabled, &needsPassword)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -139,6 +139,9 @@ func (s *Store) GitHubUser(ctx context.Context, ghID int64, login, avatar string
 	}
 	if disabled {
 		return nil, ErrDisabled
+	}
+	if needsPassword {
+		return nil, ErrAdminLogin
 	}
 	return &u, nil
 }
@@ -163,7 +166,7 @@ func (s *Store) SetOpenSignup(ctx context.Context, open bool) error {
 func (s *Store) HasGitHubOnlyUser(ctx context.Context) (bool, error) {
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users
-		WHERE role = 'user' AND NOT disabled AND github_id IS NOT NULL AND password_hash IS NULL)`).Scan(&ok)
+		WHERE NOT disabled AND github_id IS NOT NULL AND password_hash IS NULL)`).Scan(&ok)
 	return ok, err
 }
 
