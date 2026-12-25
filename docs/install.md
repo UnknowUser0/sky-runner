@@ -19,9 +19,10 @@ Tidak ada file secret yang diisi manual, tidak ada skrip secret, dan tidak ada C
 - Mesin x86_64 atau aarch64 **bare metal**, atau VM dengan **nested virtualization aktif** (§6).
 - **Bukan** container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. `preflight.sh` menolaknya.
 - **WSL2** bisa dipakai untuk uji coba atau kapasitas tambahan, dengan batasan di §6.6.
-- Debian 12 (disarankan, host kernel 6.1 divalidasi Firecracker) atau Ubuntu 24.04 LTS (best effort).
-- Control plane: mesin apa pun dengan Docker Engine + Compose plugin (dipasang otomatis oleh `install-controller.sh` di Debian/Ubuntu), atau server Dokploy (§5c). Tidak butuh KVM.
+- Host agent: Debian 12 (disarankan, host kernel 6.1 divalidasi Firecracker) atau Ubuntu 24.04 LTS (best effort). OS lain, misalnya Debian 13, mendapat WARN di preflight dan berstatus best effort.
+- Control plane: mesin **x86_64** dengan Docker Engine + Compose plugin 2.23.1 atau lebih baru (dipasang otomatis oleh `install-controller.sh` di Debian/Ubuntu), atau server Dokploy (§5c). Tidak butuh KVM. Image controller rilis hanya `linux/amd64`; di server ARM64 bangun image sendiri (`SKY_IMAGE`, §5e). Sisakan sekitar 1 GiB RAM untuk controller, Postgres, dan Redis.
 - Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang otomatis oleh skrip pemasang agent). Tidak butuh Docker.
+- Koneksi keluar: control plane ke `api.github.com` dan `ghcr.io`; host agent ke control plane dan `github.com` (Firecracker dan base image diunduh dari rilis GitHub).
 - Domain publik dengan **reverse proxy ber-TLS milikmu** (nginx, Caddy, Traefik, atau Dokploy) yang meneruskan ke controller. sky-runner tidak lagi membawa reverse proxy sendiri (ADR-0005).
 
 ## 2. Cek mesin
@@ -195,7 +196,15 @@ Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan ti
 
 ## 5. Jalankan control plane (Docker Compose, tanpa KVM)
 
-Control plane (controller + Postgres) berjalan di Docker Compose dan **tidak butuh KVM**. Ia bisa di VPS biasa, terpisah dari mesin agent. Memakai Dokploy? Lewati bagian ini dan ikuti §5c.
+Control plane (controller, Postgres, dan Redis) berjalan di Docker Compose dan **tidak butuh KVM**. Ia bisa di VPS biasa, terpisah dari mesin agent. Ada tiga cara memasangnya, dan hasilnya sama:
+
+| Cara | Cocok untuk |
+|---|---|
+| Skrip `install-controller.sh` (bagian ini) | Debian/Ubuntu. Skrip juga memasang Docker dan mengisi password database acak |
+| Docker Compose langsung (§5a) | Distro lain, atau Docker yang sudah kamu kelola sendiri |
+| Dokploy (§5c) | Server Dokploy. Domain dan TLS diurus Traefik milik Dokploy |
+
+Dengan skrip:
 
 ```bash
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
@@ -238,6 +247,67 @@ Dari dashboard kamu bisa menghubungkan GitHub App (§4), melihat antrean dan job
 4. Bangun controller dengan `docker build --build-arg VERSION=<versi-anda> -t sky-runner-controller:<versi-anda> .`, lalu isi `SKY_IMAGE` dan `SKY_VERSION`. Versi yang memuat `dev` tidak mengatur base image.
 
 Agent mengunduh versi baru dalam semenit.
+
+## 5a. Docker Compose tanpa skrip
+
+Untuk distro selain Debian/Ubuntu, atau bila Docker sudah kamu kelola sendiri. Hasilnya sama dengan skrip: controller, Postgres, dan Redis, dengan controller di `127.0.0.1:8080`.
+
+Prasyarat: Docker Engine dengan Compose plugin **2.23.1 atau lebih baru** (`docker compose version`; `configs.content` di compose butuh versi itu) di mesin x86_64. Perintah `docker` di bawah ditulis dengan `sudo`; lewati bila user-mu ada di grup `docker`.
+
+1. **Ambil compose file dan contoh `.env` dari tag rilis.** Compose tidak memakai file lain (konfigurasi Prometheus dan Grafana ditanam di dalamnya), jadi clone repo tidak wajib:
+
+   ```bash
+   sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
+   V=0.10.0   # versi rilis terbaru, tanpa "v"
+   sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
+   sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
+   sudo chmod 600 .env
+   ```
+
+   Atau dari clone: `git clone --branch v0.10.0 https://github.com/UnknowUser0/sky-runner.git && cd sky-runner && cp .env.example .env`.
+
+2. **Isi dua nilai wajib** di `.env`. Pakai `nano .env`, atau:
+
+   ```bash
+   sudo sed -i "s|^SKY_PUBLIC_URL=.*|SKY_PUBLIC_URL=https://runner.contoh.com|" .env
+   sudo sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
+   ```
+
+   `SKY_PUBLIC_URL` harus `https://domain` tanpa path (controller menolak bentuk lain). `POSTGRES_PASSWORD` hanya dipakai Postgres saat volume `pgdata` pertama kali dibuat dan sekaligus menjadi kunci enkripsi kredensial GitHub App, jadi tetapkan sekali dan simpan. Variabel lain di §5e.
+
+3. **Periksa konfigurasi.** Tidak ada output berarti valid; bila nilai wajib kosong, pesan galatnya menyebut variabel itu:
+
+   ```bash
+   sudo docker compose config -q
+   ```
+
+4. **Unduh image dan jalankan.** `--wait` menunggu sampai semua service sehat:
+
+   ```bash
+   sudo docker compose pull
+   sudo docker compose up -d --wait
+   ```
+
+5. **Cek hasilnya:**
+
+   ```bash
+   sudo docker compose ps                                  # postgres, redis, controller: running (healthy)
+   curl -fsS http://127.0.0.1:8080/healthz                 # ok
+   sudo docker compose exec controller /sky-runner doctor  # FAIL "host agent" wajar sebelum §5b
+   ```
+
+6. Arahkan reverse proxy (§3) ke `http://127.0.0.1:8080`, buka `SKY_PUBLIC_URL`, dan **langsung** buat akun super admin (§5).
+
+Perintah sehari-hari dijalankan dari folder yang sama (`/opt/sky-runner`):
+
+| Tujuan | Perintah |
+|---|---|
+| Log controller | `sudo docker compose logs -f controller` |
+| Menerapkan perubahan `.env` | `sudo docker compose up -d` |
+| Upgrade | backup database ([operations.md §2](operations.md#2-backup-dan-restore)), ganti `docker-compose.yml` dengan milik tag baru (ulangi `curl` langkah 1 tanpa menimpa `.env`), ubah `SKY_VERSION` di `.env`, lalu `sudo docker compose pull && sudo docker compose up -d --wait --remove-orphans` |
+| Prometheus + Grafana | `sudo docker compose --profile monitoring up -d` ([operations.md §1.2](operations.md#12-prometheus-dan-grafana)) |
+| Berhenti, data tetap | `sudo docker compose down` |
+| Hapus semua, termasuk database | `sudo docker compose down -v` (tidak bisa dibatalkan) |
 
 ## 5b. Pasang host agent (mesin ber-KVM, tanpa Docker)
 
@@ -282,16 +352,6 @@ Base image diperbarui agent sendiri saat versi di control plane berubah. Rollbac
 
 Control plane dan agent boleh di satu mesin (mesin itu butuh KVM dan Docker); perintahnya sama.
 
-## 5d. Menambah host sebanyak-banyaknya
-
-Tidak ada batas jumlah host di kode. Setiap host adalah mesin ber-KVM yang menjalankan `sky-agent`; menambah kapasitas berarti mengulangi §5b di mesin baru (satu join token per host, sekali pakai). Control plane yang membagi pekerjaan, bukan kamu:
-
-- **Banyak VM per mesin.** Satu host menjalankan beberapa VM sekaligus selama vCPU, RAM, dan disknya cukup (batas atas `SKY_MAX_VMS`, default 64). Host 32 vCPU dan 128 GiB RAM dengan cadangan bawaan menjalankan 15 VM `small`, 7 `medium`, atau 3 `large` bersamaan, atau campurannya.
-- **Controller yang menempatkan.** Ia menghitung sisa kapasitas tiap host dari VM yang masih hidup, tidak menerima klaim yang melebihi total host, dan memberi job baru ke host yang paling lengang lebih dulu (host yang sibuk mengalah 3 detik, lalu siapa pun yang muat boleh mengambil). Detailnya di [architecture.md §6](architecture.md#6-scheduler).
-- **Tanpa konfigurasi di controller.** Host baru langsung ikut menerima job begitu agent online.
-- **Mengosongkan host** sebelum diperbarui atau dihapus: `sky hosts drain <nama>` (tidak ada job baru, VM berjalan dibiarkan selesai), tunggu `sky hosts` menunjukkan 0 VM, lalu upgrade atau `sky hosts revoke <nama>`. `sky hosts undrain <nama>` membuka lagi. Alias `sky` ada di [operations.md](operations.md).
-- **Kapasitas total** terlihat di `sky status`, konsol web, dan metric `sky_runner_capacity_vcpu` / `sky_runner_used_vcpu`.
-
 ## 5c. Control plane di Dokploy
 
 > Belum diuji di Dokploy sungguhan; langkah ini disusun dari dokumentasi Dokploy (Desember 2026) dan perlu dicek ulang. Laporkan bila ada yang berbeda.
@@ -306,7 +366,7 @@ Dokploy menjalankan `docker-compose.yml` repo ini apa adanya; domain dan TLS diu
    POSTGRES_PASSWORD=<acak panjang, mis. openssl rand -hex 24>
    ```
 
-   Opsional: `GRAFANA_ADMIN_PASSWORD` (bila memakai profile monitoring), `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai, `SKY_VERSION` untuk menahan versi. Daftar lengkap ada di `.env.example`.
+   Opsional: `GRAFANA_ADMIN_PASSWORD` (bila memakai profile monitoring), `SKY_HTTP_PORT` bila port 8080 di host sudah dipakai, `SKY_VERSION` untuk menahan versi. Daftar lengkap ada di §5e.
 3. **Domain**: tab Domains → Add Domain → service `controller`, port `8080`, HTTPS dengan Let's Encrypt. Isi host yang sama dengan `SKY_PUBLIC_URL`.
 4. **Deploy**, lalu buka `SKY_PUBLIC_URL` di browser: buat akun super admin, lalu isi GitHub App di menu **GitHub App** (§4) dan tambah host (§5b). Cek log service `controller` bila halaman tidak muncul (harus ada `controller berjalan`).
 
@@ -316,6 +376,40 @@ Catatan:
 - **Upgrade dari v0.2.0:** isi `POSTGRES_PASSWORD` dengan nilai lama dari file `postgres_password` (`controller_db_password` sama nilainya) supaya Postgres lama tetap bisa dibuka. File secret lama tidak dipakai lagi (termasuk `dashboard_password`); kredensial GitHub App diisi ulang di menu GitHub App.
 - Upgrade: ubah `SKY_VERSION` di Environment (atau tarik `main`/tag baru bila tidak dipin), lalu Deploy. `docker-compose.yml` tidak punya bagian `build`, jadi Dokploy selalu menarik image rilis dari GHCR.
 - Traefik Dokploy menyambung ke controller dari jaringan Docker (alamat privat), jadi `X-Forwarded-For` darinya dipercaya tanpa pengaturan tambahan.
+
+## 5d. Menambah host sebanyak-banyaknya
+
+Tidak ada batas jumlah host di kode. Setiap host adalah mesin ber-KVM yang menjalankan `sky-agent`; menambah kapasitas berarti mengulangi §5b di mesin baru (satu join token per host, sekali pakai). Control plane yang membagi pekerjaan, bukan kamu:
+
+- **Banyak VM per mesin.** Satu host menjalankan beberapa VM sekaligus selama vCPU, RAM, dan disknya cukup (batas atas `SKY_MAX_VMS`, default 64). Host 32 vCPU dan 128 GiB RAM dengan cadangan bawaan menjalankan 15 VM `small`, 7 `medium`, atau 3 `large` bersamaan, atau campurannya.
+- **Controller yang menempatkan.** Ia menghitung sisa kapasitas tiap host dari VM yang masih hidup, tidak menerima klaim yang melebihi total host, dan memberi job baru ke host yang paling lengang lebih dulu (host yang sibuk mengalah 3 detik, lalu siapa pun yang muat boleh mengambil). Detailnya di [architecture.md §6](architecture.md#6-scheduler).
+- **Tanpa konfigurasi di controller.** Host baru langsung ikut menerima job begitu agent online.
+- **Mengosongkan host** sebelum diperbarui atau dihapus: `sky hosts drain <nama>` (tidak ada job baru, VM berjalan dibiarkan selesai), tunggu `sky hosts` menunjukkan 0 VM, lalu upgrade atau `sky hosts revoke <nama>`. `sky hosts undrain <nama>` membuka lagi. Alias `sky` ada di [operations.md](operations.md).
+- **Kapasitas total** terlihat di `sky status`, konsol web, dan metric `sky_runner_capacity_vcpu` / `sky_runner_used_vcpu`.
+
+## 5e. Referensi variabel `.env`
+
+Semua variabel yang dibaca `docker-compose.yml`. Yang wajib hanya dua; sisanya punya nilai bawaan. Di Dokploy, isi di tab Environment. Setelah mengubah `.env`, jalankan `docker compose up -d` (Dokploy: Deploy) supaya container dibuat ulang dengan nilai baru.
+
+| Variabel | Wajib | Bawaan | Fungsi |
+|---|---|---|---|
+| `SKY_PUBLIC_URL` | ya | - | Alamat control plane seperti dibuka di browser, `https://domain` tanpa path. Dipakai untuk Webhook URL, perintah pemasangan agent, dan cek Origin di konsol |
+| `POSTGRES_PASSWORD` | ya | - | Password database, dan kunci enkripsi kredensial GitHub App bila `SKY_MASTER_KEY` kosong. Jangan diganti setelah data ada ([operations.md §6](operations.md#6-rotasi-secret)) |
+| `SKY_VERSION` | - | versi di `docker-compose.yml` (0.10.0) | Tag image controller, tanpa `v`. Controller itu juga menentukan versi agent dan base image |
+| `SKY_IMAGE` | - | `ghcr.io/unknowuser0/sky-runner/controller` | Image controller lain, mis. hasil `docker build` sendiri (image rilis hanya `linux/amd64`) |
+| `SKY_HTTP_BIND` | - | `127.0.0.1` | Alamat di host tempat port controller dibuka. Proxy di mesin lain: isi IP privat mesin ini, jangan `0.0.0.0` di server yang terbuka ke internet |
+| `SKY_HTTP_PORT` | - | `8080` | Port controller di host. Proxy di jaringan Docker (Dokploy) tetap memakai `controller:8080` |
+| `POSTGRES_DB`, `POSTGRES_USER` | - | `skyrunner` | Nama database dan user. Hanya berlaku saat volume `pgdata` pertama dibuat |
+| `SKY_MASTER_KEY` | - | = `POSTGRES_PASSWORD` | Kunci enkripsi kredensial GitHub App. Isi dengan password lama bila `POSTGRES_PASSWORD` diganti |
+| `SKY_REDIS_URL` | - | `redis://redis:6379/0` | Cache konsol. Isi alamat Redis lain, atau kosongkan (`SKY_REDIS_URL=`) untuk berjalan tanpa Redis |
+| `SKY_TRUSTED_PROXIES` | - | loopback + jaringan privat | CIDR proxy yang `X-Forwarded-For`-nya dipercaya, dipisah koma. `none` bila controller langsung terbuka ke internet |
+| `SKY_LOG_LEVEL` | - | `info` | `debug`, `info`, `warn`, atau `error` |
+| `SKY_SMTP_HOST`, `SKY_SMTP_PORT`, `SKY_SMTP_USER`, `SKY_SMTP_PASSWORD`, `SKY_SMTP_FROM` | - | port `587` | Email undangan pengguna (§4.3). 587 = STARTTLS, 465 = TLS langsung. Host atau From kosong = tautan undangan disalin manual |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | - | `admin` / `admin` | Hanya untuk profile `monitoring`. Isi password sebelum Grafana pertama kali jalan |
+
+`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` baru diteruskan ke controller oleh `docker-compose.yml` setelah v0.10.0. Dengan `docker-compose.yml` v0.10.0 atau lebih lama, ketiganya diabaikan walau ada di `.env`.
+
+Konfigurasi host agent tidak ada di sini, melainkan di `/etc/sky-runner/agent.env` di setiap host (§5b). GitHub App, label, kuota, dan pengguna diatur di konsol dan disimpan di database.
 
 ## 6. Nested virtualization
 
@@ -406,6 +500,9 @@ Batasannya:
 
 | Gejala | Penyebab umum | Langkah |
 |---|---|---|
+| `docker compose` berhenti dengan `required variable SKY_PUBLIC_URL is missing a value` (atau `POSTGRES_PASSWORD`) | Nilai wajib kosong, atau `.env` tidak berada di folder yang sama dengan `docker-compose.yml` | Isi nilainya, lalu jalankan dari folder itu (§5a) |
+| `docker compose pull`: `no matching manifest for linux/arm64` | Image controller rilis hanya `linux/amd64` | Pakai mesin x86_64, atau bangun image sendiri dan isi `SKY_IMAGE`/`SKY_VERSION` (§5e) |
+| Controller restart terus, log `SKY_PUBLIC_URL ... harus berbentuk https://domain tanpa path` | Ada path, query, atau skema lain di `SKY_PUBLIC_URL` | Isi hanya `https://domain` (boleh dengan port) |
 | Controller restart terus, log `POSTGRES_PASSWORD kosong` | Variabel belum diisi di `.env`/Environment | Isi `POSTGRES_PASSWORD` |
 | Controller log `password authentication failed` | `POSTGRES_PASSWORD` berbeda dengan yang dipakai saat volume `pgdata` pertama dibuat | Kembalikan nilai lama, atau ubah password di Postgres (`ALTER USER`) |
 | Recent Deliveries `502`/`504`, atau konsol tidak terbuka | Reverse proxy tidak menjangkau controller | `curl http://127.0.0.1:8080/healthz` di host control plane; cek alamat upstream proxy (§3) |

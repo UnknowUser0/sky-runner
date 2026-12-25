@@ -73,16 +73,41 @@
 <p>sky-runner has two parts. The control plane is the website, the queue, and the database. Hosts are the machines that run the VMs. They can share one machine or run on separate ones.</p>
 <h2>What you need</h2>
 <ul>
-<li><strong>For the control plane:</strong> any Linux server with Docker and Compose. It doesn&#39;t need KVM. On Debian and Ubuntu, the installer adds Docker for you.</li>
+<li><strong>For the control plane:</strong> an x86_64 Linux server with Docker Engine and Compose 2.23.1 or newer, or a Dokploy server. It doesn&#39;t need KVM. The released image is for x86_64 only. On Debian and Ubuntu, the install script adds Docker for you.</li>
 <li><strong>For a host:</strong> an x86_64 or ARM64 machine with KVM. See <a href="../hosts/">Adding machines</a>.</li>
 <li><strong>A public domain with HTTPS</strong>, through a reverse proxy you run yourself, such as Caddy, nginx, Traefik, or Dokploy. GitHub sends events to this address.</li>
 </ul>
 <h2>1. Start the control plane</h2>
+<p>The control plane is a controller, a Postgres database, and a Redis cache, run by Docker Compose. Pick one of the three ways below. They give the same result, and all of them download ready-made images, so nothing is compiled on your server.</p>
+<h3>With the install script (Debian and Ubuntu)</h3>
 <pre><code class="language-bash">git clone https://github.com/UnknowUser0/sky-runner.git &amp;&amp; cd sky-runner
 cp .env.example .env &amp;&amp; nano .env
 sudo ./scripts/install-controller.sh
 </code></pre>
-<p>In <code>.env</code>, set <code>SKY_PUBLIC_URL</code> to the address people will open, for example <code>https://runner.example.com</code>. The script fills in a random <code>POSTGRES_PASSWORD</code> if you leave it empty. It downloads ready-made images, so nothing is compiled on your server.</p>
+<p>In <code>.env</code>, set <code>SKY_PUBLIC_URL</code> to the address people will open, for example <code>https://runner.example.com</code>. The script installs Docker if it&#39;s missing, fills in a random <code>POSTGRES_PASSWORD</code> if you leave it empty, and starts everything.</p>
+<h3>With Docker Compose</h3>
+<p>Use this on other distributions, or when you manage Docker yourself. You only need two files from the release:</p>
+<pre><code class="language-bash">sudo mkdir -p /opt/sky-runner &amp;&amp; cd /opt/sky-runner
+V=0.10.0
+sudo curl -fsSLo docker-compose.yml &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml&quot;
+sudo curl -fsSLo .env &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example&quot;
+sudo chmod 600 .env
+sudo sed -i &quot;s|^SKY_PUBLIC_URL=.*|SKY_PUBLIC_URL=https://runner.example.com|&quot; .env
+sudo sed -i &quot;s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|&quot; .env
+sudo docker compose config -q
+sudo docker compose pull
+sudo docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz
+</code></pre>
+<p><code>docker compose config -q</code> prints nothing when <code>.env</code> is complete. The last line prints <code>ok</code> once the controller is running. Run later <code>docker compose</code> commands from the same folder.</p>
+<h3>On Dokploy</h3>
+<ol>
+<li>Create a <strong>Compose</strong> service from the Git repository <code>https://github.com/UnknowUser0/sky-runner.git</code>, with the Compose path <code>./docker-compose.yml</code>.</li>
+<li>Under <strong>Environment</strong>, set <code>SKY_PUBLIC_URL</code> and <code>POSTGRES_PASSWORD</code>.</li>
+<li>Under <strong>Domains</strong>, add your domain to the <code>controller</code> service on port <code>8080</code> with HTTPS.</li>
+<li>Press <strong>Deploy</strong>. Dokploy handles the certificate, so you can skip step 2 below.</li>
+</ol>
+<p>We haven&#39;t tried this on a real Dokploy server yet.</p>
 <p><strong>Keep a copy of <code>.env</code> somewhere safe.</strong> The database password also encrypts your GitHub App credentials, so don&#39;t change it later without setting <code>SKY_MASTER_KEY</code> to the old value.</p>
 <h2>2. Set up the reverse proxy</h2>
 <p>The control plane listens on <code>127.0.0.1:8080</code> over plain HTTP. Your proxy handles HTTPS. It needs a read timeout of at least 45 seconds, WebSocket support, and the <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code> headers.</p>
@@ -184,6 +209,68 @@ nestedVirtualization=true
 vmIdleTimeout=-1
 </code></pre>
 <p>Run <code>wsl --shutdown</code>, open WSL again, then add the host.</p>
+<h2>Settings in .env</h2>
+<p>Only <code>SKY_PUBLIC_URL</code> and <code>POSTGRES_PASSWORD</code> are required. After you change <code>.env</code>, run <code>docker compose up -d</code> (on Dokploy, press <strong>Deploy</strong>).</p>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th scope="col">Setting</th>
+<th scope="col">Default</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>SKY_PUBLIC_URL</code></td>
+<td>(required)</td>
+<td>The https address people open, with no path</td>
+</tr>
+<tr>
+<td><code>POSTGRES_PASSWORD</code></td>
+<td>(required)</td>
+<td>The database password. It also encrypts the GitHub App credentials unless <code>SKY_MASTER_KEY</code> is set</td>
+</tr>
+<tr>
+<td><code>SKY_VERSION</code></td>
+<td>the latest release</td>
+<td>Which release of the control plane to run</td>
+</tr>
+<tr>
+<td><code>SKY_HTTP_BIND</code>, <code>SKY_HTTP_PORT</code></td>
+<td><code>127.0.0.1</code>, <code>8080</code></td>
+<td>Where the controller listens on the server</td>
+</tr>
+<tr>
+<td><code>SKY_MASTER_KEY</code></td>
+<td>the database password</td>
+<td>Set it to the old password if you ever change <code>POSTGRES_PASSWORD</code></td>
+</tr>
+<tr>
+<td><code>SKY_REDIS_URL</code></td>
+<td>the bundled Redis</td>
+<td>Another Redis server, or empty to run without one</td>
+</tr>
+<tr>
+<td><code>SKY_TRUSTED_PROXIES</code></td>
+<td>local and private networks</td>
+<td>Which proxies may tell the controller a visitor&#39;s IP address</td>
+</tr>
+<tr>
+<td><code>SKY_LOG_LEVEL</code></td>
+<td><code>info</code></td>
+<td><code>debug</code>, <code>info</code>, <code>warn</code>, or <code>error</code></td>
+</tr>
+<tr>
+<td><code>SKY_SMTP_*</code></td>
+<td>off</td>
+<td>Sends invitations by email</td>
+</tr>
+<tr>
+<td><code>GRAFANA_ADMIN_*</code></td>
+<td><code>admin</code></td>
+<td>Grafana sign-in, only with <code>docker compose --profile monitoring up -d</code></td>
+</tr>
+</tbody></table></div>
+<p><code>SKY_MASTER_KEY</code>, <code>SKY_TRUSTED_PROXIES</code>, and <code>SKY_LOG_LEVEL</code> take effect with the <code>docker-compose.yml</code> of releases after v0.10.0.</p>
 <h2>Invitations by email</h2>
 <p>Without a mail server, the dashboard shows an invitation link for you to send yourself. To send it by email, fill in the <code>SKY_SMTP_*</code> lines in <code>.env</code> and run <code>docker compose up -d</code>.</p>
 <h2>Back up and update</h2>
@@ -194,6 +281,10 @@ vmIdleTimeout=-1
 <pre><code class="language-bash">git fetch --tags &amp;&amp; git checkout vX.Y.Z
 sudo ./scripts/install-controller.sh
 </code></pre>
+<p>If you installed with Docker Compose, download that release&#39;s <code>docker-compose.yml</code> again as in step 1, keep your <code>.env</code>, then run:</p>
+<pre><code class="language-bash">sudo docker compose pull &amp;&amp; sudo docker compose up -d --wait --remove-orphans
+</code></pre>
+<p>On Dokploy, change <code>SKY_VERSION</code> under <strong>Environment</strong> and press <strong>Deploy</strong>.</p>
 <p>Then press <strong>Upgrade agent</strong> on each host that&#39;s marked as outdated.</p>
 <h2>If something goes wrong</h2>
 <div class="wrap"><table>
@@ -204,6 +295,14 @@ sudo ./scripts/install-controller.sh
 </tr>
 </thead>
 <tbody><tr>
+<td><code>docker compose</code> says <code>required variable ... is missing a value</code></td>
+<td>Fill in that setting in <code>.env</code>, and run the command from the folder that has <code>.env</code>.</td>
+</tr>
+<tr>
+<td><code>docker compose pull</code> says <code>no matching manifest</code></td>
+<td>The released image runs on x86_64 only. Use an x86_64 server.</td>
+</tr>
+<tr>
 <td>The site doesn&#39;t open, or GitHub reports <code>502</code></td>
 <td>Run <code>curl http://127.0.0.1:8080/healthz</code> on the server. If that works, check your proxy.</td>
 </tr>

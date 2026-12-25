@@ -19,7 +19,7 @@ Prinsip desain:
 | Peran | Mengerjakan | Tidak perlu |
 |---|---|---|
 | Pengguna (pemilik repo/org) | Memasang GitHub App operator, menulis `runs-on: sky-runner-<ukuran>` | Membuat GitHub App, menjalankan server |
-| Operator layanan (satu orang/tim) | Menjalankan control plane (controller + Postgres) di balik reverse proxy ber-TLS, membuat akun super admin dan mengisi GitHub App di dashboard (sekali), menambah host | |
+| Operator layanan (satu orang/tim) | Menjalankan control plane (controller, Postgres, Redis) di balik reverse proxy ber-TLS, membuat akun super admin dan mengisi GitHub App di dashboard (sekali), menambah host | |
 | Pemilik host | Menjalankan satu perintah dari konsol di mesin ber-KVM | Akses ke secret GitHub App atau database |
 
 Host dipakai bersama semua tenant. Isolasi antar-tenant adalah microVM (security-model), bukan pemisahan host. Host milik tenant tertentu (bawa mesin sendiri khusus untuk akunnya) belum ada (docs/limitations.md).
