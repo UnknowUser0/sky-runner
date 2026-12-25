@@ -28,6 +28,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/mailer"
 	"github.com/UnknowUser0/sky-runner/internal/reconcile"
 	"github.com/UnknowUser0/sky-runner/internal/relay"
+	"github.com/UnknowUser0/sky-runner/internal/s3"
 	"github.com/UnknowUser0/sky-runner/internal/secretbox"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 	"github.com/UnknowUser0/sky-runner/internal/update"
@@ -217,7 +218,22 @@ func serve() error {
 	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version, skyrunner.ImageVersion)
 	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
 	hub := relay.NewHub(log)
-	(&agentapi.API{Relay: hub, Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	var backups *agentapi.Backups
+	if cfg.S3Endpoint != "" {
+		bucket, err := s3.New(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.S3AccessKey, cfg.S3SecretKey.Reveal())
+		if err != nil {
+			return err
+		}
+		backups, st.Backups = &agentapi.Backups{Store: st, Bucket: bucket, ImageURL: cfg.BaseImageURL}, true
+		go func() { // kunci atau nama bucket yang salah terlihat di sini, bukan baru saat ada sandbox yang tidur
+			if _, err := bucket.List(ctx, "cek/"); err != nil {
+				log.Error("penyimpanan cadangan sandbox tidak bisa dibaca; periksa SKY_S3_*", "err", err)
+				return
+			}
+			log.Info("cadangan sandbox aktif", "endpoint", cfg.S3Endpoint, "bucket", cfg.S3Bucket)
+		}()
+	}
+	(&agentapi.API{Relay: hub, Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base, Backups: backups}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// Skrip pemasang host agent (publik, tanpa secret) untuk perintah sekali jalan dari konsol.
 	mux.Handle("GET /install/{name}", &agentapi.Installer{Files: skyrunner.InstallFiles, Names: skyrunner.InstallNames})
 	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
@@ -245,6 +261,9 @@ func serve() error {
 
 	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
 		HeartbeatTimeout: 90 * time.Second, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
+	if backups != nil {
+		rec.PurgeBackups = backups.Purge
+	}
 	go rec.Run(ctx, 30*time.Second)
 
 	srv := &http.Server{

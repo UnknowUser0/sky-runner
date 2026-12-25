@@ -80,6 +80,12 @@ services:
       SKY_SMTP_USER: ${SKY_SMTP_USER:-}
       SKY_SMTP_PASSWORD: ${SKY_SMTP_PASSWORD:-}
       SKY_SMTP_FROM: ${SKY_SMTP_FROM:-}
+      # Cadangan sandbox di R2/S3 (opsional; keempatnya kosong = mati).
+      SKY_S3_ENDPOINT: ${SKY_S3_ENDPOINT:-}
+      SKY_S3_BUCKET: ${SKY_S3_BUCKET:-}
+      SKY_S3_REGION: ${SKY_S3_REGION:-auto}
+      SKY_S3_ACCESS_KEY: ${SKY_S3_ACCESS_KEY:-}
+      SKY_S3_SECRET_KEY: ${SKY_S3_SECRET_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

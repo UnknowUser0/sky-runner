@@ -382,9 +382,10 @@ func (s *Store) HostUpgradeResult(ctx context.Context, hostID, failure string) e
 
 // DeleteHost menghapus host yang sudah dicabut beserta riwayat VM-nya.
 func (s *Store) DeleteHost(ctx context.Context, id string) error {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM hosts WHERE id = $1 AND status = 'revoked'`, id)
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM hosts h WHERE h.id = $1 AND h.status = 'revoked'
+		AND NOT ($2 AND EXISTS (SELECT 1 FROM sandboxes s WHERE s.host_id = h.id AND s.backup_used))`, id, s.Backups)
 	if err == nil && tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: hanya host yang sudah dicabut yang bisa dihapus", ErrConflict)
+		return fmt.Errorf("%w: hanya host yang sudah dicabut dan tidak punya cadangan sandbox yang bisa dihapus. Pulihkan atau hapus sandbox-nya, lalu tunggu sekitar satu jam", ErrConflict)
 	}
 	return err
 }
@@ -406,7 +407,16 @@ func (s *Store) RevokeHost(ctx context.Context, hostID string) error {
 			FROM hosts WHERE id = $1 OR name = $1 ON CONFLICT (dedupe_key) DO NOTHING`, hostID); err != nil {
 			return err
 		}
-		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE id = $1 OR name = $1`, "host dicabut", true, hostID); err != nil {
+		and := "true"
+		if s.Backups { // yang punya cadangan masih bisa dilanjutkan di host lain
+			and = `s.backup_at IS NULL`
+			if _, err := tx.Exec(ctx, `UPDATE sandboxes s SET status = 'sleeping', slept_at = CASE WHEN s.status = 'sleeping' THEN s.slept_at ELSE now() END, updated_at = now(), ports = '[]'
+				WHERE s.backup_at IS NOT NULL AND s.status IN ('provisioning', 'booting', 'running', 'suspending', 'sleeping')
+				  AND s.host_id IN (SELECT id FROM hosts WHERE id = $1 OR name = $1)`, hostID); err != nil {
+				return err
+			}
+		}
+		if err := failHostSandboxes(ctx, tx, `SELECT id FROM hosts WHERE id = $1 OR name = $1`, "host dicabut", and, hostID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/UnknowUser0/sky-runner/internal/images"
 )
@@ -122,6 +123,32 @@ func SyncBaseImage(ctx context.Context, hc *http.Client, dir string, files []ima
 	}
 	log.Info("base image terpasang", "image", filepath.Base(dir), "version", want.Version)
 	return true, nil
+}
+
+// ImageVersions menyediakan base image untuk sandbox yang dipulihkan dari cadangan host lain.
+type ImageVersions struct {
+	HTTP *http.Client
+	Dir  string // sama dengan ImageKeeper.Dir
+	Arch string
+	Log  *slog.Logger
+	mu   sync.Mutex
+}
+
+// Get mengembalikan direktori base image id versi want: yang terpasang bila versinya sama, atau salinan di
+// <id>@<versi> yang diunduh sekali. Runtime menghapus salinan itu saat agent mulai; VM memegang hard link sendiri.
+func (v *ImageVersions) Get(ctx context.Context, id string, want BaseImage) (string, error) {
+	files := images.Files(v.Arch, id)
+	if files == nil || want.Version == "" || filepath.Base(want.Version) != want.Version {
+		return "", errors.New("tidak bisa dijalankan di host ini")
+	}
+	if dir := filepath.Join(v.Dir, id); InstalledBaseImage(dir) == want.Version && HasBaseImage(dir) {
+		return dir, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	dir := filepath.Join(v.Dir, id+"@"+want.Version)
+	_, err := SyncBaseImage(ctx, v.HTTP, dir, files, want, v.Log)
+	return dir, err
 }
 
 func get(ctx context.Context, hc *http.Client, url string) (*http.Response, error) {

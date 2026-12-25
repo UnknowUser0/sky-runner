@@ -107,7 +107,8 @@ func TestOnlyRequiredVariables(t *testing.T) {
 	}
 	allowed := map[string]bool{"SKY_VERSION": true, "SKY_PUBLIC_URL": true, "SKY_HTTP_BIND": true, "SKY_HTTP_PORT": true,
 		"POSTGRES_DB": true, "POSTGRES_USER": true, "POSTGRES_PASSWORD": true, "GRAFANA_ADMIN_USER": true, "GRAFANA_ADMIN_PASSWORD": true,
-		"SKY_SMTP_HOST": true, "SKY_SMTP_PORT": true, "SKY_SMTP_USER": true, "SKY_SMTP_PASSWORD": true, "SKY_SMTP_FROM": true}
+		"SKY_SMTP_HOST": true, "SKY_SMTP_PORT": true, "SKY_SMTP_USER": true, "SKY_SMTP_PASSWORD": true, "SKY_SMTP_FROM": true,
+		"SKY_S3_ENDPOINT": true, "SKY_S3_BUCKET": true, "SKY_S3_REGION": true, "SKY_S3_ACCESS_KEY": true, "SKY_S3_SECRET_KEY": true}
 	for _, line := range strings.Split(string(e), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
 			if k := strings.SplitN(line, "=", 2)[0]; !allowed[k] {

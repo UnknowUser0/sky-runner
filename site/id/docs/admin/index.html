@@ -108,6 +108,8 @@
 <li>Saat membuat sandbox, admin bisa memilih <strong>Tidak pernah tidur</strong>. Sandbox itu memakai jatah sampai dihapus, dan menyala lagi sendiri setelah agent atau host di-restart.</li>
 </ul>
 <p>Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.</p>
+<p>Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di <code>.env</code> server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati.</p>
+<p>Buat satu bucket privat dan satu kunci API yang dibatasi ke bucket itu, isi <code>SKY_S3_ENDPOINT</code>, <code>SKY_S3_BUCKET</code>, <code>SKY_S3_ACCESS_KEY</code>, dan <code>SKY_S3_SECRET_KEY</code>, lalu jalankan <code>docker compose up -d</code>. Host butuh agent v0.11.0. Halaman Sandbox menampilkan waktu cadangan terakhir dan sebabnya bila gagal.</p>
 <h2>Memperbarui</h2>
 <p>Halaman <strong>Pembaruan</strong> memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.</p>
 <h2>Lupa password admin</h2>

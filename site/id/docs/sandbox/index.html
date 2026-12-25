@@ -110,7 +110,16 @@
 <li>Port yang dibagikan mati saat tidur. Bagikan lagi setelah bangun; alamatnya berganti.</li>
 <li>Container Docker menyala lagi sendiri hanya bila dibuat dengan <code>--restart always</code>.</li>
 </ul>
-<p><strong>Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen</strong>, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya. Disknya berada di satu host tanpa cadangan, jadi tetap simpan pekerjaan penting di luar, misalnya dengan <code>git push</code>.</p>
+<p><strong>Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen</strong>, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya.</p>
+<h2>Cadangan</h2>
+<p>Bila admin mengaktifkannya, isi sandbox dicadangkan setiap kali ia tidur, dan halaman sandbox menampilkan kapan terakhir kali. <strong>Jeda</strong> adalah cara mencadangkannya saat itu juga.</p>
+<p>Bila host-nya mati:</p>
+<ul>
+<li><strong>Tidak ada perubahan sejak cadangan terakhir:</strong> buka saja sandbox-nya. Ia dilanjutkan di host lain, biasanya dalam beberapa menit.</li>
+<li><strong>Ada perubahan setelahnya:</strong> tunggu host kembali, atau pilih <strong>Pulihkan cadangan</strong>. Perubahan setelah cadangan itu hilang.</li>
+<li><strong>Belum pernah dicadangkan:</strong> tunggu host kembali.</li>
+</ul>
+<p>Tetap simpan pekerjaan penting di luar, misalnya dengan <code>git push</code>.</p>
 <h2>Terminal</h2>
 <p>Shell tetap berjalan saat tab ditutup atau koneksi putus. Beberapa tab menampilkan shell yang sama. Tekan F6 untuk keluar dari terminal dengan keyboard.</p>
 <h2>Membagikan port HTTP</h2>

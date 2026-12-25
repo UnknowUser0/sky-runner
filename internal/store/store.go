@@ -29,7 +29,11 @@ var (
 )
 
 // Store membungkus pool Postgres. Semua perubahan state lewat sini.
-type Store struct{ Pool *pgxpool.Pool }
+type Store struct {
+	Pool *pgxpool.Pool
+	// Backups: penyimpanan S3 sudah diatur, jadi sandbox bisa dilanjutkan di host lain.
+	Backups bool
+}
 
 func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
 
@@ -489,7 +493,7 @@ func nullableJSON(b json.RawMessage) any {
 // HostGoodbye dipanggil agent yang berhenti dengan sengaja: heartbeat dibuat basi
 // supaya host langsung tampil mati dan reconciler segera menandai VM-nya.
 func (s *Store) HostGoodbye(ctx context.Context, hostID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() - interval '1 day' WHERE id = $1`, hostID)
+	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET last_heartbeat_at = now() - interval '2 minutes' WHERE id = $1`, hostID)
 	return err
 }
 
@@ -529,6 +533,8 @@ type ClaimedVM struct {
 	AllowForkJobs bool `json:"allow_fork_jobs"`
 	// Resume: sandbox yang bangun dari tidur; disknya sudah ada di host.
 	Resume bool `json:"resume,omitempty"`
+	// Restore: disknya belum ada di host ini; pulihkan dulu dari cadangan.
+	Restore bool `json:"restore,omitempty"`
 	// Image yang dijalankan VM ini (internal/images); agent lama mengabaikannya.
 	Image string `json:"image"`
 	// Disk tempat VM ini dibuat (hoststats.Disk.Path). Hanya terisi untuk agent yang melaporkan disknya.
@@ -587,7 +593,7 @@ func (s *Store) Claim(ctx context.Context, hostID string, free Capacity) (*Claim
 		}
 		// Tempat sandbox sudah dipesan di host ini, jadi diserahkan walau host baru saja ditutup.
 		free = Capacity{VCPU: min(free.VCPU, db.VCPU), MemoryMiB: min(free.MemoryMiB, db.MemoryMiB), DiskGiB: min(free.DiskGiB, db.DiskGiB)}
-		if out, err = claimSandbox(ctx, tx, hostID, free); err != nil || out != nil {
+		if out, err = s.claimSandbox(ctx, tx, hostID, free); err != nil || out != nil {
 			return err
 		}
 		if status == "draining" {
@@ -864,11 +870,23 @@ func (s *Store) Heartbeat(ctx context.Context, hostID, agentVersion string, runn
 				return err
 			}
 		}
-		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal.
+		// Host asal kembali sebelum cadangannya selesai dipulihkan di tempat lain: disk aslinya yang dipakai.
+		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET host_id = home_host_id, disk = coalesce(home_disk, ''), home_host_id = NULL, home_disk = NULL, updated_at = now()
+			WHERE home_host_id = $1 AND id = ANY($2::text[]) AND status = 'sleeping'`, hostID, known); err != nil {
+			return err
+		}
+		// Memulihkan cadangan bisa lama; selama agent masih mengerjakannya, claim-nya tidak dianggap macet.
+		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET claimed_at = now()
+			WHERE host_id = $1 AND id = ANY($2::text[]) AND status = 'provisioning' AND home_host_id IS NOT NULL`, hostID, running); err != nil {
+			return err
+		}
+		// 1) VM yang hidup di host tetapi controller ingin berhenti atau tidak kenal. Disk asal yang sedang
+		//    dipulihkan di host lain ditahan sampai VM di sana menyala.
 		rows, err := tx.Query(ctx, `
 			SELECT r.id FROM unnest($2::text[]) AS r(id)
 			LEFT JOIN machines v ON v.id = r.id AND v.host_id = $1
-			WHERE v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')`, hostID, known)
+			WHERE (v.id IS NULL OR v.status IN ('stopping', 'failed', 'destroyed')) AND NOT EXISTS (
+			  SELECT 1 FROM sandboxes s WHERE s.id = r.id AND s.home_host_id = $1 AND s.host_id <> $1 AND s.status IN ('provisioning', 'booting', 'sleeping'))`, hostID, known)
 		if err != nil {
 			return err
 		}

@@ -1063,7 +1063,19 @@
     "hanya masuk lewat GitHub": "signs in with GitHub only",
     "Tidak bisa diubah admin lain": "Other admins can't change this account",
     "Jadikan {name} pengguna": "Make {name} a user",
-    "Jadikan {name} admin": "Make {name} an admin"
+    "Jadikan {name} admin": "Make {name} an admin",
+    "Host mati": "Host is down",
+    "Dicadangkan {time}": "Backed up {time}",
+    "Pulihkan {name} dari cadangan?": "Restore {name} from its backup?",
+    "Isinya kembali ke keadaan {time}. Perubahan setelah itu hilang permanen begitu sandbox menyala di host lain.": "Its contents go back to how they were on {time}. Changes made after that are lost for good once the sandbox starts on another host.",
+    "Pulihkan cadangan": "Restore backup",
+    "Host yang menyimpan sandbox ini mati. Tunggu host kembali untuk melanjutkan dari keadaan terakhir, atau pulihkan cadangan {time} di host lain. Perubahan setelah cadangan itu tidak ikut.": "The host that stores this sandbox is down. Wait for it to come back to continue where you left off, or restore the backup from {time} on another host. Changes made after that backup are not included.",
+    "Host yang menyimpan sandbox ini mati dan belum ada cadangannya. Sandbox bisa dibuka lagi setelah host kembali.": "The host that stores this sandbox is down and there is no backup yet. You can open the sandbox again once the host is back.",
+    "Host lamanya mati, jadi isinya dipulihkan dari cadangan di host lain. Ini bisa beberapa menit, tergantung isinya. Biarkan halaman ini terbuka.": "Its old host is down, so its contents are being restored from the backup on another host. This can take a few minutes, depending on how much there is. Keep this page open.",
+    "Lihat pilihan": "See options",
+    "Cadangan gagal: {error}": "Backup failed: {error}",
+    "Disk dicadangkan ke S3 setiap kali sandbox tidur.": "Disks are backed up to S3 every time a sandbox goes to sleep.",
+    "Cadangan ke S3 belum diatur, jadi isi sandbox hilang bila host-nya rusak.": "S3 backups aren't set up, so a sandbox's contents are lost if its host breaks."
   },
   "server": {
     "Sandbox ini tidak bisa dijeda: tidak sedang berjalan, atau agent di host-nya masih versi lama.": "This sandbox can't be paused: it isn't running, or the agent on its host is an old version.",
@@ -1135,7 +1147,7 @@
     "{key} harus 1..{max}": "{key} must be 1..{max}",
     "limit {key} tidak dikenal": "unknown limit {key}",
     "host harus terhubung dan memakai agent v0.5.0 atau lebih baru": "the host must be connected and run agent v0.5.0 or newer",
-    "hanya host yang sudah dicabut yang bisa dihapus": "only revoked hosts can be deleted",
+    "hanya host yang sudah dicabut dan tidak punya cadangan sandbox yang bisa dihapus. Pulihkan atau hapus sandbox-nya, lalu tunggu sekitar satu jam": "only revoked hosts without sandbox backups can be deleted. Restore or delete those sandboxes, then wait about an hour",
     "nama host 1-63 karakter: huruf kecil, angka, titik, minus, garis bawah": "host names have 1-63 characters: lowercase letters, digits, dots, hyphens, underscores",
     "nama host {name} sudah dipakai": "host name {name} is taken",
     "mode repo": "repo mode",
@@ -1222,6 +1234,8 @@
     "akun ini hanya masuk lewat GitHub, sedangkan admin wajib masuk dengan email dan password": "this account only signs in with GitHub, but admins must sign in with email and password",
     "Peran pengguna diubah": "User role changed",
     "{name} dijadikan admin oleh {by}.": "{by} made {name} an admin.",
-    "{name} dijadikan pengguna oleh {by}.": "{by} made {name} a user."
+    "{name} dijadikan pengguna oleh {by}.": "{by} made {name} a user.",
+    "Cadangan tidak bisa dipulihkan: host-nya sudah kembali, atau cadangannya tidak ada.": "The backup can't be restored: the host is back, or there is no backup.",
+    "Host sandbox ini mati. Tunggu host kembali, atau buka halaman sandbox di konsol untuk melihat cadangannya.": "This sandbox's host is down. Wait for it to come back, or open the sandbox page in the console to see its backup."
   }
 }

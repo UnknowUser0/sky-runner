@@ -22,7 +22,19 @@ Sandbox tidur sendiri setelah tidak ada terminal atau SSH yang tersambung selama
 - Port yang dibagikan mati saat tidur. Bagikan lagi setelah bangun; alamatnya berganti.
 - Container Docker menyala lagi sendiri hanya bila dibuat dengan `--restart always`.
 
-**Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen**, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya. Disknya berada di satu host tanpa cadangan, jadi tetap simpan pekerjaan penting di luar, misalnya dengan `git push`.
+**Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen**, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya.
+
+## Cadangan
+
+Bila admin mengaktifkannya, isi sandbox dicadangkan setiap kali ia tidur, dan halaman sandbox menampilkan kapan terakhir kali. **Jeda** adalah cara mencadangkannya saat itu juga.
+
+Bila host-nya mati:
+
+- **Tidak ada perubahan sejak cadangan terakhir:** buka saja sandbox-nya. Ia dilanjutkan di host lain, biasanya dalam beberapa menit.
+- **Ada perubahan setelahnya:** tunggu host kembali, atau pilih **Pulihkan cadangan**. Perubahan setelah cadangan itu hilang.
+- **Belum pernah dicadangkan:** tunggu host kembali.
+
+Tetap simpan pekerjaan penting di luar, misalnya dengan `git push`.
 
 ## Terminal
 

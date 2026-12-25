@@ -110,7 +110,16 @@
 <li>Shared ports go down while it sleeps. Share them again after it wakes; the address changes.</li>
 <li>Docker containers start again on their own only if you created them with <code>--restart always</code>.</li>
 </ul>
-<p><strong>A sandbox that sleeps for 7 days without being opened is deleted for good</strong>, with a notification a day earlier. The admin can change that number. Its disk lives on one host without a backup, so still keep important work elsewhere, for example with <code>git push</code>.</p>
+<p><strong>A sandbox that sleeps for 7 days without being opened is deleted for good</strong>, with a notification a day earlier. The admin can change that number.</p>
+<h2>Backups</h2>
+<p>If the admin turned them on, a sandbox is backed up every time it goes to sleep, and its page shows when that last happened. Use <strong>Pause</strong> to back it up right away.</p>
+<p>If its host goes down:</p>
+<ul>
+<li><strong>Nothing changed since the last backup:</strong> just open the sandbox. It continues on another host, usually within a few minutes.</li>
+<li><strong>Something changed after it:</strong> wait for the host to come back, or choose <strong>Restore backup</strong>. Changes made after that backup are lost.</li>
+<li><strong>Never backed up:</strong> wait for the host to come back.</li>
+</ul>
+<p>Still keep important work elsewhere, for example with <code>git push</code>.</p>
 <h2>Terminal</h2>
 <p>The shell keeps running when you close the tab or lose your connection. Several tabs show the same shell. Press F6 to leave the terminal with the keyboard.</p>
 <h2>Sharing an HTTP port</h2>

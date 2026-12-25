@@ -22,7 +22,19 @@ A sandbox goes to sleep on its own once no terminal or SSH session has been conn
 - Shared ports go down while it sleeps. Share them again after it wakes; the address changes.
 - Docker containers start again on their own only if you created them with `--restart always`.
 
-**A sandbox that sleeps for 7 days without being opened is deleted for good**, with a notification a day earlier. The admin can change that number. Its disk lives on one host without a backup, so still keep important work elsewhere, for example with `git push`.
+**A sandbox that sleeps for 7 days without being opened is deleted for good**, with a notification a day earlier. The admin can change that number.
+
+## Backups
+
+If the admin turned them on, a sandbox is backed up every time it goes to sleep, and its page shows when that last happened. Use **Pause** to back it up right away.
+
+If its host goes down:
+
+- **Nothing changed since the last backup:** just open the sandbox. It continues on another host, usually within a few minutes.
+- **Something changed after it:** wait for the host to come back, or choose **Restore backup**. Changes made after that backup are lost.
+- **Never backed up:** wait for the host to come back.
+
+Still keep important work elsewhere, for example with `git push`.
 
 ## Terminal
 

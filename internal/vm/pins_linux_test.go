@@ -43,6 +43,7 @@ func TestPins(t *testing.T) {
 			must(os.WriteFile(filepath.Join(img, "baru"), []byte(body), 0o444))
 			must(os.Rename(filepath.Join(img, "baru"), filepath.Join(img, n)))
 		}
+		must(os.WriteFile(filepath.Join(img, ".version"), []byte(body), 0o644))
 	}
 	install("v1")
 	const id = "sb-abcdefghabcdefgh"
@@ -80,6 +81,28 @@ func TestPins(t *testing.T) {
 	begin(true)
 	see("v1") // image asal, bukan yang baru
 	end()
+	// Cadangan mencatat versi image asal, bukan yang sekarang terpasang.
+	path, version, err := f.Disk(id)
+	if err != nil || version != "v1" || path != filepath.Join(filepath.Dir(rootfs), scratchName) {
+		t.Fatalf("%q %q %v", path, version, err)
+	}
+	// Dipulihkan: image versi lama diunduh ke direktori sendiri.
+	must(f.Destroy(id))
+	old := img + "@v1"
+	must(os.MkdirAll(old, 0o750))
+	for _, n := range []string{"vmlinux", "rootfs.ext4", ".version"} {
+		must(os.WriteFile(filepath.Join(old, n), []byte("v1"), 0o444))
+	}
+	path, err = f.Restore(agent.Spec{ID: id, Image: "linux-x64", Disk: disk, Sandbox: true}, old)
+	must(err)
+	must(os.WriteFile(path, []byte("isi"), 0o600))
+	must(os.RemoveAll(old)) // dibuang saat agent mulai; sandbox memegang hard link sendiri
+	begin(true)
+	see("v1")
+	end()
+	if path, version, err = f.Disk(id); err != nil || version != "v1" {
+		t.Fatalf("%q %q %v", path, version, err)
+	}
 
 	mounts = mounts[:1] // disk terlepas
 	must(f.Destroy(id))

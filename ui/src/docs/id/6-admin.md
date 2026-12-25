@@ -55,6 +55,10 @@ Dua hal khusus untuk admin:
 
 Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.
 
+Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di `.env` server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati.
+
+Buat satu bucket privat dan satu kunci API yang dibatasi ke bucket itu, isi `SKY_S3_ENDPOINT`, `SKY_S3_BUCKET`, `SKY_S3_ACCESS_KEY`, dan `SKY_S3_SECRET_KEY`, lalu jalankan `docker compose up -d`. Host butuh agent v0.11.0. Halaman Sandbox menampilkan waktu cadangan terakhir dan sebabnya bila gagal.
+
 ## Memperbarui
 
 Halaman [Pembaruan](/dashboard#/settings/updates) memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.

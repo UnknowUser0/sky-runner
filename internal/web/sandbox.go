@@ -31,6 +31,7 @@ func (c *Console) registerSandboxes(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/v1/me/sandboxes/{id}", c.authedAny(c.sandboxStop(func(r *http.Request) int64 { return c.user(r).ID })))
 	mux.Handle("POST /api/v1/me/sandboxes/{id}/pause", c.authedAny(c.sandboxPause(func(r *http.Request) int64 { return c.user(r).ID })))
 	mux.Handle("POST /api/v1/me/sandboxes/{id}/wake", c.authedAny(c.sandboxWake))
+	mux.Handle("POST /api/v1/me/sandboxes/{id}/restore", c.authedAny(c.sandboxRestore))
 	mux.Handle("GET /api/v1/me/sandboxes/{id}/terminal", c.authedAny(c.sandboxTerminal))
 	mux.Handle("POST /api/v1/me/sandboxes/{id}/ports/{port}", c.authedAny(c.sandboxPort("open")))
 	mux.Handle("DELETE /api/v1/me/sandboxes/{id}/ports/{port}", c.authedAny(c.sandboxPort("close")))
@@ -47,7 +48,7 @@ func sandboxRefusal(err error) bool {
 		return true
 	}
 	return slices.ContainsFunc([]error{store.ErrSandboxOff, store.ErrSandboxQuota, store.ErrSandboxBusy, store.ErrSandboxLimit,
-		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxHours, store.ErrSandboxSize, store.ErrSandboxWake, store.ErrSandboxPause, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
+		store.ErrSandboxHost, store.ErrSandboxName, store.ErrSandboxHours, store.ErrSandboxSize, store.ErrSandboxWake, store.ErrSandboxPause, store.ErrSandboxRestore, store.ErrSandboxLost, relay.ErrOffline, relay.ErrSessions, relay.ErrRefused},
 		func(e error) bool { return errors.Is(err, e) })
 }
 
@@ -137,6 +138,17 @@ func (c *Console) sandboxWake(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// sandboxRestore: pengguna setuju kehilangan perubahan sejak cadangan terakhir.
+func (c *Console) sandboxRestore(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := timeout(r)
+	defer cancel()
+	if err := c.A.RestoreSandbox(ctx, c.user(r).ID, r.PathValue("id")); err != nil {
+		c.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (c *Console) sandboxStop(owner func(*http.Request) int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := timeout(r)
@@ -194,6 +206,8 @@ func (c *Console) wokenSandbox(w http.ResponseWriter, r *http.Request, userID in
 			err = relay.ErrRefused
 		case b.Status == store.VMRunning:
 			return b
+		case b.HostGone && (b.BackupAt == nil || b.BackupOld):
+			err = store.ErrSandboxLost
 		case b.WakeFail && asked:
 			err = store.ErrSandboxWake
 		case !asked:

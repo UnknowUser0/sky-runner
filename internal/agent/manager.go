@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ type Spec struct {
 	Disk      string // titik mount disk VM, "" = disk utama
 	Sandbox   bool   // terminal untuk pengguna konsol, bukan runner GitHub
 	Resume    bool   // sandbox yang bangun: pakai disk yang disimpan Sleep
+	Restore   bool   // disk itu belum ada di sini; dipulihkan dulu dari cadangan
 }
 
 // Runtime menjalankan microVM. Implementasi nyata: internal/vm (Firecracker + jailer).
@@ -48,6 +50,10 @@ type Runtime interface {
 	Sleep(id string) error
 	// Asleep: sandbox yang hanya disknya tersimpan di host ini.
 	Asleep() []string
+	// Disk: berkas disk sandbox yang tidur dan versi base image asalnya.
+	Disk(id string) (path, imageVersion string, err error)
+	// Restore menyiapkan tempat sandbox dengan base image di imageDir, dan mengembalikan tempat menulis disknya.
+	Restore(s Spec, imageDir string) (path string, err error)
 }
 
 // Sebab VM dihentikan. Sandbox yang berhenti karena sebab lain ditidurkan, bukan dihapus.
@@ -70,6 +76,10 @@ type Manager struct {
 	// Upgrade memasang versi agent dari controller; dipanggil saat diminta dan host kosong.
 	// Biasanya tidak pernah kembali, karena service ini di-restart (nil = tidak didukung).
 	Upgrade func(context.Context) error
+	// Image menyediakan base image versi tertentu untuk sandbox yang dipulihkan, dan mengembalikan direktorinya.
+	Image func(ctx context.Context, image string, want BaseImage) (dir string, err error)
+	// Objects memindahkan potongan cadangan (nil = client bawaan).
+	Objects *http.Client
 	// MaxVMs membatasi jumlah VM bersamaan (0 = hanya dibatasi kapasitas). Harus sama
 	// dengan jumlah slot runtime; tanpa ini claim bisa melebihi slot, Start gagal, dan
 	// request kehilangan jatah percobaannya.
@@ -84,6 +94,9 @@ type Manager struct {
 	disks map[string]int
 	vms   map[string]*vmState
 	wg    sync.WaitGroup
+
+	backup      *backupJob           // nil = tidak ada yang berjalan
+	backupAfter map[string]time.Time // gagal: jangan dicoba sebelum ini
 
 	upgrade atomic.Bool // diminta controller lewat heartbeat
 }
@@ -107,6 +120,10 @@ func (m *Manager) defaults() {
 	m.mu.Lock()
 	if m.vms == nil {
 		m.vms = map[string]*vmState{}
+	}
+	m.backupAfter = map[string]time.Time{}
+	if m.Objects == nil {
+		m.Objects = &http.Client{Timeout: 30 * time.Minute}
 	}
 	m.mu.Unlock()
 }
@@ -244,7 +261,7 @@ func (m *Manager) start(parent context.Context, j Job) {
 	life := time.Duration(j.TimeoutMinutes)*time.Minute + m.LifetimeGrace
 	tctx, stopTimer := context.WithTimeout(context.WithoutCancel(parent), life)
 	ctx, cancel := context.WithCancelCause(tctx)
-	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Disk: j.Disk, Sandbox: j.Kind == "sandbox", Resume: j.Resume}
+	spec := Spec{ID: j.ID, VCPU: j.VCPU, MemoryMiB: j.MemoryMiB, DiskGiB: j.DiskGiB, AllowFork: j.AllowForkJobs, Image: cmp.Or(j.Image, images.Default), Disk: j.Disk, Sandbox: j.Kind == "sandbox", Resume: j.Resume, Restore: j.Restore}
 	v := &vmState{spec: spec, cancel: cancel, done: make(chan struct{})}
 	m.mu.Lock()
 	prev := m.vms[j.ID]
@@ -259,6 +276,7 @@ func (m *Manager) start(parent context.Context, j Job) {
 			prev.cancel(errSleep)
 			<-prev.done
 		}
+		m.stopBackup(j.ID)
 		// Saat agent berhenti, VM juga dihentikan (proses VM anak dari service agent).
 		stop := context.AfterFunc(parent, func() { cancel(errAgent) })
 		defer stop()
@@ -300,7 +318,15 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 		report("destroyed", "")
 		log.Info("VM dihancurkan")
 	}
+	disk := !s.Restore // disknya utuh di host ini
 	doze := func(reason string) {
+		if !disk { // pemulihan belum selesai; cadangannya masih ada
+			if err := m.RT.Destroy(s.ID); err != nil {
+				log.Error("sisa pemulihan tidak bersih", "err", err)
+			}
+			report("sleeping", reason)
+			return
+		}
 		if err := m.RT.Sleep(s.ID); err != nil {
 			log.Error("tidur tidak bersih", "err", err)
 		}
@@ -322,6 +348,14 @@ func (m *Manager) lifecycle(ctx context.Context, s Spec) {
 	}
 
 	log.Info("membuat VM", "image", s.Image, "vcpu", s.VCPU, "memory_mib", s.MemoryMiB, "disk_gib", s.DiskGiB, "disk", cmp.Or(s.Disk, "utama"))
+	if s.Restore {
+		if err := m.restore(ctx, s); err != nil {
+			fail("pulihkan", err)
+			return
+		}
+		disk = true
+		log.Info("disk sandbox dipulihkan dari cadangan")
+	}
 	if err := m.RT.Start(ctx, s); err != nil {
 		fail("start", err)
 		return
@@ -443,11 +477,13 @@ func (m *Manager) heartbeatLoop(ctx context.Context) {
 			if stop(id, errDestroy) {
 				continue
 			}
+			m.stopBackup(id)
 			// Tidak dikenal agent ini: sisa dari proses agent sebelumnya.
 			if err := m.RT.Destroy(id); err != nil {
 				m.Log.Warn("destroy VM yatim gagal", "vm", id, "err", err)
 			}
 		}
+		m.startBackup(ctx, do.Backup)
 		select {
 		case <-ctx.Done():
 			return

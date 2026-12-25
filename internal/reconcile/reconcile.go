@@ -26,6 +26,9 @@ type Reconciler struct {
 	HeartbeatTimeout time.Duration // host dianggap unhealthy
 	BootTimeout      time.Duration
 	IdleTimeout      time.Duration // VM ready tanpa job
+
+	// PurgeBackups menghapus cadangan sandbox yang sudah tidak ada; nil = cadangan mati.
+	PurgeBackups func(context.Context) (int64, error)
 }
 
 // Run berjalan sampai ctx selesai. Setiap langkah independen: kegagalan satu
@@ -57,6 +60,9 @@ func (r *Reconciler) Once(ctx context.Context) {
 	step("unhealthy_hosts", func() (int64, error) { return r.Store.MarkUnhealthyHosts(ctx, r.HeartbeatTimeout) })
 	step("stop_stale_vms", func() (int64, error) { return r.Store.StopStaleVMs(ctx, r.BootTimeout, r.IdleTimeout) })
 	step("sandboxes", func() (int64, error) { return r.Store.ReconcileSandboxes(ctx, r.BootTimeout) })
+	if r.PurgeBackups != nil {
+		step("purge_backups", func() (int64, error) { return r.PurgeBackups(ctx) })
+	}
 	step("requeue_orphaned", func() (int64, error) { return r.Store.RequeueOrphanedRequests(ctx) })
 	step("housekeeping", func() (int64, error) { return 0, r.Store.Housekeeping(ctx) })
 	step("admission", func() (int64, error) { return r.admit(ctx) })
