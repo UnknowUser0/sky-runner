@@ -1,6 +1,6 @@
 # Limitations
 
-What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.14.0.
+What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.14.1.
 
 ## Not supported
 
