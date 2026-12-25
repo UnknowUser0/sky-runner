@@ -69,12 +69,12 @@
   const toggle = (u) => act(() => api('PATCH', '/users/' + u.id, { disabled: !u.disabled }))
   const remove = async (u) =>
     (await confirmDialog({ title: tr('Hapus akun?'), message: tr('{name} tidak bisa masuk lagi. Tenant dan job-nya tidak ikut terhapus.', { name: userName(u) }), action: tr('Hapus akun'), danger: true })) && act(() => api('DELETE', '/users/' + u.id))
-  // Naik jadi admin hanya untuk akun aktif yang pernah masuk dengan password; server tetap memeriksa ulang.
-  const promotable = (u) => u.role === 'user' && !u.disabled && u.has_password && u.last_login
+  // Naik jadi admin hanya untuk akun aktif yang pernah masuk; server tetap memeriksa ulang.
+  const promotable = (u) => u.role === 'user' && !u.disabled && u.last_login
   const setRole = async (u, role) => {
     const name = userName(u)
     const ok = await confirmDialog(role === 'admin'
-      ? { title: tr('Jadikan {name} admin?', { name }), message: tr('{name} bisa mengatur host, tenant, pengguna, dan semua pengaturan.', { name }), action: tr('Jadikan admin') }
+      ? { title: tr('Jadikan {name} admin?', { name }), message: tr('{name} bisa mengatur host, tenant, pengguna, dan semua pengaturan.', { name }) + (u.has_password ? '' : ' ' + tr('Akun ini masuk tanpa password, jadi siapa pun yang menguasai {accounts} juga menguasai konsol ini.', { accounts: accounts(u) })), action: tr('Jadikan admin') }
       : { title: tr('Jadikan {name} pengguna?', { name }), message: tr('Sesi admin {name} langsung berakhir. Setelah itu ia hanya bisa memilih repo miliknya sendiri.', { name }), action: tr('Jadikan pengguna') })
     if (ok) act(() => api('PATCH', '/users/' + u.id, { role }))
   }

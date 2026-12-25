@@ -107,12 +107,12 @@
 <li><strong>Undangan.</strong> Undang lewat email di halaman <strong>Pengguna</strong>. Tautannya berlaku 7 hari.</li>
 <li><strong>Pendaftaran terbuka.</strong> Kalau diaktifkan, siapa saja yang punya akun di platform yang dihubungkan (GitHub, GitLab, atau Gitea) bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.</li>
 </ul>
-<p>Admin masuk dengan email dan password. Akun admin tidak bisa masuk lewat GitHub, GitLab, atau Gitea.</p>
+<p>Admin yang punya password masuk dengan email dan password itu, bukan lewat GitHub, GitLab, atau Gitea. Admin tanpa password masuk lewat akun platformnya.</p>
 <h2>Admin dan super admin</h2>
 <p>Akun pertama yang dibuat saat setup adalah <strong>super admin</strong>. Admin lain tidak bisa menurunkan, menonaktifkan, atau menghapusnya, dan server menolak permintaan itu walau dikirim langsung ke API.</p>
 <p>Di halaman <strong>Pengguna</strong>, admin bisa:</p>
 <ul>
-<li><strong>Jadikan admin</strong> untuk pengguna yang sudah pernah masuk dengan email dan password. Akun tanpa password tidak bisa dijadikan admin, karena admin wajib masuk dengan password.</li>
+<li><strong>Jadikan admin</strong> untuk pengguna yang sudah pernah masuk, termasuk lewat GitHub, GitLab, atau Gitea. Untuk akun tanpa password, siapa pun yang menguasai akun platformnya ikut menguasai konsol, jadi pastikan akun itu memakai 2FA.</li>
 <li><strong>Jadikan pengguna</strong> untuk admin selain super admin. Sesi admin orang itu langsung dicabut.</li>
 </ul>
 <p>Harus selalu tersisa minimal satu admin aktif. Tidak ada yang bisa mengubah akunnya sendiri.</p>
@@ -137,7 +137,7 @@
 <li>Saat membuat sandbox, admin bisa memilih <strong>Tidak pernah tidur</strong>. Sandbox itu memakai jatah sampai dihapus, dan menyala lagi sendiri setelah agent atau host di-restart.</li>
 </ul>
 <p>Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.</p>
-<p>Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di <code>.env</code> server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati.</p>
+<p>Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di <code>.env</code> server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati. Menghapus sandbox juga menghapus cadangannya, biasanya dalam satu menit.</p>
 <p>Buat satu bucket privat dan satu kunci API yang dibatasi ke bucket itu, isi <code>SKY_S3_ENDPOINT</code>, <code>SKY_S3_BUCKET</code>, <code>SKY_S3_ACCESS_KEY</code>, dan <code>SKY_S3_SECRET_KEY</code>, lalu jalankan <code>docker compose up -d</code>. Host butuh agent v0.11.0. Halaman Sandbox menampilkan waktu cadangan terakhir dan sebabnya bila gagal.</p>
 <h2>Memperbarui</h2>
 <p>Halaman <strong>Pembaruan</strong> memberi tahu bila ada versi baru dan cara memasangnya. Cadangkan database sebelum memperbarui.</p>

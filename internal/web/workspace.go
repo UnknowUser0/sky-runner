@@ -627,11 +627,11 @@ func (c *Console) githubSignIn(ctx context.Context, w http.ResponseWriter, r *ht
 		msg = "Akun GitHub ini belum terdaftar. Minta undangan ke admin."
 	case errors.Is(err, store.ErrDisabled):
 		msg = "Akun ini dinonaktifkan admin."
+	case errors.Is(err, store.ErrAdminLogin):
+		msg = "Akun admin ini punya password. Masuk dengan email dan password."
 	case err != nil:
 		c.Log.Error("login github", "err", err)
 		msg = "Terjadi kesalahan di server."
-	case u.Role == "admin": // akun GitHub yang dibobol tidak boleh membuka seluruh control plane
-		msg = "Akun admin masuk dengan email dan password."
 	}
 	if msg != "" {
 		c.linkFail(w, r, msg, "")

@@ -53,7 +53,7 @@ Setiap akun yang dikaitkan dan setiap koneksi menjadi satu [tenant](/dashboard#/
 - **Undangan.** Undang lewat email di halaman [Pengguna](/dashboard#/users). Tautannya berlaku 7 hari.
 - **Pendaftaran terbuka.** Kalau diaktifkan, siapa saja yang punya akun di platform yang dihubungkan (GitHub, GitLab, atau Gitea) bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.
 
-Admin masuk dengan email dan password. Akun admin tidak bisa masuk lewat GitHub, GitLab, atau Gitea.
+Admin yang punya password masuk dengan email dan password itu, bukan lewat GitHub, GitLab, atau Gitea. Admin tanpa password masuk lewat akun platformnya.
 
 ## Admin dan super admin
 
@@ -61,7 +61,7 @@ Akun pertama yang dibuat saat setup adalah **super admin**. Admin lain tidak bis
 
 Di halaman [Pengguna](/dashboard#/users), admin bisa:
 
-- **Jadikan admin** untuk pengguna yang sudah pernah masuk dengan email dan password. Akun tanpa password tidak bisa dijadikan admin, karena admin wajib masuk dengan password.
+- **Jadikan admin** untuk pengguna yang sudah pernah masuk, termasuk lewat GitHub, GitLab, atau Gitea. Untuk akun tanpa password, siapa pun yang menguasai akun platformnya ikut menguasai konsol, jadi pastikan akun itu memakai 2FA.
 - **Jadikan pengguna** untuk admin selain super admin. Sesi admin orang itu langsung dicabut.
 
 Harus selalu tersisa minimal satu admin aktif. Tidak ada yang bisa mengubah akunnya sendiri.
@@ -97,7 +97,7 @@ Dua hal khusus untuk admin:
 
 Upgrade agent menidurkan semua sandbox di host itu setelah job-nya selesai. Isinya tetap ada.
 
-Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di `.env` server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati.
+Disk sandbox hanya ada di satu host, kecuali penyimpanan R2 atau S3 diatur di `.env` server. Setelah itu disknya dicadangkan setiap kali sandbox tidur, dan host lain bisa melanjutkannya bila host-nya mati. Menghapus sandbox juga menghapus cadangannya, biasanya dalam satu menit.
 
 Buat satu bucket privat dan satu kunci API yang dibatasi ke bucket itu, isi `SKY_S3_ENDPOINT`, `SKY_S3_BUCKET`, `SKY_S3_ACCESS_KEY`, dan `SKY_S3_SECRET_KEY`, lalu jalankan `docker compose up -d`. Host butuh agent v0.11.0. Halaman Sandbox menampilkan waktu cadangan terakhir dan sebabnya bila gagal.
 

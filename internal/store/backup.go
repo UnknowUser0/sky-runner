@@ -113,10 +113,12 @@ func (s *Store) RestoreSandbox(ctx context.Context, userID int64, id string) err
 	return err
 }
 
-// BackupsToPurge: sandbox yang sudah tidak ada tetapi cadangannya masih di bucket.
+// BackupsToPurge: sandbox yang dihapus tetapi cadangannya masih di bucket. Termasuk 'stopping', karena host yang
+// mati tidak pernah melapor bahwa disknya sudah dihapus. Cadangan yang tercatat langsung dibuang; sapuan kedua
+// setelah backupBusy mengambil potongan dari unggahan yang masih berjalan saat sandbox dihapus.
 func (s *Store) BackupsToPurge(ctx context.Context) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id FROM sandboxes WHERE backup_used AND status IN ('destroyed', 'failed')
-		AND updated_at < now() - $1::interval ORDER BY updated_at LIMIT 20`, interval(backupBusy))
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM sandboxes WHERE backup_used AND status IN ('stopping', 'destroyed', 'failed')
+		AND (backup_at IS NOT NULL OR updated_at < now() - $1::interval) ORDER BY updated_at LIMIT 20`, interval(backupBusy))
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +126,6 @@ func (s *Store) BackupsToPurge(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) BackupPurged(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE sandboxes SET backup_used = false, backup_at = NULL, backup_chunks = NULL WHERE id = $1`, id)
+	_, err := s.Pool.Exec(ctx, `UPDATE sandboxes SET backup_used = updated_at >= now() - $2::interval, backup_at = NULL, backup_chunks = NULL WHERE id = $1`, id, interval(backupBusy))
 	return err
 }

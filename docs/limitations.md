@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.14.0.
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.14.1.
 
 ## Non-goals v1
 
@@ -62,7 +62,7 @@ Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md) dan [ADR-0008](adr
 
 - **Host dipakai bersama semua tenant.** Isolasi antar-tenant adalah microVM, bukan host terpisah. Host khusus untuk satu tenant (bawa mesin sendiri) belum ada.
 - **GitHub App tunggal.** Semua tenant memakai satu App milik operator, yang diisi di dashboard; private key dan webhook secret hanya di control plane operator. Pengguna tidak bisa menjalankan control plane sendiri dengan App itu; yang ingin mandiri menjalankan control plane sendiri dan mengisi App-nya sendiri (docs/install.md §4).
-- **Dua peran akun.** Admin dan pengguna, tanpa 2FA. Akun admin tidak bisa masuk dengan GitHub.
+- **Dua peran akun.** Admin dan pengguna, tanpa 2FA. Admin yang punya password tidak bisa masuk lewat GitHub, GitLab, atau Gitea; admin tanpa password hanya masuk lewat sana, jadi keamanannya mengikuti akun platform itu.
 - **Log job hanya setelah selesai.** API GitHub tidak memberi isi log selama job berjalan; konsol menampilkan langkah dan statusnya. Log yang sangat panjang dipotong ke 2 MiB terakhir.
 - **Cache konsol untuk satu controller.** Bila tidak ada browser yang tersambung lewat SSE, data di halaman publik bisa terlambat sampai 5 detik. Jumlah job per status dihitung dari seluruh tabel job (sekitar 0,1 detik untuk 500 ribu job, setengah detik saat mencari).
 - **Pengunjung pertama menjadi super admin.** Halaman setup tidak dilindungi kode undangan; buat akun segera setelah deploy (docs/install.md §5).
@@ -74,7 +74,7 @@ Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md) dan [ADR-0008](adr
 ## Sandbox
 
 - **Tanpa R2/S3, disknya hanya ada di satu host.** Host yang rusak atau dicabut menghilangkan isinya, dan sandbox tidak bisa pindah host.
-- **Dengan R2/S3, cadangan hanya dibuat saat sandbox tidur.** Yang belum pernah tidur, termasuk yang tidak pernah tidur, belum punya cadangan; perubahan sejak tidur terakhir hilang bila host-nya mati selagi sandbox menyala. Jeda sandbox untuk mencadangkannya saat itu juga. Satu host mencadangkan satu sandbox pada satu waktu. Isinya tidak dienkripsi oleh sky-runner, hanya oleh penyimpanan dan HTTPS.
+- **Dengan R2/S3, cadangan hanya dibuat saat sandbox tidur.** Yang belum pernah tidur, termasuk yang tidak pernah tidur, belum punya cadangan; perubahan sejak tidur terakhir hilang bila host-nya mati selagi sandbox menyala. Jeda sandbox untuk mencadangkannya saat itu juga. Satu host mencadangkan satu sandbox pada satu waktu. Isinya tidak dienkripsi oleh sky-runner, hanya oleh penyimpanan dan HTTPS. Cadangan dihapus segera setelah sandbox dihapus; potongan yang masih diunggah saat itu disapu sekitar 70 menit kemudian.
 - **Mencadangkan memakai CPU, RAM, dan disk host.** Seluruh isi disk sandbox dibaca setiap kali ia tidur, dan RAM agent bisa naik sampai sekitar 300 MB selama itu. Kecepatan baca disknya belum dibatasi.
 - **Cadangan butuh base image versi asalnya.** Host pengganti mengunduhnya dari sumber image, jadi rilis lama jangan dihapus. Sandbox dengan image yang dipasang manual tidak bisa dicadangkan.
 - **Tidur mematikan VM.** RAM tidak disimpan, jadi program berhenti. Yang dihitung hanya terminal dan SSH: pengunjung port HTTP atau program yang sibuk tidak menunda tidur.

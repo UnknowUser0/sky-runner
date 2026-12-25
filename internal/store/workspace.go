@@ -100,9 +100,8 @@ func lockUser(ctx context.Context, tx pgx.Tx, id int64) (string, error) {
 // SetUserRole menaikkan pengguna menjadi admin ("admin") atau menurunkan admin menjadi pengguna
 // ("user"). by: email admin yang mengubah, untuk notifikasi admin.
 //
-// Yang bisa dinaikkan hanya akun aktif yang sudah pernah masuk dan punya password: admin wajib
-// masuk dengan email dan password (login GitHub ditolak untuk admin), jadi akun yang hanya
-// masuk lewat GitHub akan terkunci bila dijadikan admin.
+// Yang bisa dinaikkan hanya akun aktif yang sudah pernah masuk. Admin yang punya password wajib memakainya;
+// yang tidak punya tetap masuk lewat GitHub, GitLab, atau Gitea.
 func (s *Store) SetUserRole(ctx context.Context, id int64, role, by string) error {
 	if role != "admin" && role != "user" {
 		return fmt.Errorf("%w: role harus admin atau user", ErrInvalidValue)
@@ -113,9 +112,9 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role, by string) erro
 			return err
 		}
 		var name string
-		var disabled, hasPassword, seen bool
-		if err := tx.QueryRow(ctx, `SELECT coalesce(github_login, username), disabled, password_hash IS NOT NULL, last_login_at IS NOT NULL
-			FROM users WHERE id = $1`, id).Scan(&name, &disabled, &hasPassword, &seen); err != nil {
+		var disabled, seen bool
+		if err := tx.QueryRow(ctx, `SELECT coalesce(github_login, username), disabled, last_login_at IS NOT NULL
+			FROM users WHERE id = $1`, id).Scan(&name, &disabled, &seen); err != nil {
 			return err
 		}
 		if role == "admin" {
@@ -124,8 +123,6 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role, by string) erro
 				return fmt.Errorf("%w: aktifkan akun ini dulu sebelum dijadikan admin", ErrConflict)
 			case !seen:
 				return fmt.Errorf("%w: akun ini belum pernah masuk", ErrConflict)
-			case !hasPassword:
-				return fmt.Errorf("%w: akun ini belum punya password, sedangkan admin wajib masuk dengan email dan password", ErrConflict)
 			}
 		} else if err := lastAdminGuard(ctx, tx, id); err != nil {
 			return err

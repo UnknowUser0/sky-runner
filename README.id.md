@@ -14,7 +14,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.14.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.14.0) (pra-produksi).** Job Go dan UI pada [CI proyek ini](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) berjalan di sky-runner sejak 21 Desember 2026. **Uji end-to-end resmi**, termasuk uji isolasi antar-VM ([test/e2e](test/e2e/README.md)), **belum tercatat**, dan image ARM64 belum pernah dijalankan di mesin ARM. Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.14.1](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.14.1) (pra-produksi).** Job Go dan UI pada [CI proyek ini](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) berjalan di sky-runner sejak 21 Desember 2026. **Uji end-to-end resmi**, termasuk uji isolasi antar-VM ([test/e2e](test/e2e/README.md)), **belum tercatat**, dan image ARM64 belum pernah dijalankan di mesin ARM. Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -72,8 +72,8 @@ Skrip itu untuk Debian dan Ubuntu. Di distro lain, atau bila Docker kamu kelola 
 
 ```bash
 mkdir -p ~/sky-runner && cd ~/sky-runner    # docker butuh sudo kecuali user-mu ada di grup docker
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.14.0/docker-compose.yml
-curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.14.0/.env.example && chmod 600 .env
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.14.1/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.14.1/.env.example && chmod 600 .env
 nano .env                                # isi SKY_PUBLIC_URL dan POSTGRES_PASSWORD (mis. openssl rand -hex 24)
 docker compose config -q && docker compose pull && docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz  # ok

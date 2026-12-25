@@ -43,7 +43,7 @@
   </section>
   <section>
     <div class="sec"><h2>{tr('Akun terkait')}</h2></div>
-    <p class="soft">{user ? tr('Kaitkan sampai tiga platform ke satu akun, lalu masuk lewat yang mana saja.') : tr('Repo dari akun yang dikaitkan bisa memakai runner. Admin tetap masuk dengan email dan password.')}</p>
+    <p class="soft">{user ? tr('Kaitkan sampai tiga platform ke satu akun, lalu masuk lewat yang mana saja.') : tr('Repo dari akun yang dikaitkan bisa memakai runner. Admin yang punya password tetap masuk dengan password itu.')}</p>
     {#each shown as p (p)}
       <div class="tr" style="--cols: 24px minmax(0, 1fr) auto">
         <Icon name={p} size={24} />

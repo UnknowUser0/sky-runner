@@ -28,7 +28,7 @@ Use this on other distributions, or when you manage Docker yourself. You only ne
 
 ```bash
 sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-V=0.14.0
+V=0.14.1
 sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
 sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
 sudo chmod 600 .env

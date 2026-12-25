@@ -238,7 +238,26 @@ func TestForgeLogin(t *testing.T) {
 		t.Fatal("kaitan Gitea hilang saat sinkron GitHub")
 	}
 
-	// Admin boleh mengaitkan, tetapi tidak boleh masuk lewat platform.
+	// Akun tanpa password yang dijadikan admin tetap masuk lewat platformnya, juga saat pendaftaran ditutup.
+	role := func(r string) {
+		t.Helper()
+		if code, out, _ := admin.do("PATCH", "/api/v1/users/"+strconv.FormatInt(uid, 10), map[string]any{"role": r}); code != 200 {
+			t.Fatalf("peran %s = %d %v", r, code, out)
+		}
+	}
+	role("admin")
+	admin.do("PUT", "/api/v1/signup", map[string]any{"open": false})
+	if _, out, _ := (&client{t: t, srv: srv}).do("GET", "/api/v1/state", nil); toJSON(out["forge_signin"]) != `["gitea"]` {
+		t.Fatalf("tombol masuk = %v", out["forge_signin"])
+	}
+	jar, back = signIn(t, srv.URL, "gitea", "9", nil)
+	if code, _, _ := (&client{t: t, srv: srv, jar: jar}).do("GET", "/api/v1/overview", nil); code != 200 {
+		t.Fatalf("admin tanpa password = %d, %v", code, back)
+	}
+	role("user")
+	admin.do("PUT", "/api/v1/signup", map[string]any{"open": true})
+
+	// Admin dengan password boleh mengaitkan, tetapi tidak boleh masuk lewat platform.
 	if _, back = signIn(t, srv.URL, "gitlab", "1", admin.jar); back.Fragment != "/settings/account" || back.Query().Get("link_error") != "" {
 		t.Fatalf("admin mengaitkan: %v", back)
 	}
