@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/relay"
 	"github.com/UnknowUser0/sky-runner/internal/store"
@@ -26,7 +27,9 @@ type JITIssuer interface {
 type API struct {
 	Store *store.Store
 	JIT   JITIssuer
-	Log   *slog.Logger
+	// Forges menerbitkan runner untuk tenant Gitea dan GitLab.
+	Forges *forge.Manager
+	Log    *slog.Logger
 	// PollInterval: jeda antar percobaan claim saat long-poll.
 	// ponytail: polling 1 detik per agent -> bila host banyak, ganti dengan LISTEN/NOTIFY.
 	PollInterval time.Duration
@@ -296,24 +299,40 @@ func (a *API) jitconfig(w http.ResponseWriter, r *http.Request) {
 	} else {
 		scope.Repo = t.RepoFullName // akun user tidak punya runner level akun
 	}
-	jit, err := a.JIT.GenerateJITConfig(r.Context(), scope, github.JITRequest{
-		Name: vmID, RunnerGroupID: t.RunnerGroupID, Labels: []string{t.Label},
-	})
+	var (
+		cfg      string
+		runnerID int64
+		remove   func(context.Context) error
+	)
+	if t.Provider == store.ProviderGitHub {
+		var jit *github.JITConfig
+		if jit, err = a.JIT.GenerateJITConfig(r.Context(), scope, github.JITRequest{
+			Name: vmID, RunnerGroupID: t.RunnerGroupID, Labels: []string{t.Label},
+		}); err == nil {
+			cfg, runnerID = jit.EncodedJITConfig, jit.Runner.ID
+		}
+		remove = func(ctx context.Context) error { return a.JIT.DeleteRunner(ctx, scope, runnerID) }
+	} else {
+		cfg, runnerID, err = a.Forges.Issue(r.Context(), t, vmID)
+		remove = func(ctx context.Context) error {
+			return a.Forges.DeleteRunner(ctx, t.InstallationID, t.RepoFullName, runnerID)
+		}
+	}
 	if err != nil {
-		a.Log.Error("generate-jitconfig gagal", "vm", vmID, "installation", t.InstallationID, "err", err)
-		http.Error(w, "GitHub menolak permintaan runner", http.StatusBadGateway)
+		a.Log.Error("config runner gagal dibuat", "vm", vmID, "provider", t.Provider, "installation", t.InstallationID, "err", err)
+		http.Error(w, t.Provider+" menolak permintaan runner", http.StatusBadGateway)
 		return
 	}
-	if err := a.Store.SetRunnerID(r.Context(), vmID, jit.Runner.ID); err != nil {
+	if err := a.Store.SetRunnerID(r.Context(), vmID, runnerID); err != nil {
 		// Balapan dua permintaan untuk VM yang sama: runner kedua tidak tercatat di DB,
 		// jadi reconciler tidak akan menemukannya. Hapus sekarang supaya tidak yatim.
 		a.Log.Error("runner ganda untuk VM", "vm", vmID, "err", err)
-		if derr := a.JIT.DeleteRunner(context.WithoutCancel(r.Context()), scope, jit.Runner.ID); derr != nil {
-			a.Log.Error("gagal menghapus runner ganda", "vm", vmID, "runner_id", jit.Runner.ID, "err", derr)
+		if derr := remove(context.WithoutCancel(r.Context())); derr != nil {
+			a.Log.Error("gagal menghapus runner ganda", "vm", vmID, "runner_id", runnerID, "err", derr)
 		}
 		a.storeError(w, "jitconfig", err)
 		return
 	}
-	a.Log.Info("JIT config diterbitkan", "vm", vmID, "runner_id", jit.Runner.ID) // tanpa isi config
-	writeJSON(w, http.StatusOK, map[string]string{"encoded_jit_config": jit.EncodedJITConfig})
+	a.Log.Info("JIT config diterbitkan", "vm", vmID, "provider", t.Provider, "runner_id", runnerID) // tanpa isi config
+	writeJSON(w, http.StatusOK, map[string]string{"encoded_jit_config": cfg})
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/UnknowUser0/sky-runner/internal/cache"
 	"github.com/UnknowUser0/sky-runner/internal/config"
 	"github.com/UnknowUser0/sky-runner/internal/db"
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/httpx"
@@ -213,11 +214,13 @@ func serve() error {
 	// GitHub mengirim dari sedikit IP; batas longgar, tujuannya meredam banjir request palsu.
 	hook := &webhook.Handler{SecretFunc: ghc.WebhookSecret, Labels: lh, Store: st, Log: log}
 	mux.Handle("POST /webhook", httpx.NewLimiter(1200, time.Minute).Wrap(hook))
+	forges := &forge.Manager{Store: st, Box: box, Labels: lh, Log: log}
+	mux.Handle("POST /webhook/{id}", httpx.NewLimiter(1200, time.Minute).Wrap(forges))
 	arts := &agentapi.Artifacts{AgentBinary: cfg.AgentBinary}
 	base := baseImage(cfg.BaseImageVersion, cfg.BaseImageURL, version, skyrunner.ImageVersion)
 	log.Info("base image untuk agent", "version", base.Version, "url", base.URL)
 	hub := relay.NewHub(log)
-	(&agentapi.API{Relay: hub, Store: st, JIT: gh, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
+	(&agentapi.API{Relay: hub, Store: st, JIT: gh, Forges: forges, Log: log, Artifacts: arts, Base: base}).Register(mux, httpx.NewLimiter(10, time.Minute).Wrap)
 	// Skrip pemasang host agent (publik, tanpa secret) untuk perintah sekali jalan dari konsol.
 	mux.Handle("GET /install/{name}", &agentapi.Installer{Files: skyrunner.InstallFiles, Names: skyrunner.InstallNames})
 	// Cek pembaruan: hanya membaca rilis terbaru di GitHub, tidak memasang apa pun.
@@ -238,12 +241,12 @@ func serve() error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", &web.Metrics{R: st, Version: version, Log: log, Update: updates})
 	// API JSON + UI web. Akun super admin dibuat lewat halaman setup saat database masih kosong.
-	(&web.Console{Relay: hub, A: st, GH: ghc, Cache: ca, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
+	(&web.Console{Relay: hub, A: st, GH: ghc, Forges: forges, Cache: ca, Version: version, AgentVersion: skyrunner.AgentVersion, Log: log, Labels: lh, GitHubWebURL: githubWebURL(cfg.GitHubAPIURL),
 		OAuth: &github.OAuth{WebURL: githubWebURL(cfg.GitHubAPIURL), APIURL: cfg.GitHubAPIURL, APIVersion: cfg.GitHubAPIVersion},
 		Limit: httpx.NewLimiter(10, time.Minute).Wrap, Updates: updates, PublicURL: cfg.PublicURL,
 		Mail: mailer.Config{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword.Reveal(), From: cfg.SMTPFrom}}).Register(mux)
 
-	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Log: log,
+	rec := &reconcile.Reconciler{Store: st, GitHub: gh, Forges: forges, Log: log,
 		HeartbeatTimeout: 90 * time.Second, BootTimeout: 5 * time.Minute, IdleTimeout: 10 * time.Minute}
 	go rec.Run(ctx, 30*time.Second)
 

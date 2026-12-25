@@ -73,6 +73,26 @@
 <p>This page is for admins.</p>
 <h2>Connect GitHub</h2>
 <p>Without a GitHub App, sky-runner receives no jobs. Open <strong>GitHub App</strong> and follow the steps. The server address must be https and reachable from the internet.</p>
+<h2>Connect Gitea or GitLab</h2>
+<p>Open <strong>Gitea and GitLab</strong>. One connection covers one organization, group, or user.</p>
+<ol>
+<li>Create an access token. On Gitea it needs repository (read and write), organization (read), and user (read), and its owner must be an admin of the repositories. On GitLab it needs the <code>api</code> scope, and its owner must be Maintainer or Owner of the projects.</li>
+<li>Fill in the server address, the owner, and the token, then select <strong>Connect</strong>.</li>
+<li>Add the webhook on Gitea or GitLab with the address and secret shown. Select only <strong>Workflow Job</strong> on Gitea, or <strong>Job events</strong> on GitLab.</li>
+</ol>
+<p>If sky-runner has a private IP address, Gitea blocks the webhook until you add that address to <code>ALLOWED_HOST_LIST</code> in the <code>[webhook]</code> section of <code>app.ini</code>.</p>
+<p>Both this server and the VMs must be able to reach the Gitea or GitLab address. Update the base image on your hosts to image-v0.9.0 or newer first.</p>
+<p>On Gitea, write the label in <code>runs-on</code>:</p>
+<pre><code class="language-yaml">jobs:
+  build:
+    runs-on: sky-runner-small
+</code></pre>
+<p>On GitLab, write it in <code>tags</code>:</p>
+<pre><code class="language-yaml">build:
+  tags: [sky-runner-small]
+  script: make
+</code></pre>
+<p>Each connection appears as a <strong>tenant</strong> with the same limits as the others. Only admins can see it, and job logs open on Gitea or GitLab.</p>
 <h2>Who can use it</h2>
 <ul>
 <li><strong>Invitations.</strong> Invite people by email on the <strong>Users</strong> page. The link is valid for 7 days.</li>

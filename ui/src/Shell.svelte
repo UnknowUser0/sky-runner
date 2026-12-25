@@ -62,6 +62,7 @@
     ] },
     { label: tr('Pengaturan'), icon: 'gear', items: [
       { key: 'settings/github', label: 'GitHub App', flag: !st.github_configured },
+      { key: 'settings/forges', label: tr('Gitea dan GitLab') },
       { key: 'settings/updates', label: tr('Pembaruan'), flag: !!st.update?.available },
       { key: 'settings/account', label: tr('Akun') },
     ] },

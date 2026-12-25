@@ -95,6 +95,11 @@ func (c *Console) jobLog(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, err)
 		return
 	}
+	if j.Provider != store.ProviderGitHub {
+		// shortcut: log Gitea dan GitLab dibuka di platformnya, ambil lewat API bila pengguna konsol sudah bisa dikaitkan ke sana
+		jsonErr(w, http.StatusNotFound, "tidak ditemukan")
+		return
+	}
 	ok, err := c.mayReadLog(ctx, u.ID, j)
 	if err != nil {
 		c.logFail(w, j.ID, err)

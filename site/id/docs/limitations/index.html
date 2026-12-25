@@ -74,7 +74,7 @@
 <h2>Tidak didukung</h2>
 <ul>
 <li><strong>Runner macOS dan Windows.</strong> Firecracker hanya menjalankan guest Linux.</li>
-<li><strong>CI selain GitHub Actions</strong>, seperti GitLab, Gitea, dan Forgejo.</li>
+<li><strong>CI selain GitHub Actions, Gitea Actions, dan GitLab CI</strong>, seperti Forgejo dan Jenkins.</li>
 <li><strong>Job GPU</strong> dan PCI passthrough.</li>
 <li><strong>Host di dalam container sistem</strong>, seperti LXC, Proxmox CT, OpenVZ, atau Docker.</li>
 <li><strong>WSL2 untuk produksi.</strong> Host berhenti saat Windows tidur atau restart.</li>
@@ -120,6 +120,14 @@
 <td>Mati</td>
 </tr>
 </tbody></table></div>
+<h2>Gitea dan GitLab</h2>
+<ul>
+<li><strong>GitLab belum diuji dengan server sungguhan.</strong> Gitea sudah diuji dengan versi 1.26.2, tetapi belum di dalam VM.</li>
+<li><strong>Host butuh image-v0.9.0.</strong> Base image yang lebih lama tidak bisa menjalankan job ini.</li>
+<li><strong>Hanya admin yang melihat tenant ini</strong>, dan log job dibuka di Gitea atau GitLab.</li>
+<li><strong>Webhook dipasang manual.</strong> GitLab Free tidak punya webhook grup, jadi pasang di tiap project.</li>
+<li><strong>Job fork yang ditolak di Gitea bisa berjalan beberapa detik</strong> bila diambil VM dengan label yang sama. Server lalu menghentikan VM itu.</li>
+</ul>
 <h2>Perilaku GitHub yang perlu diketahui</h2>
 <ul>
 <li><strong>VM tidak terikat ke satu job.</strong> VM yang dibuat untuk job A bisa mengambil job B bila labelnya sama dan tenant-nya sama.</li>

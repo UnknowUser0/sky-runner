@@ -173,27 +173,37 @@ func stage2() {
 		fatal("ambil JIT config: %v", err)
 	}
 	logf("JIT config diterima, menjalankan runner")
-	if c, err := withWorkDir(cfg, workDir); err == nil {
-		cfg = c
+	args := []string{runnerDir + "/run.sh", "--jitconfig"}
+	dir := runnerDir
+	extra := []string{"ACTIONS_RUNNER_HOOK_JOB_STARTED=" + jobHook, "SKY_ALLOW_FORK=" + map[bool]string{true: "1", false: "0"}[allowFork]}
+	if isForge(cfg) {
+		var files map[string]any
+		if args, extra, files, err = forgeRunner(cfg); err == nil {
+			err = writeForgeFiles(files)
+		}
+		if err != nil {
+			fatal("siapkan runner: %v", err)
+		}
+		dir = "/home/runner"
+	} else if c, err := withWorkDir(cfg, workDir); err == nil {
+		args = append(args, c)
 	} else {
+		args = append(args, cfg)
 		logf("folder kerja tidak bisa diatur, memakai bawaan runner: %v", err) // jangan cetak cfg: berisi kredensial
 	}
 
 	env := []string{
 		"HOME=/home/runner", "USER=runner", "LANG=C.UTF-8",
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"ACTIONS_RUNNER_HOOK_JOB_STARTED=" + jobHook,
-		"SKY_ALLOW_FORK=" + map[bool]string{true: "1", false: "0"}[allowFork],
 	}
-	cmd := exec.Command(runnerDir+"/run.sh", "--jitconfig", cfg)
-	cmd.Dir = runnerDir
-	cmd.Env = env
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(env, extra...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
 		Uid: runnerUID, Gid: runnerGID, Groups: []uint32{uint32(dockerGID())},
 	}}
 	done, err := r.start(cmd)
-	cfg = ""
 	if err != nil {
 		fatal("start runner: %v", err)
 	}

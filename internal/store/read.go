@@ -98,7 +98,9 @@ type JobRow struct {
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
 	Private        bool   `json:"private"`    // repo privat saat job terakhir dilaporkan GitHub
-	URL            string `json:"url" db:"-"` // log job di GitHub, diisi lapisan web
+	Provider       string `json:"provider"`   // github, gitea, atau gitlab
+	HTMLURL        string `json:"-"`          // alamat job di platform selain GitHub
+	URL            string `json:"url" db:"-"` // log job di platformnya, diisi lapisan web
 }
 
 // RecentJobs: job terbaru, opsional difilter per tenant (installation 0 = semua).
@@ -112,7 +114,7 @@ func (s *Store) jobs(ctx context.Context, where string, limit, offset int, args 
 		SELECT j.id, j.repo_full_name, j.label, j.status, coalesce(j.conclusion, ''), coalesce(j.reject_reason, ''),
 		       coalesce(v.id, j.runner_name, ''), coalesce(h.name, ''), j.queued_at, j.started_at, j.completed_at,
 		       j.installation_id, t.account_login, j.run_id, j.workflow_name, j.job_name,
-		       coalesce(r.vcpu, 0), coalesce(r.memory_mib, 0), coalesce(r.disk_gib, 0), coalesce(r.timeout_minutes, 0), j.repo_private
+		       coalesce(r.vcpu, 0), coalesce(r.memory_mib, 0), coalesce(r.disk_gib, 0), coalesce(r.timeout_minutes, 0), j.repo_private, t.provider, j.html_url
 		FROM (SELECT * FROM jobs j WHERE `+where+` ORDER BY j.queued_at DESC, j.id DESC LIMIT `+strconv.Itoa(limit)+` OFFSET `+strconv.Itoa(offset)+`) j
 		JOIN tenants t ON t.installation_id = j.installation_id
 		LEFT JOIN vm_requests r ON r.job_id = j.id
@@ -250,6 +252,7 @@ type TenantRow struct {
 	MaxMinutes     int      `json:"max_minutes"`
 	MaxTimeout     int      `json:"max_timeout"`
 	Unlimited      bool     `json:"unlimited"` // dimiliki akun admin: tanpa limit
+	Provider       string   `json:"provider"`  // github, gitea, atau gitlab
 }
 
 const tenantSelect = `
@@ -261,7 +264,7 @@ const tenantSelect = `
 	     WHERE v.installation_id = t.installation_id AND v.started_at IS NOT NULL
 	     AND coalesce(v.stopped_at, 'infinity') >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
 	  t.runner_group_id, t.repo_mode, (SELECT count(*) FROM tenant_repos r WHERE r.installation_id = t.installation_id)::int, t.limits,
-	  EXISTS (SELECT 1 FROM user_installations ui JOIN users u ON u.id = ui.user_id WHERE ui.installation_id = t.installation_id AND u.role = 'admin')
+	  EXISTS (SELECT 1 FROM user_installations ui JOIN users u ON u.id = ui.user_id WHERE ui.installation_id = t.installation_id AND u.role = 'admin'), t.provider
 	FROM `
 
 func (s *Store) scanTenants(ctx context.Context, from string, args ...any) ([]TenantRow, error) {
@@ -279,7 +282,7 @@ func (s *Store) scanTenants(ctx context.Context, from string, args ...any) ([]Te
 		var t TenantRow
 		var raw []byte
 		if err := rows.Scan(&t.InstallationID, &t.Login, &t.Type, &t.Suspended, &t.AllowForkJobs, &t.ActiveVMs, &t.JobsToday,
-			&t.MinutesToday, &t.RunnerGroupID, &t.RepoMode, &t.RepoCount, &raw, &t.Unlimited); err != nil {
+			&t.MinutesToday, &t.RunnerGroupID, &t.RepoMode, &t.RepoCount, &raw, &t.Unlimited, &t.Provider); err != nil {
 			return nil, err
 		}
 		t.Overrides = parseOverride(raw)

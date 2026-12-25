@@ -6,6 +6,36 @@ Halaman ini untuk admin.
 
 Tanpa GitHub App, sky-runner tidak menerima job. Buka [GitHub App](/dashboard#/settings/github) dan ikuti langkahnya. Alamat server harus https dan bisa dijangkau dari internet.
 
+## Hubungkan Gitea atau GitLab
+
+Buka [Gitea dan GitLab](/dashboard#/settings/forges). Satu koneksi untuk satu organisasi, grup, atau pengguna.
+
+1. Buat access token. Di Gitea izinnya repository (read and write), organization (read), dan user (read), dan pemiliknya harus admin di repo yang dipakai. Di GitLab scope-nya `api`, dan pemiliknya harus Maintainer atau Owner di project yang dipakai.
+2. Isi alamat server, pemilik, dan token, lalu pilih **Hubungkan**.
+3. Pasang webhook di Gitea atau GitLab dengan alamat dan secret yang ditampilkan. Centang hanya **Workflow Job** di Gitea, atau **Job events** di GitLab.
+
+Kalau sky-runner memakai alamat IP privat, Gitea memblokir webhook sampai alamat itu ditambahkan ke `ALLOWED_HOST_LIST` di bagian `[webhook]` pada `app.ini`.
+
+Alamat Gitea atau GitLab harus bisa dijangkau dari server ini dan dari dalam VM. Perbarui dulu base image di host ke image-v0.9.0 atau lebih baru.
+
+Di Gitea, tulis labelnya di `runs-on`:
+
+```yaml
+jobs:
+  build:
+    runs-on: sky-runner-small
+```
+
+Di GitLab, tulis di `tags`:
+
+```yaml
+build:
+  tags: [sky-runner-small]
+  script: make
+```
+
+Setiap koneksi menjadi satu [tenant](/dashboard#/tenants) dengan limit yang sama seperti tenant lain. Hanya admin yang melihatnya, dan log job dibuka di Gitea atau GitLab.
+
 ## Siapa yang boleh memakai
 
 - **Undangan.** Undang lewat email di halaman [Pengguna](/dashboard#/users). Tautannya berlaku 7 hari.

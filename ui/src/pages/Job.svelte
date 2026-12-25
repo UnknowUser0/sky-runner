@@ -8,6 +8,7 @@
   import Journey from '../lib/Journey.svelte'
   import NotFound from '../lib/NotFound.svelte'
   import Status from '../lib/Status.svelte'
+  import { platformName } from '../lib/platform.js'
   import { tr, trs } from '../lib/i18n.js'
 
   let { id, admin = false } = $props()
@@ -24,6 +25,7 @@
   })
   const j = $derived(d?.job)
   const v = $derived(d?.vms.at(-1))
+  const github = $derived(platformName(j?.provider) === 'GitHub')
   const [kind, label] = $derived(j ? jobState(j) : ['off', ''])
   const open = $derived(j && ['queued', 'running'].includes(j.status))
 
@@ -54,7 +56,7 @@
 {:else}
   <div class="body">
     <Head title={j?.repo ?? tr('Job #{id}', { id })} {sub} back={['#/jobs', tr('Semua job')]}>
-      {#if j && j.status !== 'rejected'}<a class="btn" href={j.url} target="_blank" rel="noreferrer noopener"><Icon name="github" />{tr('Buka di GitHub')}</a>{#if !admin || !j.private}<a class="btn main" href={'#/logs/' + j.id}>{tr('Lihat log')}</a>{/if}{/if}
+      {#if j && j.status !== 'rejected'}{#if j.url}<a class="btn" href={j.url} target="_blank" rel="noreferrer noopener">{#if github}<Icon name="github" />{/if}{tr('Buka di {platform}', { platform: platformName(j.provider) })}</a>{/if}{#if github && (!admin || !j.private)}<a class="btn main" href={'#/logs/' + j.id}>{tr('Lihat log')}</a>{/if}{/if}
     </Head>
     {#if err}<p class="error" role="alert">{err.message}</p>{/if}
     {#if j}
@@ -63,7 +65,7 @@
       {:else if vmFail}
         <div class="note bad"><p><b>{tr('VM berhenti lebih awal.')}</b> {cap(trs(vmFail))}.</p></div>
       {:else if kind === 'bad'}
-        <div class="note bad"><p><b>{tr('Job ini gagal.')}</b> {tr('Runner bekerja normal, tetapi salah satu langkah workflow berakhir dengan error.')} {admin && j.private ? tr('Isi log repo privat hanya bisa dibuka pemiliknya.') : tr('Baca log untuk melihat langkah mana.')}</p></div>
+        <div class="note bad"><p><b>{tr('Job ini gagal.')}</b> {tr('Runner bekerja normal, tetapi salah satu langkah workflow berakhir dengan error.')} {!github ? tr('Log bisa dibaca di {platform}.', { platform: platformName(j.provider) }) : admin && j.private ? tr('Isi log repo privat hanya bisa dibuka pemiliknya.') : tr('Baca log untuk melihat langkah mana.')}</p></div>
       {/if}
       <section><div class="sec"><h2>{tr('Perjalanan job')}</h2></div><Journey {steps} /></section>
       <div class="cols">

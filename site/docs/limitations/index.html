@@ -74,7 +74,7 @@
 <h2>Not supported</h2>
 <ul>
 <li><strong>macOS and Windows runners.</strong> Firecracker only runs Linux guests.</li>
-<li><strong>CI systems other than GitHub Actions</strong>, such as GitLab, Gitea, and Forgejo.</li>
+<li><strong>CI systems other than GitHub Actions, Gitea Actions, and GitLab CI</strong>, such as Forgejo and Jenkins.</li>
 <li><strong>GPU jobs</strong> and PCI passthrough.</li>
 <li><strong>Hosts inside a system container</strong>, such as LXC, Proxmox CT, OpenVZ, or Docker.</li>
 <li><strong>WSL2 for production.</strong> The host stops when Windows sleeps or restarts.</li>
@@ -120,6 +120,14 @@
 <td>Off</td>
 </tr>
 </tbody></table></div>
+<h2>Gitea and GitLab</h2>
+<ul>
+<li><strong>GitLab hasn&#39;t been tested against a real server yet.</strong> Gitea has been tested with version 1.26.2, but not yet inside a VM.</li>
+<li><strong>Hosts need image-v0.9.0.</strong> Older base images can&#39;t run these jobs.</li>
+<li><strong>Only admins see these tenants</strong>, and job logs open on Gitea or GitLab.</li>
+<li><strong>You add webhooks by hand.</strong> GitLab Free has no group webhooks, so add one to each project.</li>
+<li><strong>A rejected fork job on Gitea can run for a few seconds</strong> if a VM with the same label picks it up. The server then stops that VM.</li>
+</ul>
 <h2>GitHub behavior to know about</h2>
 <ul>
 <li><strong>A VM isn&#39;t tied to one job.</strong> A VM created for job A can pick up job B if both have the same label and belong to the same tenant.</li>
