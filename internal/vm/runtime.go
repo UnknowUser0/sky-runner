@@ -130,6 +130,13 @@ func (f *Firecracker) Prepare(ctx context.Context) error {
 			return err
 		}
 	}
+	// Base image untuk sandbox yang pernah dipulihkan di sini (agent.ImageVersions).
+	old, _ := filepath.Glob(filepath.Join(f.cfg.StateDir, "images", "*@*"))
+	for _, dir := range old {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
 	f.cleanupOrphans()
 
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644); err != nil {
@@ -212,6 +219,62 @@ func (f *Firecracker) keepsDisk(id string) bool {
 		_, err := os.Stat(filepath.Join(f.vmDir(dir, id), "root", scratchName))
 		return err == nil
 	})
+}
+
+// imageVersionFile, di vmDir (di luar chroot): versi base image yang dipakai sandbox ini.
+const imageVersionFile = "image-version"
+
+// Disk mencari disk sandbox yang tidur di semua disk yang terpasang.
+func (f *Firecracker) Disk(id string) (path, imageVersion string, err error) {
+	if !ValidID(id) {
+		return "", "", fmt.Errorf("id VM tidak valid: %q", id)
+	}
+	for _, dir := range f.stateDirs() {
+		path = filepath.Join(f.vmDir(dir, id), "root", scratchName)
+		if !exists(path) {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(f.vmDir(dir, id), imageVersionFile)); err == nil {
+			return path, string(b), nil
+		}
+		// Dibuat agent sebelum v0.11.0: versinya hanya diketahui selama image-nya masih yang terpasang.
+		link := filepath.Join(f.pins(id), "rootfs.ext4")
+		if !exists(link) {
+			link = filepath.Join(f.vmDir(dir, id), "root", "rootfs.ext4")
+		}
+		for _, img := range images.All {
+			if v := f.versionOf(filepath.Join(f.cfg.StateDir, "images", img), link); v != "" {
+				return path, v, nil
+			}
+		}
+		return "", "", errors.New("versi base image sandbox ini tidak diketahui, jadi tidak bisa dicadangkan")
+	}
+	return "", "", errors.New("disk sandbox tidak ditemukan")
+}
+
+// versionOf: versi base image di imageDir bila link adalah rootfs-nya, "" bila bukan atau dipasang manual.
+func (f *Firecracker) versionOf(imageDir, link string) string {
+	a, err1 := os.Stat(filepath.Join(imageDir, "rootfs.ext4"))
+	b, err2 := os.Stat(link)
+	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
+		return ""
+	}
+	return agent.InstalledBaseImage(imageDir)
+}
+
+// Restore: chroot baru dengan base image dari imageDir. Disknya ditulis pemanggil, lalu dipakai Start dengan Resume.
+func (f *Firecracker) Restore(s agent.Spec, imageDir string) (string, error) {
+	if !ValidID(s.ID) {
+		return "", fmt.Errorf("id VM tidak valid: %q", s.ID)
+	}
+	dir := StateDirOn(f.cfg.StateDir, s.Disk)
+	if !slices.Contains(f.stateDirs(), dir) {
+		return "", fmt.Errorf("disk %s tidak terpasang", s.Disk)
+	}
+	if err := f.linkImage(s, dir, imageDir); err != nil {
+		return "", err
+	}
+	return filepath.Join(f.vmDir(dir, s.ID), "root", scratchName), nil
 }
 
 // Asleep membaca disk setiap kali, jadi disk yang baru dipasang lagi langsung terlihat.
@@ -429,27 +492,12 @@ func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
 	if s.Resume {
 		return f.wakeDisk(s.ID, slot)
 	}
-	root := f.root(s.ID)
-	if err := os.MkdirAll(root, 0o750); err != nil {
-		return err
-	}
-	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM. Hard link tidak bisa
-	// menyeberang filesystem, jadi untuk chroot di disk lain dibuat di pins lalu di-bind mount.
-	links := root
-	if s.Disk != "" {
-		links = f.pins(s.ID)
-		if err := os.MkdirAll(links, 0o750); err != nil {
-			return err
-		}
-	}
 	if images.Arch(s.Image) == "" { // dari controller; dipakai sebagai path
 		return fmt.Errorf("image tidak dikenal: %q", s.Image)
 	}
-	for _, name := range []string{"vmlinux", "rootfs.ext4", guestDisk} {
-		err := os.Link(filepath.Join(f.cfg.StateDir, "images", s.Image, name), filepath.Join(links, name))
-		if err != nil && !(name == guestDisk && errors.Is(err, os.ErrNotExist)) {
-			return fmt.Errorf("hard link %s: %w", name, err)
-		}
+	root := f.root(s.ID)
+	if err := f.linkImage(s, f.dirOf(s.ID), filepath.Join(f.cfg.StateDir, "images", s.Image)); err != nil {
+		return err
 	}
 	if err := f.mountPins(s.ID, root); err != nil {
 		return err
@@ -471,6 +519,33 @@ func (f *Firecracker) setupDisks(s agent.Spec, slot Slot) error {
 		return err
 	}
 	return os.Chown(root, slot.UID, slot.GID)
+}
+
+// linkImage membuat chroot VM s di dir dan menautkan base image dari imageDir ke sana.
+func (f *Firecracker) linkImage(s agent.Spec, dir, imageDir string) error {
+	root := filepath.Join(f.vmDir(dir, s.ID), "root")
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return err
+	}
+	// Hard link base image (berbagi inode, mode 0444): tanpa salinan GB per VM. Hard link tidak bisa
+	// menyeberang filesystem, jadi untuk chroot di disk lain dibuat di pins lalu di-bind mount.
+	links := root
+	if s.Disk != "" {
+		links = f.pins(s.ID)
+		if err := os.MkdirAll(links, 0o750); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"vmlinux", "rootfs.ext4", guestDisk} {
+		err := os.Link(filepath.Join(imageDir, name), filepath.Join(links, name))
+		if err != nil && !(name == guestDisk && errors.Is(err, os.ErrNotExist)) {
+			return fmt.Errorf("hard link %s: %w", name, err)
+		}
+	}
+	if v := f.versionOf(imageDir, filepath.Join(links, "rootfs.ext4")); v != "" && s.Sandbox {
+		return os.WriteFile(filepath.Join(f.vmDir(dir, s.ID), imageVersionFile), []byte(v), 0o644)
+	}
+	return nil
 }
 
 func (f *Firecracker) startJailer(s agent.Spec, slot Slot) error {

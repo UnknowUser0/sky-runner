@@ -39,6 +39,8 @@ type API struct {
 	Base BaseImage
 	// Relay menyambungkan sesi sandbox; nil = sandbox mati.
 	Relay *relay.Hub
+	// Backups: cadangan sandbox di penyimpanan S3; nil = mati.
+	Backups *Backups
 }
 
 type ctxKey struct{}
@@ -63,6 +65,12 @@ func (a *API) Register(mux *http.ServeMux, wrapRegister func(http.Handler) http.
 		mux.Handle("GET /agent/v1/sessions/{id}", a.auth(func(w http.ResponseWriter, r *http.Request) {
 			a.Relay.Session(w, r, hostID(r), r.PathValue("id"))
 		}))
+	}
+	if a.Backups != nil {
+		mux.Handle("POST /agent/v1/vms/{id}/backup", a.auth(a.backupSave))
+		mux.Handle("POST /agent/v1/vms/{id}/backup/chunk", a.auth(a.backupChunk))
+		mux.Handle("POST /agent/v1/vms/{id}/restore", a.auth(a.restoreInfo))
+		mux.Handle("POST /agent/v1/vms/{id}/restore/chunk", a.auth(a.restoreChunk))
 	}
 	if a.Artifacts != nil {
 		// Dibungkus limiter yang sama dengan register: join token bisa ditebak-tebak.
@@ -90,8 +98,10 @@ func (a *API) auth(next http.HandlerFunc) http.Handler {
 	})
 }
 
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+func decode(w http.ResponseWriter, r *http.Request, v any) bool { return decodeMax(w, r, v, 64<<10) }
+
+func decodeMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		http.Error(w, "json tidak valid: "+err.Error(), http.StatusBadRequest)
@@ -199,11 +209,19 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if destroy == nil {
 		destroy = []string{}
 	}
+	var backup []string
+	if a.Backups != nil && len(req.Asleep) > 0 {
+		if backup, err = a.Store.SandboxesToBackup(r.Context(), hostID(r)); err != nil {
+			a.storeError(w, "heartbeat", err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Destroy []string `json:"destroy"`
 		Sleep   []string `json:"sleep,omitempty"`
 		Upgrade bool     `json:"upgrade,omitempty"`
-	}{destroy, sleep, upgrade})
+		Backup  []string `json:"backup,omitempty"`
+	}{destroy, sleep, upgrade, backup})
 }
 
 // upgradeResult: agent selesai mencoba upgrade tanpa berganti versi (gagal, atau sudah terbaru).

@@ -73,6 +73,11 @@ func (f *fakeCtrl) JITConfig(_ context.Context, id string) (string, error) {
 	f.jitCalls++
 	return "jit-" + id, nil
 }
+func (f *fakeCtrl) UploadURL(context.Context, string, string) (string, error)   { return "", nil }
+func (f *fakeCtrl) DownloadURL(context.Context, string, string) (string, error) { return "", nil }
+func (f *fakeCtrl) SaveBackup(context.Context, string, Backup) error            { return nil }
+func (f *fakeCtrl) BackupFailed(context.Context, string, string) error          { return nil }
+func (f *fakeCtrl) RestoreInfo(context.Context, string) (Backup, error)         { return Backup{}, nil }
 func (f *fakeCtrl) statuses(id string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -122,6 +127,8 @@ func (r *fakeRT) Sleep(id string) error {
 	}
 	return nil
 }
+func (r *fakeRT) Disk(string) (string, string, error)  { return "", "", errors.New("tidak ada") }
+func (r *fakeRT) Restore(Spec, string) (string, error) { return "", errors.New("tidak ada") }
 func (r *fakeRT) Asleep() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

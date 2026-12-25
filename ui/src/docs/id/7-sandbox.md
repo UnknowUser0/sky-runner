@@ -16,12 +16,25 @@ Pilih Ubuntu 26.04 atau Debian 13 saat membuatnya. OS-nya tidak bisa diganti set
 
 Sandbox tidur sendiri setelah tidak ada terminal atau SSH yang tersambung selama waktu yang Anda pilih saat membuatnya. Program yang berjalan di dalamnya tidak dihitung, jadi biarkan terminalnya terbuka selama masih ada yang harus selesai.
 
+- **Jeda** menidurkannya saat itu juga. Sandbox yang dijeda tidak bangun sendiri, juga yang tidak pernah tidur. Admin bisa menjeda sandbox siapa pun; pemiliknya tetap bisa membangunkannya.
 - **Saat tidur, VM-nya dimatikan.** Berkas, paket, serta image dan container Docker tetap ada. Program yang sedang berjalan berhenti, dan isi `/tmp` hilang.
 - **Membukanya lagi membangunkannya**, lewat halaman sandbox atau SSH. Biasanya beberapa detik. Bila host-nya penuh, ia menunggu sampai ada tempat.
 - Port yang dibagikan mati saat tidur. Bagikan lagi setelah bangun; alamatnya berganti.
 - Container Docker menyala lagi sendiri hanya bila dibuat dengan `--restart always`.
 
-**Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen**, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya. Disknya berada di satu host tanpa cadangan, jadi tetap simpan pekerjaan penting di luar, misalnya dengan `git push`.
+**Sandbox yang tidur 7 hari tanpa dibuka dihapus permanen**, dengan pemberitahuan sehari sebelumnya. Admin bisa mengubah angkanya.
+
+## Cadangan
+
+Bila admin mengaktifkannya, isi sandbox dicadangkan setiap kali ia tidur, dan halaman sandbox menampilkan kapan terakhir kali. **Jeda** adalah cara mencadangkannya saat itu juga.
+
+Bila host-nya mati:
+
+- **Tidak ada perubahan sejak cadangan terakhir:** buka saja sandbox-nya. Ia dilanjutkan di host lain, biasanya dalam beberapa menit.
+- **Ada perubahan setelahnya:** tunggu host kembali, atau pilih **Pulihkan cadangan**. Perubahan setelah cadangan itu hilang.
+- **Belum pernah dicadangkan:** tunggu host kembali.
+
+Tetap simpan pekerjaan penting di luar, misalnya dengan `git push`.
 
 ## Terminal
 

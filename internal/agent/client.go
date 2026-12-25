@@ -33,9 +33,10 @@ type Job struct {
 	DiskGiB        int    `json:"disk_gib"`
 	TimeoutMinutes int    `json:"timeout_minutes"`
 	AllowForkJobs  bool   `json:"allow_fork_jobs"`
-	Resume         bool   `json:"resume"` // sandbox yang bangun dari tidur: pakai disk yang sudah ada
-	Image          string `json:"image"`  // kosong dari controller lama: images.Default
-	Disk           string `json:"disk"`   // kosong = disk utama
+	Resume         bool   `json:"resume"`  // sandbox yang bangun dari tidur: pakai disk yang sudah ada
+	Image          string `json:"image"`   // kosong dari controller lama: images.Default
+	Disk           string `json:"disk"`    // kosong = disk utama
+	Restore        bool   `json:"restore"` // disknya belum ada di host ini: pulihkan dari cadangan
 }
 
 // Report adalah kondisi mesin yang dikirim di setiap heartbeat: kapasitas VM
@@ -52,6 +53,7 @@ type Orders struct {
 	Destroy []string `json:"destroy"`
 	Sleep   []string `json:"sleep"` // sandbox yang ditidurkan: VM mati, disk disimpan
 	Upgrade bool     `json:"upgrade"`
+	Backup  []string `json:"backup"` // sandbox tidur yang perlu dicadangkan
 }
 
 // Controller adalah API controller yang dipakai Manager (diganti fake di test).
@@ -66,6 +68,13 @@ type Controller interface {
 	Claim(ctx context.Context, free Capacity, waitSeconds int) (*Job, error)
 	Report(ctx context.Context, vmID, status, reason string) error
 	JITConfig(ctx context.Context, vmID string) (string, error)
+
+	// Cadangan sandbox (backup.go).
+	UploadURL(ctx context.Context, id, chunk string) (string, error)
+	DownloadURL(ctx context.Context, id, chunk string) (string, error)
+	SaveBackup(ctx context.Context, id string, b Backup) error
+	BackupFailed(ctx context.Context, id, reason string) error
+	RestoreInfo(ctx context.Context, id string) (Backup, error)
 }
 
 // HTTPClient memanggil /agent/v1/* dengan token host.
@@ -109,7 +118,7 @@ func (c *HTTPClient) post(ctx context.Context, path string, in, out any) (int, e
 		return 0, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode >= 300 {
 		return resp.StatusCode, &StatusError{resp.StatusCode, strings.TrimSpace(string(raw))}
 	}

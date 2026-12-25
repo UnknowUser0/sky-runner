@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Batasan: sky-runner</title>
-<meta name="description" content="Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.11.0.">
+<meta name="description" content="Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.12.0.">
 <link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/docs/limitations/">
 <link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/limitations/">
 <link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/limitations/">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Batasan: sky-runner">
-<meta property="og:description" content="Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.11.0.">
+<meta property="og:description" content="Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.12.0.">
 <meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/docs/limitations/">
 <meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-id.png">
 <meta property="og:image:width" content="1200">
@@ -70,7 +70,7 @@
 </details>
 <main id="main">
 <h1>Batasan</h1>
-<p>Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.11.0.</p>
+<p>Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.12.0.</p>
 <h2>Tidak didukung</h2>
 <ul>
 <li><strong>Runner macOS dan Windows.</strong> Firecracker hanya menjalankan guest Linux.</li>
@@ -143,7 +143,7 @@
 </ul>
 <h2>Sandbox</h2>
 <ul>
-<li><strong>Disknya ada di satu host, tanpa cadangan.</strong> Bila host itu rusak, isinya hilang.</li>
+<li><strong>Tanpa penyimpanan R2 atau S3, disknya hanya ada di satu host.</strong> Bila host itu rusak, isinya hilang. Dengan penyimpanan itu, disk dicadangkan saat sandbox tidur, jadi perubahan setelahnya masih bisa hilang.</li>
 <li><strong>Tidur mematikan VM.</strong> Program yang berjalan berhenti, karena isi memori tidak disimpan.</li>
 <li><strong>Port HTTP yang dibagikan tidak punya jaminan ketersediaan.</strong> Lalu lintasnya lewat layanan gratis Cloudflare, dan alamatnya acak.</li>
 </ul>

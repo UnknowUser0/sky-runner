@@ -298,8 +298,9 @@ func runAgent() error {
 	ctrl := agent.NewHTTPClient(cred.ControllerURL, cred.HostToken)
 	// Image diunduh agent sendiri dari rilis, hanya yang dipilih admin di konsol.
 	// Controller baru mengirim job untuk image yang sudah dilaporkan terpasang.
-	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: &http.Client{Timeout: 2 * time.Hour},
-		Dir: filepath.Join(stateDir(), "images"), Arch: runtime.GOARCH, Log: log}
+	imageHTTP, imageDir := &http.Client{Timeout: 2 * time.Hour}, filepath.Join(stateDir(), "images")
+	keep := &agent.ImageKeeper{Ctrl: ctrl, HTTP: imageHTTP,
+		Dir: imageDir, Arch: runtime.GOARCH, Log: log}
 	go keep.Run(ctx, 15*time.Second)
 	go relay.Serve(ctx, ctrl.Dial, rt.Dial, log)
 	m := &agent.Manager{
@@ -310,6 +311,7 @@ func runAgent() error {
 		Version: version,
 		Probe:   probe,
 		Upgrade: selfUpgrade(cred.ControllerURL),
+		Image:   (&agent.ImageVersions{HTTP: imageHTTP, Dir: imageDir, Arch: runtime.GOARCH, Log: log}).Get,
 		MaxVMs:  envInt("SKY_MAX_VMS", 64),
 	}
 	return m.Run(ctx)

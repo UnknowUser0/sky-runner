@@ -85,6 +85,10 @@ Two things are for admins only:
 
 An agent upgrade puts every sandbox on that host to sleep once its jobs finish. Their contents stay.
 
+A sandbox's disk lives on one host only, unless R2 or S3 storage is set in the server's `.env`. With that set, the disk is backed up every time the sandbox sleeps, and another host can continue it if its host goes down.
+
+Create one private bucket and one API key limited to that bucket, fill in `SKY_S3_ENDPOINT`, `SKY_S3_BUCKET`, `SKY_S3_ACCESS_KEY`, and `SKY_S3_SECRET_KEY`, then run `docker compose up -d`. Hosts need agent v0.11.0. The Sandbox page shows when the last backup was made, and why if one failed.
+
 ## Updating
 
 The [Updates](/dashboard#/settings/updates) page tells you when a new version is out and how to install it. Back up the database before you update.

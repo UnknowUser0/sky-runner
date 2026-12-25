@@ -2,9 +2,9 @@
   // Sandbox milik pengguna: VM Linux dengan terminal di browser.
   import { api, get, post } from '../../lib/api.js'
   import { live } from '../../lib/live.js'
-  import { gibs, imageName, OSES, size } from '../../lib/format.js'
+  import { clock as when, gibs, imageName, OSES, size } from '../../lib/format.js'
   import { clock } from '../../lib/clock.svelte.js'
-  import { boxState, FOREVER, left, sizeLabel } from '../../lib/sandbox.js'
+  import { backedUp, boxState, FOREVER, left, lost, sizeLabel } from '../../lib/sandbox.js'
   import { confirmDialog } from '../../lib/confirm.svelte.js'
   import CopyField from '../../lib/CopyField.svelte'
   import Empty from '../../lib/Empty.svelte'
@@ -43,7 +43,7 @@
   const asleep = $derived(['suspending', 'sleeping'].includes(box?.status))
   $effect(() => {
     if (box?.status === 'running') asked = box.id
-    if (asleep && (box.waking || asked !== box.id)) wake(box.id)
+    if (asleep && !lost(box) && (box.waking || asked !== box.id)) wake(box.id)
   })
   async function wake(id) {
     const first = asked !== id
@@ -53,6 +53,16 @@
       if (first) await load()
     } catch (e) {
       err = e.message
+    }
+  }
+
+  async function restore(b) {
+    if (!(await confirmDialog({ title: tr('Pulihkan {name} dari cadangan?', { name: b.name }), message: tr('Isinya kembali ke keadaan {time}. Perubahan setelah itu hilang permanen begitu sandbox menyala di host lain.', { time: when(b.backup_at) }), action: tr('Pulihkan cadangan'), danger: true }))) return
+    try {
+      await post(`/me/sandboxes/${b.id}/restore`)
+      await load()
+    } catch (x) {
+      err = x.message
     }
   }
 
@@ -77,6 +87,15 @@
       busy = false
     }
   }
+  async function pause(b) {
+    if (!(await confirmDialog({ title: tr('Jeda sandbox {name}?', { name: b.name }), message: tr('Program di dalamnya berhenti dan port yang dibagikan mati. Berkasnya tetap ada.'), action: tr('Jeda sandbox') }))) return
+    try {
+      await post(`/me/sandboxes/${b.id}/pause`)
+      await load()
+    } catch (x) {
+      err = x.message
+    }
+  }
   async function remove(b) {
     if (!(await confirmDialog({ title: tr('Hapus sandbox {name}?', { name: b.name }), message: tr('Semua berkas dan proses di dalamnya hilang permanen.'), action: tr('Hapus sandbox'), danger: true }))) return
     try {
@@ -91,7 +110,8 @@
 
 <div class="body">
   {#if id && d}
-    <Head title={box?.name ?? 'Sandbox'} sub={box ? [left(box, clock.t), size(box)].filter(Boolean).join('. ') : ''} back={['#/sandboxes', tr('Semua sandbox')]}>
+    <Head title={box?.name ?? 'Sandbox'} sub={box ? [left(box, clock.t), size(box), backedUp(box)].filter(Boolean).join('. ') : ''} back={['#/sandboxes', tr('Semua sandbox')]}>
+      {#if box?.status === 'running'}<button class="btn" onclick={() => pause(box)}>{tr('Jeda')}</button>{/if}
       {#if box && box.status !== 'stopping'}<button class="btn danger" onclick={() => remove(box)}>{tr('Hapus')}</button>{/if}
     </Head>
     {#if err}<p class="error" role="alert">{err}</p>{/if}
@@ -110,7 +130,13 @@
     {:else if asleep}
       <section>
         <p role="status"><Status kind={boxState(box)[0]} label={boxState(box)[1]} /></p>
-        {#if box.waking}<p>{tr('Biasanya beberapa detik. Bila host-nya penuh, ini menunggu sampai ada tempat, jadi biarkan halaman ini terbuka.')}</p>
+        {#if lost(box)}
+          {#if box.backup_at}
+            <p>{tr('Host yang menyimpan sandbox ini mati. Tunggu host kembali untuk melanjutkan dari keadaan terakhir, atau pulihkan cadangan {time} di host lain. Perubahan setelah cadangan itu tidak ikut.', { time: when(box.backup_at) })}</p>
+            <div class="acts"><button class="btn main" onclick={() => restore(box)}>{tr('Pulihkan cadangan')}</button></div>
+          {:else}<p>{tr('Host yang menyimpan sandbox ini mati dan belum ada cadangannya. Sandbox bisa dibuka lagi setelah host kembali.')}</p>{/if}
+        {:else if box.waking && box.host_gone}<p>{tr('Host lamanya mati, jadi isinya dipulihkan dari cadangan di host lain. Ini bisa beberapa menit, tergantung isinya. Biarkan halaman ini terbuka.')}</p>
+        {:else if box.waking}<p>{tr('Biasanya beberapa detik. Bila host-nya penuh, ini menunggu sampai ada tempat, jadi biarkan halaman ini terbuka.')}</p>
         {:else}
           {#if box.wake_fail}<p class="error" role="alert">{tr('Gagal dibangunkan. Berkasnya masih ada. Bila terus gagal, hubungi admin.')}</p>
           {:else}<p>{tr('Programnya sudah berhenti, tetapi berkas, paket, dan image Docker-nya masih ada.')}</p>{/if}
@@ -133,13 +159,13 @@
       {@const time = left(b, clock.t)}
       <section>
         <div class="top">
-          <div><h2>{b.name}</h2><span class="soft">{imageName(b.image)}, {size(b)}</span></div>
+          <div><h2>{b.name}</h2><span class="soft">{imageName(b.image)}, {size(b)}</span>{#if b.backup_at}<br /><span class="soft">{backedUp(b)}</span>{/if}</div>
           <Status kind={boxState(b)[0]} label={boxState(b)[1]} />
         </div>
         {#if b.status !== 'stopping'}
           {#if time}<p class="time"><b>{time}</b>{#if b.sleep_at}<span class="bar" aria-hidden="true"><i style="width: {Math.max(0, Math.min(100, (new Date(b.sleep_at) - clock.t) / 36e3 / b.idle_hours))}%"></i></span>{/if}</p>{/if}
           {#if b.ports.length}<ul>{#each b.ports as p (p.port)}<li><b>{p.port}</b> <a href={p.url} target="_blank" rel="noreferrer noopener">{p.url.replace('https://', '')}</a></li>{/each}</ul>{/if}
-          <div class="acts">{#if ['running', 'suspending', 'sleeping'].includes(b.status)}<a class="btn main" href="#/sandboxes/{b.id}">{b.status === 'running' ? tr('Buka terminal') : tr('Bangunkan dan buka')}</a>{/if}<button class="btn danger" onclick={() => remove(b)}>{tr('Hapus')}</button></div>
+          <div class="acts">{#if ['running', 'suspending', 'sleeping'].includes(b.status)}<a class="btn main" href="#/sandboxes/{b.id}">{b.status === 'running' ? tr('Buka terminal') : lost(b) ? tr('Lihat pilihan') : tr('Bangunkan dan buka')}</a>{/if}{#if b.status === 'running'}<button class="btn" onclick={() => pause(b)}>{tr('Jeda')}</button>{/if}<button class="btn danger" onclick={() => remove(b)}>{tr('Hapus')}</button></div>
         {/if}
       </section>
     {/each}

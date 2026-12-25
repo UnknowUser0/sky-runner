@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.11.0.
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.12.0.
 
 ## Non-goals v1
 
@@ -70,7 +70,9 @@ Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md).
 
 ## Sandbox
 
-- **Disknya hanya ada di satu host, tanpa cadangan.** Host yang rusak atau dicabut menghilangkan isinya, dan sandbox tidak bisa pindah host.
+- **Tanpa R2/S3, disknya hanya ada di satu host.** Host yang rusak atau dicabut menghilangkan isinya, dan sandbox tidak bisa pindah host.
+- **Dengan R2/S3, cadangan hanya dibuat saat sandbox tidur.** Yang belum pernah tidur, termasuk yang tidak pernah tidur, belum punya cadangan; perubahan sejak tidur terakhir hilang bila host-nya mati selagi sandbox menyala. Jeda sandbox untuk mencadangkannya saat itu juga. Satu host mencadangkan satu sandbox pada satu waktu. Isinya tidak dienkripsi oleh sky-runner, hanya oleh penyimpanan dan HTTPS.
+- **Cadangan butuh base image versi asalnya.** Host pengganti mengunduhnya dari sumber image, jadi rilis lama jangan dihapus. Sandbox dengan image yang dipasang manual tidak bisa dicadangkan.
 - **Tidur mematikan VM.** RAM tidak disimpan, jadi program berhenti. Yang dihitung hanya terminal dan SSH: pengunjung port HTTP atau program yang sibuk tidak menunda tidur.
 - **Ubuntu 24.04 tidak tersedia lagi** untuk job dan sandbox baru sejak image-v0.8.0.
 - **Base image-nya tetap yang dipakai saat dibuat**, karena isi disknya bergantung pada image itu. Image lama ikut tersimpan sampai sandbox dihapus.

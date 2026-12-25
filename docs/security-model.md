@@ -100,6 +100,7 @@ flowchart TB
 - Terminal, port, dan SSH hanya untuk pemiliknya; admin bisa melihat daftar dan menghapus, tidak bisa membuka isinya dari konsol. Kepemilikan diperiksa saat menyambung dan diulang tiap 30 detik. WebSocket dari situs lain ditolak lewat `Origin`.
 - Isi sesi diteruskan tanpa dibaca atau dicatat. SSH terenkripsi dari komputer pengguna sampai VM, dengan kunci host yang dilaporkan controller.
 - Token `sky-sbx` disimpan sebagai hash, berlaku 30 hari, bisa dicabut di halaman Akun, dan ditolak di `/api/v1`. Kode persetujuan sekali pakai, berlaku 10 menit.
+- Cadangan (bila R2/S3 diatur): kunci bucket hanya di controller. Host mendapat alamat bertanda tangan yang berlaku satu jam untuk satu potongan, hanya selama ia memegang sandbox itu: unggah saat tidur, unduh saat memulihkan. Alamatnya tidak ditulis ke log. Isi disk terbaca oleh siapa pun yang bisa membaca bucket, jadi batasi kuncinya ke bucket itu.
 
 ## 5. Pengiriman JIT config ke guest
 

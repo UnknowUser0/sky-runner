@@ -4,7 +4,7 @@
   import { api } from '../lib/api.js'
   import { gibs, size } from '../lib/format.js'
   import { clock } from '../lib/clock.svelte.js'
-  import { boxState, left, sizeLabel, sizeName } from '../lib/sandbox.js'
+  import { backedUp, boxState, left, sizeLabel, sizeName } from '../lib/sandbox.js'
   import { fromUnit, toUnit } from '../lib/limits.js'
   import { pageNo, paged, qs } from '../lib/paged.svelte.js'
   import { href, replaceQuery, route } from '../lib/router.svelte.js'
@@ -91,6 +91,16 @@
       busy = false
     }
   }
+  async function pause(b) {
+    if (!(await confirmDialog({ title: tr('Jeda sandbox {name}?', { name: b.name }), message: tr('Milik {owner}. Program di dalamnya berhenti, tetapi berkasnya tetap ada. Pemiliknya bisa membangunkannya lagi.', { owner: b.owner || '-' }), action: tr('Jeda sandbox') }))) return
+    err = ''
+    try {
+      await api('POST', `/sandboxes/${b.id}/pause`)
+      await list.reload()
+    } catch (x) {
+      err = x.message
+    }
+  }
   async function remove(b) {
     if (!(await confirmDialog({ title: tr('Hapus sandbox {name}?', { name: b.name }), message: tr('Milik {owner}. Semua berkas dan proses di dalamnya hilang permanen.', { owner: b.owner || '-' }), action: tr('Hapus sandbox'), danger: true }))) return
     err = ''
@@ -121,7 +131,7 @@
           </div>
         {/each}
       </div>
-      <p class="soft" style="margin-top: 16px">{tr('Tiap pengguna paling banyak {n} sandbox. Yang tidur hanya memakai disk, dan dihapus bila {days} hari tidak dibuka.', { n: d.settings.per_user, days: d.settings.sleep_days })}</p>
+      <p class="soft" style="margin-top: 16px">{tr('Tiap pengguna paling banyak {n} sandbox. Yang tidur hanya memakai disk, dan dihapus bila {days} hari tidak dibuka.', { n: d.settings.per_user, days: d.settings.sleep_days })} {d.backups ? tr('Disk dicadangkan ke S3 setiap kali sandbox tidur.') : tr('Cadangan ke S3 belum diatur, jadi isi sandbox hilang bila host-nya rusak.')}</p>
     </section>
     <section bind:this={sec}>
       <div class="sec"><h2>{tr('Ukuran')}</h2></div>
@@ -164,15 +174,15 @@
     </section>
     {#if d.all}
       <Search value={route.q.q ?? ''} label={tr('Cari nama, pemilik, atau host')} onsearch={(q) => replaceQuery({ q, page: '' })} />
-      <section style="--cols: minmax(200px, 1fr) minmax(150px, 0.7fr) 190px 150px 90px">
+      <section style="--cols: minmax(200px, 1fr) minmax(150px, 0.7fr) 190px 150px 140px">
         <div class="tr th"><span>{tr('Nama dan pemilik')}</span><span>{tr('Host')}</span><span>{tr('Keadaan')}</span><span>{tr('Waktu')}</span><span></span></div>
         {#each d.items as b (b.id)}
           <div class="tr fold">
             <span class="lead"><b>{b.name}</b><small>{b.owner || tr('akun sudah dihapus')}</small></span>
             <span><a href="#/hosts/{b.host_id}">{b.host}</a><small>{size(b)}</small></span>
-            <span><Status kind={boxState(b)[0]} label={boxState(b)[1]} />{#if b.wake_error}<small>{tr('Gagal dibangunkan: {error}', { error: b.wake_error })}</small>{/if}</span>
-            <span>{left(b, clock.t)}{#if b.ports}<small>{tr('{n} port dibagikan', { n: b.ports })}</small>{/if}</span>
-            <span class="end">{#if b.status !== 'stopping'}<button class="btn text sm danger" onclick={() => remove(b)} aria-label={tr('Hapus {name}', { name: b.name })}>{tr('Hapus')}</button>{/if}</span>
+            <span><Status kind={boxState(b)[0]} label={boxState(b)[1]} />{#if b.wake_error}<small>{tr('Gagal dibangunkan: {error}', { error: b.wake_error })}</small>{/if}{#if b.backup_error}<small>{tr('Cadangan gagal: {error}', { error: b.backup_error })}</small>{/if}</span>
+            <span>{left(b, clock.t)}{#if b.ports}<small>{tr('{n} port dibagikan', { n: b.ports })}</small>{/if}{#if b.backup_at}<small>{backedUp(b)}</small>{/if}</span>
+            <span class="end">{#if b.status === 'running'}<button class="btn text sm" onclick={() => pause(b)} aria-label={tr('Jeda {name}', { name: b.name })}>{tr('Jeda')}</button>{/if}{#if b.status !== 'stopping'}<button class="btn text sm danger" onclick={() => remove(b)} aria-label={tr('Hapus {name}', { name: b.name })}>{tr('Hapus')}</button>{/if}</span>
           </div>
         {:else}<p class="soft" style="padding-top: 14px">{tr('Tidak ada yang cocok dengan “{q}”.', { q: route.q.q })}</p>{/each}
         <Pager {d} label={tr('Halaman daftar sandbox')} link={(page) => href('/sandboxes', { ...route.q, page })} />

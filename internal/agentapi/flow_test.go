@@ -410,9 +410,13 @@ func (r *rtStub) Dial(context.Context, string, int) (net.Conn, error) {
 	return a, nil
 }
 
-func (r *rtStub) Destroy(string) error { return nil }
-func (r *rtStub) Sleep(string) error   { return nil }
-func (r *rtStub) Asleep() []string     { return nil }
+func (r *rtStub) Destroy(string) error              { return nil }
+func (r *rtStub) Sleep(string) error                { return nil }
+func (*rtStub) Disk(string) (string, string, error) { return "", "", errors.New("tidak ada") }
+func (*rtStub) Restore(agent.Spec, string) (string, error) {
+	return "", errors.New("tidak ada")
+}
+func (r *rtStub) Asleep() []string { return nil }
 
 // Agent asli (internal/agent, HTTPClient) melawan controller asli (API + Postgres).
 func TestRealAgentAgainstController(t *testing.T) {

@@ -1,6 +1,6 @@
 # Instalasi sky-runner
 
-Status: sesuai v0.11.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
+Status: sesuai v0.12.0. Laporkan langkah yang tidak cocok lewat issue. Yang belum teruji ada di [limitations.md](limitations.md#belum-teruji).
 
 ## 0. Garis besar
 
@@ -192,6 +192,24 @@ SKY_SMTP_FROM="sky-runner <noreply@contoh.com>"
 
 Tanpa SMTP, konsol menampilkan tautan undangan untuk disalin dan dikirim sendiri. Tautan berlaku 7 hari dan sekali pakai. Admin juga bisa langsung *Buat akun* dengan password awal. Password wajib minimal 8 karakter dengan huruf kecil, huruf kapital, angka, dan simbol.
 
+#### Cadangan sandbox (R2 atau S3, opsional)
+
+Tanpa ini, disk sandbox hanya ada di satu host dan hilang bila host itu rusak. Dengan ini, disknya diunggah ke bucket setiap kali sandbox tidur, dan host lain bisa melanjutkannya. Yang diperlukan satu bucket dan satu kunci API:
+
+1. Buat bucket privat, misalnya di Cloudflare R2.
+2. Buat kunci API dengan izin baca dan tulis objek, dibatasi ke bucket itu saja.
+3. Isi di `.env`, lalu `docker compose up -d`:
+
+```
+SKY_S3_ENDPOINT=https://<ID akun>.r2.cloudflarestorage.com   # tanpa nama bucket
+SKY_S3_BUCKET=sky-sandbox
+SKY_S3_REGION=auto            # AWS S3: region bucket, mis. ap-southeast-1
+SKY_S3_ACCESS_KEY=...
+SKY_S3_SECRET_KEY=...
+```
+
+Log controller menulis `cadangan sandbox aktif` bila bucket bisa dibaca, atau sebabnya bila tidak. Kunci tetap di controller; host hanya menerima alamat sementara untuk sandbox-nya sendiri, tetapi harus bisa menjangkau alamat S3 itu. Mencadangkan dan memulihkan butuh agent v0.11.0. Jangan pasang aturan penghapusan otomatis di bucket: cadangan yang sudah tidak dipakai dihapus controller.
+
 Untuk **organisasi dengan repo publik**: runner group *Default* secara bawaan tidak mengizinkan repo publik. Kalau job dari repo publik tetap `queued` walau VM sudah siap, buka **Organization settings → Actions → Runner groups → Default** dan izinkan repo publik, atau buat runner group khusus dan isi `runner_group_id` tenant itu.
 
 ## 5. Jalankan control plane (Docker Compose, tanpa KVM)
@@ -258,13 +276,13 @@ Prasyarat: Docker Engine dengan Compose plugin **2.23.1 atau lebih baru** (`dock
 
    ```bash
    sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
-   V=0.11.0   # versi rilis terbaru, tanpa "v"
+   V=0.12.0   # versi rilis terbaru, tanpa "v"
    sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
    sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
    sudo chmod 600 .env
    ```
 
-   Atau dari clone: `git clone --branch v0.11.0 https://github.com/UnknowUser0/sky-runner.git && cd sky-runner && cp .env.example .env`.
+   Atau dari clone: `git clone --branch v0.12.0 https://github.com/UnknowUser0/sky-runner.git && cd sky-runner && cp .env.example .env`.
 
 2. **Isi dua nilai wajib** di `.env`. Pakai `nano .env`, atau:
 
@@ -395,7 +413,7 @@ Semua variabel yang dibaca `docker-compose.yml`. Yang wajib hanya dua; sisanya p
 |---|---|---|---|
 | `SKY_PUBLIC_URL` | ya | - | Alamat control plane seperti dibuka di browser, `https://domain` tanpa path. Dipakai untuk Webhook URL, perintah pemasangan agent, dan cek Origin di konsol |
 | `POSTGRES_PASSWORD` | ya | - | Password database, dan kunci enkripsi kredensial GitHub App bila `SKY_MASTER_KEY` kosong. Jangan diganti setelah data ada ([operations.md §6](operations.md#6-rotasi-secret)) |
-| `SKY_VERSION` | - | versi di `docker-compose.yml` (0.11.0) | Tag image controller, tanpa `v`. Controller itu juga menentukan versi agent dan base image |
+| `SKY_VERSION` | - | versi di `docker-compose.yml` (0.12.0) | Tag image controller, tanpa `v`. Controller itu juga menentukan versi agent dan base image |
 | `SKY_IMAGE` | - | `ghcr.io/unknowuser0/sky-runner/controller` | Image controller lain, mis. hasil `docker build` sendiri (image rilis hanya `linux/amd64`) |
 | `SKY_HTTP_BIND` | - | `127.0.0.1` | Alamat di host tempat port controller dibuka. Proxy di mesin lain: isi IP privat mesin ini, jangan `0.0.0.0` di server yang terbuka ke internet |
 | `SKY_HTTP_PORT` | - | `8080` | Port controller di host. Proxy di jaringan Docker (Dokploy) tetap memakai `controller:8080` |
@@ -405,6 +423,7 @@ Semua variabel yang dibaca `docker-compose.yml`. Yang wajib hanya dua; sisanya p
 | `SKY_TRUSTED_PROXIES` | - | loopback + jaringan privat | CIDR proxy yang `X-Forwarded-For`-nya dipercaya, dipisah koma. `none` bila controller langsung terbuka ke internet |
 | `SKY_LOG_LEVEL` | - | `info` | `debug`, `info`, `warn`, atau `error` |
 | `SKY_SMTP_HOST`, `SKY_SMTP_PORT`, `SKY_SMTP_USER`, `SKY_SMTP_PASSWORD`, `SKY_SMTP_FROM` | - | port `587` | Email undangan pengguna (§4.3). 587 = STARTTLS, 465 = TLS langsung. Host atau From kosong = tautan undangan disalin manual |
+| `SKY_S3_ENDPOINT`, `SKY_S3_BUCKET`, `SKY_S3_REGION`, `SKY_S3_ACCESS_KEY`, `SKY_S3_SECRET_KEY` | - | region `auto` | Cadangan sandbox di R2 atau S3 (§4.3). Kosong = tanpa cadangan. Terisi sebagian = controller menolak mulai |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | - | `admin` / `admin` | Hanya untuk profile `monitoring`. Isi password sebelum Grafana pertama kali jalan |
 
 `SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` diteruskan ke controller oleh `docker-compose.yml` mulai v0.11.0. Dengan `docker-compose.yml` v0.10.0 atau lebih lama, ketiganya diabaikan walau ada di `.env`.

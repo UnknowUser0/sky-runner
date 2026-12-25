@@ -87,7 +87,9 @@ type Admin interface {
 	UserSandbox(ctx context.Context, userID int64, id string) (*store.Sandbox, error)
 	WakeSandbox(ctx context.Context, userID int64, id string) error
 	TouchSandbox(ctx context.Context, id string) error
+	RestoreSandbox(ctx context.Context, userID int64, id string) error
 	StopSandbox(ctx context.Context, userID int64, id string) error
+	PauseSandbox(ctx context.Context, userID int64, id string) error
 	SetSandboxPorts(ctx context.Context, id string, ports []store.SandboxPort) error
 	CreateCLIToken(ctx context.Context, userID int64, device, sshKey string) (string, error)
 	CLITokenUser(ctx context.Context, tok string) (*store.User, string, error)

@@ -58,6 +58,13 @@ type Controller struct {
 	SMTPUser     string
 	SMTPPassword Secret
 	SMTPFrom     string
+
+	// Penyimpanan S3 (Cloudflare R2, AWS S3, MinIO) untuk cadangan sandbox. Endpoint kosong = tanpa cadangan.
+	S3Endpoint  string
+	S3Bucket    string
+	S3Region    string
+	S3AccessKey string
+	S3SecretKey Secret
 }
 
 // LoadController membaca env. Kredensial GitHub App tidak di sini: diisi admin di
@@ -83,6 +90,14 @@ func LoadController() (*Controller, error) {
 		SMTPPassword:     Secret{os.Getenv("SKY_SMTP_PASSWORD")},
 		SMTPFrom:         os.Getenv("SKY_SMTP_FROM"),
 		SMTPPort:         587,
+		S3Endpoint:       os.Getenv("SKY_S3_ENDPOINT"),
+		S3Bucket:         os.Getenv("SKY_S3_BUCKET"),
+		S3Region:         env("SKY_S3_REGION", "auto"),
+		S3AccessKey:      os.Getenv("SKY_S3_ACCESS_KEY"),
+		S3SecretKey:      Secret{os.Getenv("SKY_S3_SECRET_KEY")},
+	}
+	if set := c.S3Endpoint != ""; set != (c.S3Bucket != "") || set != (c.S3AccessKey != "") || set != (c.S3SecretKey.Reveal() != "") {
+		errs = append(errs, errors.New("cadangan sandbox: isi SKY_S3_ENDPOINT, SKY_S3_BUCKET, SKY_S3_ACCESS_KEY, dan SKY_S3_SECRET_KEY, atau kosongkan keempatnya"))
 	}
 	if v := os.Getenv("SKY_SMTP_PORT"); v != "" {
 		p, err := strconv.Atoi(v)

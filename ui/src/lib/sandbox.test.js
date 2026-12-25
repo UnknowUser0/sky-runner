@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { boxState, left, sizeLabel, sizeName } from './sandbox.js'
+import { boxState, left, lost, sizeLabel, sizeName } from './sandbox.js'
 
 test('yang terjadi bila sandbox dibiarkan', () => {
   const now = 1.8e12
@@ -13,6 +13,15 @@ test('yang terjadi bila sandbox dibiarkan', () => {
   expect(left({ status: 'booting', idle_hours: null }, now)).toBe('')
   expect(boxState({ status: 'sleeping', waking: true })[0]).toBe('prep')
   expect(boxState({ status: 'sleeping' })[0]).toBe('off')
+})
+
+test('host mati: cadangan yang sesuai tetap bisa dibuka', () => {
+  const b = { status: 'sleeping', host_gone: true, backup_at: '2026-12-25T00:00:00Z' }
+  expect(lost(b)).toBe(false)
+  expect(lost({ ...b, backup_old: true })).toBe(true)
+  expect(lost({ ...b, backup_at: null, backup_old: true })).toBe(true)
+  expect(lost({ status: 'sleeping', backup_at: null, backup_old: true })).toBe(false)
+  expect(boxState({ ...b, backup_old: true, waking: true })[0]).toBe('bad')
 })
 
 test('nama ukuran bawaan tetap satu kunci', () => {

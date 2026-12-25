@@ -244,6 +244,8 @@ Jatah sandbox ada di konsol, Mesin → Sandbox (tidak lewat CLI). Isi 0 untuk me
 
 Disk sandbox ada di `<state dir>/jailer/firecracker/sb-*/root/scratch.ext4`. Jangan hapus manual; hapus sandbox-nya dari konsol.
 
+**Host sandbox mati.** Bila R2/S3 diatur (docs/install.md §4.3), membuka sandbox-nya memindahkannya ke host lain setelah 5 menit tanpa heartbeat. Host itu butuh agent v0.11.0, image OS yang sama, dan tempat yang cukup. Host yang tidak akan kembali boleh dicabut: sandbox yang punya cadangan tetap ada. Yang tanpa cadangan hilang, jadi jangan cabut host yang masih bisa diperbaiki. Menghapus host yang sudah dicabut ditolak selama masih ada cadangan sandbox yang terikat padanya. Sebab cadangan gagal ada di daftar sandbox di konsol.
+
 Bila terminal terus "Menyambungkan…", periksa WebSocket di reverse proxy (docs/install.md §3) dan log agent dengan `journalctl -u sky-agent`.
 
 ## 6. Rotasi secret

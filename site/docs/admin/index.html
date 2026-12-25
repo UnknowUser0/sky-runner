@@ -128,6 +128,8 @@
 <li>When creating a sandbox, admins can pick <strong>Never sleeps</strong>. That sandbox uses quota until it&#39;s deleted, and starts again on its own after the agent or host restarts.</li>
 </ul>
 <p>An agent upgrade puts every sandbox on that host to sleep once its jobs finish. Their contents stay.</p>
+<p>A sandbox&#39;s disk lives on one host only, unless R2 or S3 storage is set in the server&#39;s <code>.env</code>. With that set, the disk is backed up every time the sandbox sleeps, and another host can continue it if its host goes down.</p>
+<p>Create one private bucket and one API key limited to that bucket, fill in <code>SKY_S3_ENDPOINT</code>, <code>SKY_S3_BUCKET</code>, <code>SKY_S3_ACCESS_KEY</code>, and <code>SKY_S3_SECRET_KEY</code>, then run <code>docker compose up -d</code>. Hosts need agent v0.11.0. The Sandbox page shows when the last backup was made, and why if one failed.</p>
 <h2>Updating</h2>
 <p>The <strong>Updates</strong> page tells you when a new version is out and how to install it. Back up the database before you update.</p>
 <h2>Forgot the admin password</h2>

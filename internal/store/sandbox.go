@@ -28,6 +28,7 @@ var (
 	ErrSandboxSize  = errors.New("Ukuran ini baru saja dinonaktifkan atau dihapus admin. Pilih ukuran lain.")
 	ErrSandboxWait  = errors.New("Sandbox sedang dibangunkan. Bila host-nya penuh, ia menunggu sampai ada tempat.")
 	ErrSandboxWake  = errors.New("Sandbox gagal dibangunkan. Berkasnya masih ada. Coba lagi, atau hubungi admin.")
+	ErrSandboxPause = errors.New("Sandbox ini tidak bisa dijeda: tidak sedang berjalan, atau agent di host-nya masih versi lama.")
 )
 
 const (
@@ -198,6 +199,10 @@ type Sandbox struct {
 	WakeError string        `json:"-"`         // sebab gagal bangun terakhir
 	WakeFail  bool          `json:"wake_fail"` // diisi dari WakeError; sebabnya sendiri untuk admin
 	HostID    string        `json:"-"`
+	Paused    bool          `json:"paused"`           // tidur karena dijeda, bukan karena tidak dipakai
+	HostGone  bool          `json:"host_gone"`        // tidur, dan host yang menyimpan disknya hilang
+	BackupAt  *time.Time    `json:"backup_at"`        // cadangan terakhir; null juga bila cadangan mati
+	BackupOld bool          `json:"backup_old"`       // isinya berubah sejak itu: melanjutkan dari cadangan harus disetujui
 	DeleteAt  *time.Time    `json:"delete_at" db:"-"` // saat tidur: dihapus bila tidak dibuka sampai saat ini
 }
 
@@ -208,10 +213,14 @@ const (
 	  OR (s.status = 'sleeping' AND s.idle_minutes IS NULL AND s.failure_reason IS NULL)))`
 	// sandboxSleepAt dan sandboxWakeError dipakai halaman pengguna dan admin.
 	sandboxSleepAt   = `CASE WHEN s.status = 'running' THEN s.active_at + make_interval(mins => s.idle_minutes) END`
-	sandboxWakeError = `CASE WHEN s.status = 'sleeping' THEN coalesce(s.failure_reason, '') ELSE '' END`
-	sandboxCols      = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at,
+	sandboxWakeError = `CASE WHEN s.status = 'sleeping' THEN coalesce(nullif(s.failure_reason, '` + pausedReason + `'), '') ELSE '' END`
+	// sandboxPaused: dijeda lewat konsol. Disimpan di failure_reason, jadi yang tidak pernah tidur pun tidak
+	// bangun sendiri; bangun menghapusnya.
+	sandboxPaused = `coalesce(s.failure_reason = '` + pausedReason + `', false)`
+	sandboxCols   = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at,
 	  ceil(s.idle_minutes / 60.0)::int, ` + sandboxSleepAt + `, CASE WHEN s.status = 'sleeping' THEN s.slept_at END, ` + sandboxWaking + `,
-	  ` + sandboxWakeError + `, ` + sandboxWakeError + ` <> '', s.host_id`
+	  ` + sandboxWakeError + `, ` + sandboxWakeError + ` <> '', s.host_id, ` + sandboxPaused + `, ` + sandboxHostGone + `, s.backup_at, s.home_host_id IS NULL AND NOT ` + backupFresh
+	sandboxHostGone = `(s.status = 'sleeping' AND EXISTS (SELECT 1 FROM hosts h WHERE h.id = s.host_id AND ` + hostGoneSQL + `))`
 )
 
 // sandboxAlive: masih memakai jatah sandbox (stopping belum benar-benar hilang dari host). Yang tidur
@@ -415,11 +424,12 @@ func jobWaiting(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (b
 }
 
 // claimSandbox menyerahkan sandbox yang tempatnya sudah dipesan di host ini, lalu yang tidur dan
-// diminta bangun bila vCPU dan RAM-nya muat di free. Disknya sudah terhitung.
-func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (*ClaimedVM, error) {
-	const cols = ` RETURNING id, image, vcpu, memory_mib, disk_gib, disk, booted_at IS NOT NULL`
+// diminta bangun bila vCPU dan RAM-nya muat di free. Disknya sudah terhitung. Terakhir, yang host-nya hilang
+// dan punya cadangan: disknya dipulihkan di sini.
+func (s *Store) claimSandbox(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) (*ClaimedVM, error) {
+	const cols = ` RETURNING id, image, vcpu, memory_mib, disk_gib, disk, booted_at IS NOT NULL, home_host_id IS NOT NULL`
 	vm := ClaimedVM{Kind: "sandbox", Label: "sandbox", TimeoutMinutes: foreverMinutes}
-	scan := []any{&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB, &vm.Disk, &vm.Resume}
+	scan := []any{&vm.ID, &vm.Image, &vm.VCPU, &vm.MemoryMiB, &vm.DiskGiB, &vm.Disk, &vm.Resume, &vm.Restore}
 	err := tx.QueryRow(ctx, `
 		UPDATE sandboxes SET claimed_at = now(), updated_at = now() WHERE id = (
 		  SELECT id FROM sandboxes WHERE host_id = $1 AND status = 'provisioning' AND claimed_at IS NULL
@@ -427,13 +437,18 @@ func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return &vm, err
 	}
-	const waiting = `s.host_id = $1 AND s.status = 'sleeping' AND ` + sandboxWaking + ` AND s.vcpu <= $2 AND s.memory_mib <= $3
+	waiting := `s.status = 'sleeping' AND ` + sandboxWaking + ` AND s.vcpu <= $2 AND s.memory_mib <= $3
+	  AND (s.host_id = $1 OR ($5 AND s.disk_gib <= $4 AND s.backup_at IS NOT NULL AND s.home_host_id IS DISTINCT FROM $1
+	    AND (s.home_host_id IS NOT NULL OR ` + backupFresh + `)
+	    AND EXISTS (SELECT 1 FROM hosts h WHERE h.id = s.host_id AND ` + hostGoneSQL + `)
+	    AND EXISTS (SELECT 1 FROM hosts h WHERE h.id = $1 AND h.status = 'active' AND h.upgrade_requested_at IS NULL AND ` + hostRestoresSQL + `
+	      AND s.image = ANY(h.images) AND (s.image LIKE '%-arm64') = coalesce(h.info->>'arch' = 'arm64', false))))
 	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id AND NOT u.disabled)
 	  AND (s.wake_requested_at IS NOT NULL OR s.slept_at < now() - interval '30 seconds')`
 	// Kunci yang sama dengan CreateSandbox, tanpa menunggu: host sudah terkunci di sini, dan
 	// CreateSandbox mengambil keduanya dalam urutan sebaliknya. Yang gagal mencoba lagi di claim berikutnya.
 	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE `+waiting+`)`, hostID, free.VCPU, free.MemoryMiB).Scan(&ok); err != nil || !ok {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE `+waiting+`)`, hostID, free.VCPU, free.MemoryMiB, free.DiskGiB, s.Backups).Scan(&ok); err != nil || !ok {
 		return nil, err
 	}
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7340015)`).Scan(&ok); err != nil || !ok {
@@ -448,11 +463,18 @@ func claimSandbox(ctx context.Context, tx pgx.Tx, hostID string, free Capacity) 
 	if err := tx.QueryRow(ctx, `SELECT `+sandboxUsed+` FROM sandboxes s WHERE `+sandboxAlive).Scan(&used.VCPU, &used.MemoryMiB, &used.DiskGiB); err != nil {
 		return nil, err
 	}
+	disk, err := pickDisk(ctx, tx, hostID)
+	if err != nil {
+		return nil, err
+	}
 	err = tx.QueryRow(ctx, `
-		UPDATE sandboxes SET status = 'provisioning', claimed_at = now(), updated_at = now(), wake_requested_at = NULL, failure_reason = NULL
+		UPDATE sandboxes SET status = 'provisioning', claimed_at = now(), updated_at = now(), wake_requested_at = NULL, failure_reason = NULL,
+		  host_id = $1, disk = CASE WHEN host_id = $1 THEN disk ELSE $6 END,
+		  home_host_id = CASE WHEN host_id <> $1 THEN coalesce(home_host_id, host_id) WHEN home_host_id <> $1 THEN home_host_id END,
+		  home_disk = CASE WHEN host_id <> $1 AND home_host_id IS NULL THEN disk ELSE home_disk END
 		WHERE id = (SELECT s.id FROM sandboxes s WHERE `+waiting+`
-		  ORDER BY s.wake_requested_at NULLS LAST, s.slept_at LIMIT 1 FOR UPDATE SKIP LOCKED)`+cols,
-		hostID, min(free.VCPU, cfg.VCPU-used.VCPU), min(free.MemoryMiB, cfg.MemoryMiB-used.MemoryMiB)).Scan(scan...)
+		  ORDER BY s.host_id <> $1, s.wake_requested_at NULLS LAST, s.slept_at LIMIT 1 FOR UPDATE SKIP LOCKED)`+cols,
+		hostID, min(free.VCPU, cfg.VCPU-used.VCPU), min(free.MemoryMiB, cfg.MemoryMiB-used.MemoryMiB), free.DiskGiB, s.Backups, disk).Scan(scan...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -506,6 +528,8 @@ func (s *Store) reportSandbox(ctx context.Context, hostID, id, status, reason st
 			  slept_at     = CASE WHEN $2 = 'sleeping' THEN now() ELSE slept_at END,
 			  -- Gagal bangun: jangan dicoba terus sampai pemiliknya meminta lagi.
 			  wake_requested_at = CASE WHEN $2 = 'sleeping' AND $3 <> '' THEN NULL ELSE wake_requested_at END,
+			  home_host_id = CASE WHEN $2 <> 'running' THEN home_host_id END,
+			  home_disk    = CASE WHEN $2 <> 'running' THEN home_disk END,
 			  stopped_at   = CASE WHEN $2 IN ('failed', 'destroyed') THEN coalesce(stopped_at, now()) ELSE stopped_at END,
 			  destroyed_at = CASE WHEN $2 = 'destroyed' THEN now() ELSE destroyed_at END,
 			  ports        = CASE WHEN $2 IN ('failed', 'destroyed', 'sleeping') THEN '[]' ELSE ports END
@@ -532,6 +556,11 @@ func (s *Store) sandboxes(ctx context.Context, where string, args ...any) ([]San
 		return nil, err
 	}
 	l, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Sandbox])
+	for i := range l {
+		if !s.Backups {
+			l[i].BackupAt = nil
+		}
+	}
 	if err != nil || !slices.ContainsFunc(l, func(b Sandbox) bool { return b.SleptAt != nil }) {
 		return l, err
 	}
@@ -578,6 +607,21 @@ func (s *Store) StopSandbox(ctx context.Context, userID int64, id string) error 
 	return err
 }
 
+const pausedReason = "dijeda"
+
+// PauseSandbox menidurkan sandbox yang berjalan atas permintaan orang: vCPU dan RAM-nya lepas, disknya
+// tetap ada. userID 0 = admin.
+func (s *Store) PauseSandbox(ctx context.Context, userID int64, id string) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandboxes s SET status = 'suspending', failure_reason = '`+pausedReason+`', wake_requested_at = NULL, updated_at = now(), ports = '[]'
+		FROM hosts h WHERE h.id = s.host_id AND `+hostSleepsSQL+`
+		  AND s.id = $1 AND ($2::bigint = 0 OR s.user_id = $2) AND s.status = 'running'`, id, userID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrSandboxPause
+	}
+	return err
+}
+
 // SetSandboxPorts menyimpan port yang sedang dipublikasikan, supaya daftar tidak perlu bertanya ke VM.
 func (s *Store) SetSandboxPorts(ctx context.Context, id string, ports []SandboxPort) error {
 	b, err := json.Marshal(append([]SandboxPort{}, ports...))
@@ -608,6 +652,12 @@ type AdminSandbox struct {
 	Waking    bool       `json:"waking"`
 	WakeError string     `json:"wake_error"`
 	DeleteAt  *time.Time `json:"delete_at" db:"-"`
+	Paused    bool       `json:"paused"`
+	HostGone  bool       `json:"host_gone"` // seperti di Sandbox
+	BackupAt  *time.Time `json:"backup_at"`
+	BackupOld bool       `json:"backup_old"`
+	// BackupErr: sebab cadangan terakhir gagal; agent mencobanya lagi sendiri.
+	BackupErr string `json:"backup_error"`
 }
 
 type SandboxPage struct {
@@ -618,6 +668,8 @@ type SandboxPage struct {
 	// Ready dan Hosts: berapa host yang mendukung sandbox dari semua host yang terdaftar.
 	Ready int `json:"ready_hosts"`
 	Hosts int `json:"hosts"`
+	// Backups: cadangan ke S3 sudah diatur di server.
+	Backups bool `json:"backups"`
 }
 
 func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error) {
@@ -648,11 +700,13 @@ func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error
 	rows, err := s.Pool.Query(ctx, `
 		SELECT s.id, s.name, coalesce(u.username, ''), h.id, h.name, s.vcpu, s.memory_mib, s.disk_gib, s.status,
 		  jsonb_array_length(s.ports), s.created_at, ceil(s.idle_minutes / 60.0)::int, `+sandboxSleepAt+`,
-		  CASE WHEN s.status = 'sleeping' THEN s.slept_at END, `+sandboxWaking+`, `+sandboxWakeError+from+` AND `+match+`
-		ORDER BY s.created_at DESC, s.id LIMIT $2 OFFSET $3`, f.Q, perPage, p.offset())
+		  CASE WHEN s.status = 'sleeping' THEN s.slept_at END, `+sandboxWaking+`, `+sandboxWakeError+`, `+sandboxPaused+`, `+sandboxHostGone+`,
+		  CASE WHEN $4 THEN s.backup_at END, s.home_host_id IS NULL AND NOT `+backupFresh+`, CASE WHEN $4 THEN coalesce(s.backup_error, '') ELSE '' END`+from+` AND `+match+`
+		ORDER BY s.created_at DESC, s.id LIMIT $2 OFFSET $3`, f.Q, perPage, p.offset(), s.Backups)
 	if err != nil {
 		return nil, err
 	}
+	p.Backups = s.Backups
 	p.Items, err = pgx.AppendRows(p.Items, rows, pgx.RowToStructByPos[AdminSandbox])
 	for i := range p.Items {
 		p.Items[i].DeleteAt = p.Settings.deleteAt(p.Items[i].SleptAt)
@@ -705,6 +759,11 @@ func (s *Store) ReconcileSandboxes(ctx context.Context, bootTimeout time.Duratio
 			  OR (s.status = 'sleeping' AND s.slept_at < now() - make_interval(days => $2))`, interval(bootTimeout), cfg.SleepDays); err != nil {
 			return err
 		}
+		// Host yang dicabut tidak akan melapor bahwa disknya sudah dihapus.
+		if err := exec(`UPDATE sandboxes s SET status = 'destroyed', destroyed_at = now(), updated_at = now()
+			FROM hosts h WHERE h.id = s.host_id AND h.status = 'revoked' AND s.status = 'stopping'`); err != nil {
+			return err
+		}
 		return exec(`
 			UPDATE sandboxes s SET status = CASE WHEN `+hostSleepsSQL+` THEN 'suspending' ELSE 'stopping' END, updated_at = now(), ports = '[]',
 			  stopped_at = CASE WHEN `+hostSleepsSQL+` THEN s.stopped_at ELSE now() END, wake_requested_at = NULL
@@ -725,12 +784,9 @@ func sleepHostSandboxes(ctx context.Context, tx pgx.Tx, hosts string) error {
 }
 
 // failHostSandboxes menandai gagal sandbox di host yang dicabut, atau yang tidak bisa tidur di host yang
-// mati. asleep: termasuk yang sedang tidur.
-func failHostSandboxes(ctx context.Context, tx pgx.Tx, hosts, reason string, asleep bool, args ...any) error {
-	where := sandboxAlive + ` AND s.host_id IN (` + hosts + `)`
-	if !asleep {
-		where += ` AND s.status <> 'sleeping'`
-	}
+// mati. and: syarat tambahan.
+func failHostSandboxes(ctx context.Context, tx pgx.Tx, hosts, reason, and string, args ...any) error {
+	where := sandboxAlive + ` AND s.host_id IN (` + hosts + `) AND ` + and
 	if err := notifySandbox(ctx, tx, where, "sandbox_failed", "warn", "Sandbox berhenti: ", "Host-nya mati atau dilepas. Isinya hilang; buat sandbox baru untuk melanjutkan.", args...); err != nil {
 		return err
 	}
