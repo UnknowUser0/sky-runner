@@ -64,10 +64,10 @@ tenants[1].overrides = { max_minutes_per_day: L(false, 0) }
 tenants[2].overrides = { max_vcpu: L(true, 4) }
 for (const t of tenants) { t.overrides ??= {}; t.repo_mode = t.login === 'acme' ? 'selected' : 'all'; t.repo_count = t.login === 'acme' ? 3 : 0; sync(t) }
 const users = [
-  { id: 1, email: 'admin@contoh.com', role: 'admin', disabled: false, created_at: min(9000), last_login: min(3), tenants: 0 },
-  { id: 2, email: 'budi@contoh.com', role: 'admin', disabled: false, created_at: min(5000), last_login: min(600), tenants: 0 },
-  { id: 3, email: 'octo@contoh.com', role: 'user', github_login: 'octocat', avatar: '', disabled: false, created_at: min(3000), last_login: min(90), tenants: 2 },
-  { id: 4, email: 'nusa@contoh.com', role: 'user', github_login: 'nusa-dev', avatar: '', disabled: true, created_at: min(2000), last_login: min(4000), tenants: 1 },
+  { id: 1, email: 'admin@contoh.com', role: 'admin', super_admin: true, has_password: true, disabled: false, created_at: min(9000), last_login: min(3), tenants: 0 },
+  { id: 2, email: 'budi@contoh.com', role: 'admin', has_password: true, disabled: false, created_at: min(5000), last_login: min(600), tenants: 0 },
+  { id: 3, email: 'octo@contoh.com', role: 'user', github_login: 'octocat', avatar: '', has_password: true, disabled: false, created_at: min(3000), last_login: min(90), tenants: 2 },
+  { id: 4, email: 'nusa@contoh.com', role: 'user', github_login: 'nusa-dev', avatar: '', has_password: true, disabled: true, created_at: min(2000), last_login: min(4000), tenants: 1 },
   { id: 5, email: '9001+rina-dev@users.noreply.github.com', role: 'user', github_login: 'rina-dev', avatar: '', disabled: false, created_at: min(80), last_login: min(70), tenants: 1 },
 ]
 const myRepos = ['octocat/hello-world', 'octocat/site', 'octocat/dotfiles', 'octocat/secret-lab'].map((n, i) => ({ full_name: n.replace('octocat', 'budi-dev'), private: i === 3, selected: i < 2 }))
@@ -136,7 +136,7 @@ const fleetOf = (all) => {
 const more = {
   hosts: Array.from({ length: 180 }, (_, i) => ({ ...hosts[0], id: 'h-banyak-' + i, name: `node-${String(i + 1).padStart(3, '0')}`, agent_version: 'v0.5.1', used_vcpu: (i * 7) % 33, active_vms: (i * 3) % 12, status: i % 60 === 9 ? 'unhealthy' : 'active' })),
   tenants: Array.from({ length: 260 }, (_, i) => ({ ...tenants[2], installation_id: 12000000 + i, login: `tim-${i + 1}`, jobs_today: (i * 13) % 200, suspended: i % 17 === 5 })),
-  users: Array.from({ length: 340 }, (_, i) => ({ id: 100 + i, email: `orang${i + 1}@contoh.com`, role: i % 20 ? 'user' : 'admin', disabled: i % 11 === 3, created_at: min(3000), last_login: i % 4 ? min(i * 9) : null, tenants: i % 3 })),
+  users: Array.from({ length: 340 }, (_, i) => ({ id: 100 + i, email: `orang${i + 1}@contoh.com`, role: i % 20 ? 'user' : 'admin', has_password: i % 5 > 0, disabled: i % 11 === 3, created_at: min(3000), last_login: i % 4 ? min(i * 9) : null, tenants: i % 3 })),
   invites: Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, email: `undangan${i + 1}@contoh.com`, role: 'user', expires_at: min(-9000), created_at: min(i) })),
   repos: Array.from({ length: 640 }, (_, i) => ({ full_name: `budi-dev/layanan-${String(i + 1).padStart(3, '0')}`, private: i % 3 === 0, selected: i % 40 === 0 })),
 }
@@ -261,8 +261,8 @@ export function mockApi(opts = {}) {
         if (p === '/users/invite') { const b = JSON.parse(body || '{}'); invites.unshift({ id: Date.now() % 1e6, email: b.email, role: b.role || 'user', expires_at: min(-10080), created_at: min(0) }); return send(res, 201, { email: b.email, sent: false, link: 'http://localhost:5173/#/invite/mock-token', error: 'SMTP belum diatur.' }) }
         if (p.startsWith('/invites/') && m === 'DELETE') { invites.splice(0, 1); return send(res, 200, { ok: true }) }
         if (p === '/users' && m === 'GET') { const l = big('users', users).filter((u) => u.role === sp.get('role')); return send(res, 200, pageOf(l.filter((u) => has(q, u.email, u.github_login)), at, l.length)) }
-        if (p === '/users' && m === 'POST') { const b = JSON.parse(body || '{}'); users.push({ id: users.length + 1, email: b.email, role: b.role || 'user', disabled: false, created_at: min(0), tenants: 0 }); return send(res, 201, { ok: true }) }
-        if (p.startsWith('/users/')) { const u = users.find((x) => String(x.id) === p.slice(7)); if (m === 'DELETE') users.splice(users.indexOf(u), 1); else u.disabled = JSON.parse(body || '{}').disabled; return send(res, 200, { ok: true }) }
+        if (p === '/users' && m === 'POST') { const b = JSON.parse(body || '{}'); users.push({ id: users.length + 1, email: b.email, role: b.role || 'user', has_password: true, disabled: false, created_at: min(0), tenants: 0 }); return send(res, 201, { ok: true }) }
+        if (p.startsWith('/users/')) { const u = users.find((x) => String(x.id) === p.slice(7)); if (m === 'DELETE') users.splice(users.indexOf(u), 1); else { const b = JSON.parse(body || '{}'); if (b.role) u.role = b.role; else u.disabled = b.disabled } return send(res, 200, { ok: true }) }
         if (p === '/signup') { openSignup = JSON.parse(body || '{}').open; return send(res, 200, { open: openSignup }) }
         if (p === '/github/oauth') return send(res, 200, { ok: true })
         if (p === '/overview') return send(res, 200, { ...overview(), fleet: fleetOf(allHosts) })

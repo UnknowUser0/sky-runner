@@ -402,14 +402,27 @@ func (c *Console) userPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Disabled *bool `json:"disabled"`
+		Disabled *bool   `json:"disabled"`
+		Role     *string `json:"role"` // "admin": naikkan, "user": turunkan
 	}
-	if !readJSON(w, r, &in) || in.Disabled == nil {
+	if !readJSON(w, r, &in) {
 		return
 	}
 	ctx, cancel := timeout(r)
 	defer cancel()
-	c.userResult(w, c.A.SetUserDisabled(ctx, id, *in.Disabled))
+	switch {
+	case in.Role != nil:
+		me := c.user(r)
+		err := c.A.SetUserRole(ctx, id, *in.Role, me.Username)
+		if err == nil {
+			c.Log.Info("peran pengguna diubah lewat konsol", "user_id", id, "role", *in.Role, "by", me.Username)
+		}
+		c.userResult(w, err)
+	case in.Disabled != nil:
+		c.userResult(w, c.A.SetUserDisabled(ctx, id, *in.Disabled))
+	default:
+		jsonErr(w, http.StatusBadRequest, "isi disabled atau role")
+	}
 }
 
 func (c *Console) userDelete(w http.ResponseWriter, r *http.Request) {
@@ -424,8 +437,8 @@ func (c *Console) userDelete(w http.ResponseWriter, r *http.Request) {
 
 func (c *Console) userResult(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrConflict):
-		jsonErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrProtected):
+		jsonErr(w, http.StatusForbidden, err.Error())
 	case err != nil:
 		c.fail(w, err)
 	default:

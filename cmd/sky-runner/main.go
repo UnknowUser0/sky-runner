@@ -53,7 +53,7 @@ Pemakaian:
                       --max-minutes-per-day N --max-job-timeout N --allow-fork-jobs BOOL
                       --runner-group-id N --suspended BOOL]
   sky-runner logs <job-id> riwayat VM sebuah job
-  sky-runner users [set-password <email>] | [set-email <lama> <baru>]  daftar akun / reset password (stdin) / ganti email
+  sky-runner users [set-password <email>] | [set-email <lama> <baru>] | [set-super <email>]  daftar akun / reset password (stdin) / ganti email / pindah super admin
   sky-runner doctor        cek konfigurasi, database, host, dan GitHub App
   sky-runner version
 

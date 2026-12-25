@@ -168,8 +168,8 @@ func cmdHosts(args []string) error {
 	return nil
 }
 
-// cmdUsers: daftar akun admin, atau reset password (baru dibaca dari stdin supaya
-// tidak muncul di riwayat shell atau daftar proses).
+// cmdUsers: daftar akun, reset password (baru dibaca dari stdin supaya tidak muncul di
+// riwayat shell atau daftar proses), atau pindahkan super admin (hanya bisa dari server).
 func cmdUsers(args []string) error {
 	st, _, closeFn, err := openStore()
 	if err != nil {
@@ -204,18 +204,29 @@ func cmdUsers(args []string) error {
 		fmt.Println("email diganti; masuk dengan email baru")
 		return nil
 	}
-	if len(args) > 0 {
-		return errors.New("pemakaian: sky-runner users [set-password <email>] [set-email <lama> <email-baru>]")
+	if len(args) == 2 && args[0] == "set-super" {
+		if err := st.SetSuperAdmin(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Println("super admin dipindahkan ke " + args[1])
+		return nil
 	}
-	us, err := st.Users(ctx)
+	if len(args) > 0 {
+		return errors.New("pemakaian: sky-runner users [set-password <email>] [set-email <lama> <email-baru>] [set-super <email>]")
+	}
+	us, err := st.ListUsers(ctx)
 	if err != nil {
 		return err
 	}
 	var rows [][]string
 	for _, u := range us {
-		rows = append(rows, []string{strconv.FormatInt(u.ID, 10), u.Username})
+		role := u.Role
+		if u.SuperAdmin {
+			role = "super admin"
+		}
+		rows = append(rows, []string{strconv.FormatInt(u.ID, 10), u.Username, role})
 	}
-	table(os.Stdout, "ID\tEMAIL", rows)
+	table(os.Stdout, "ID\tEMAIL\tPERAN", rows)
 	return nil
 }
 

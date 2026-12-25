@@ -68,6 +68,15 @@
   const toggle = (u) => act(() => api('PATCH', '/users/' + u.id, { disabled: !u.disabled }))
   const remove = async (u) =>
     (await confirmDialog({ title: tr('Hapus akun?'), message: tr('{name} tidak bisa masuk lagi. Tenant dan job-nya tidak ikut terhapus.', { name: userName(u) }), action: tr('Hapus akun'), danger: true })) && act(() => api('DELETE', '/users/' + u.id))
+  // Naik jadi admin hanya untuk akun aktif yang pernah masuk dengan password; server tetap memeriksa ulang.
+  const promotable = (u) => u.role === 'user' && !u.disabled && u.has_password && u.last_login
+  const setRole = async (u, role) => {
+    const name = userName(u)
+    const ok = await confirmDialog(role === 'admin'
+      ? { title: tr('Jadikan {name} admin?', { name }), message: tr('{name} bisa mengatur host, tenant, pengguna, dan semua pengaturan.', { name }), action: tr('Jadikan admin') }
+      : { title: tr('Jadikan {name} pengguna?', { name }), message: tr('Sesi admin {name} langsung berakhir. Setelah itu ia hanya bisa memilih repo miliknya sendiri.', { name }), action: tr('Jadikan pengguna') })
+    if (ok) act(() => api('PATCH', '/users/' + u.id, { role }))
+  }
   const revoke = (i) => act(() => api('DELETE', '/invites/' + i.id))
   async function signup(e) {
     const el = e.currentTarget, open = el.checked
@@ -83,11 +92,15 @@
 </script>
 
 {#snippet urow(u)}
-  <div class="tr fold" style="--cols: minmax(240px, 1fr) 130px 230px">
-    <span class="lead"><b>{self(u) ? tr('{name} (Anda)', { name: userName(u) }) : userName(u)}</b><small>{u.github_login ? tr('@{github_login}, {tenants} akun atau organisasi', { github_login: u.github_login, tenants: u.tenants }) : tr('GitHub belum dikaitkan')}, {u.last_login ? tr('masuk {last_login}', { last_login: ago(u.last_login) }) : tr('belum pernah masuk')}</small></span>
+  <div class="tr fold" style="--cols: minmax(240px, 1fr) 130px 340px">
+    <span class="lead"><b>{self(u) ? tr('{name} (Anda)', { name: userName(u) }) : userName(u)}</b><small>{#if u.super_admin}{tr('Super admin')}, {/if}{#if !u.has_password}{tr('hanya masuk lewat GitHub')}, {/if}{u.github_login ? tr('@{github_login}, {tenants} akun atau organisasi', { github_login: u.github_login, tenants: u.tenants }) : tr('GitHub belum dikaitkan')}, {u.last_login ? tr('masuk {last_login}', { last_login: ago(u.last_login) }) : tr('belum pernah masuk')}</small></span>
     {#if u.disabled}<Status kind="off" label={tr('Nonaktif')} />{:else}<Status kind="ok" label={tr('Aktif')} />{/if}
-    {#if !self(u)}
+    {#if u.super_admin && !self(u)}
+      <span class="end full soft">{tr('Tidak bisa diubah admin lain')}</span>
+    {:else if !self(u)}
       <span class="end full">
+        {#if u.role === 'admin'}<button class="btn text sm" onclick={() => setRole(u, 'user')} aria-label={tr('Jadikan {name} pengguna', { name: userName(u) })}>{tr('Jadikan pengguna')}</button>
+        {:else if promotable(u)}<button class="btn text sm" onclick={() => setRole(u, 'admin')} aria-label={tr('Jadikan {name} admin', { name: userName(u) })}>{tr('Jadikan admin')}</button>{/if}
         <button class="btn text sm" onclick={() => toggle(u)} aria-label={u.disabled ? tr('Aktifkan {name}', { name: userName(u) }) : tr('Nonaktifkan {name}', { name: userName(u) })}>{u.disabled ? tr('Aktifkan') : tr('Nonaktifkan')}</button>
         <button class="btn text sm danger" onclick={() => remove(u)} aria-label={tr('Hapus {name}', { name: userName(u) })}>{tr('Hapus')}</button>
       </span>
