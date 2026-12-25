@@ -8,6 +8,7 @@
   import Icon from '../../lib/Icon.svelte'
   import Machine from '../../lib/Machine.svelte'
   import Pill from '../../lib/Pill.svelte'
+  import Status from '../../lib/Status.svelte'
   import { tr, trh } from '../../lib/i18n.js'
 
   let { me, labels } = $props()
@@ -40,6 +41,7 @@
           <label data-on={r.name === pick ? '' : undefined}>
             <input class="sr" type="radio" name="label" value={r.name} checked={r.name === pick} onchange={() => (chosen = r.name)} />
             <span><code>{r.name}</code><small>{imageName(r.image)}, {size(r)}</small></span>
+            {#if r.enabled === false}<Status kind="off" label={tr('Nonaktif, hanya admin')} />{/if}
             {#if accounts.length && !r.yes.length}<span class="no"><Icon name="x" />{tr('Terlalu besar')}</span>{/if}
           </label>
         {/each}

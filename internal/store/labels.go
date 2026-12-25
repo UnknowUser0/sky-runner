@@ -43,13 +43,18 @@ func (s *Store) LabelSet(ctx context.Context) (*labels.Set, error) {
 		return nil, err
 	}
 	m := make(map[string]labels.Size, len(rows))
+	off := map[string]bool{}
 	for _, r := range rows {
-		if !r.Enabled {
-			continue // label nonaktif tidak dilayani
-		}
 		m[r.Name] = r.size()
+		if !r.Enabled {
+			off[r.Name] = true // hanya tenant milik admin yang dilayani (queueJob)
+		}
 	}
-	return labels.New(m)
+	set, err := labels.New(m)
+	if err != nil {
+		return nil, err
+	}
+	return set.WithOff(off), nil
 }
 
 // SeedLabels mengisi tabel dari file hanya bila masih kosong (pemasangan baru atau upgrade).

@@ -62,3 +62,22 @@ func TestMatch(t *testing.T) {
 		}
 	}
 }
+
+// Label nonaktif tetap dikenali (Off=true) supaya store bisa melayani tenant milik admin.
+func TestMatchOff(t *testing.T) {
+	s, err := Load("../../config/labels.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = s.WithOff(map[string]bool{"sky-runner-small": true})
+	d := s.Match([]string{"sky-runner-small"})
+	if !d.Ours || !d.Off || d.Reject != "" || d.Size.VCPU != 2 {
+		t.Fatalf("small nonaktif: %+v", d)
+	}
+	if d := s.Match([]string{"sky-runner-medium"}); d.Off || d.Reject != "" {
+		t.Fatalf("medium aktif: %+v", d)
+	}
+	if got := strings.Join(s.Names(), ","); got != "sky-runner-large,sky-runner-medium" {
+		t.Fatalf("names = %s", got)
+	}
+}

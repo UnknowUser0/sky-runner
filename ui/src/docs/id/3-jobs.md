@@ -21,6 +21,7 @@ Alasannya tampil di halaman job. Job yang ditolak tetap terlihat *Queued* di Git
 | Alasan | Yang bisa dilakukan |
 |---|---|
 | Label tidak dikenal | Periksa ejaan `runs-on` dengan daftar di halaman [Label](/dashboard#/labels). |
+| Label sedang dinonaktifkan | Pakai label lain dari halaman [Label](/dashboard#/labels), atau minta admin mengaktifkannya lagi. |
 | Repo belum diaktifkan | Aktifkan repo itu di halaman [Repo](/dashboard#/repos). |
 | Ukuran VM melebihi batas | Pakai label yang lebih kecil, atau minta admin menaikkan batas. |
 | Kuota harian tercapai | Tunggu hari berikutnya. Hari kuota dihitung dalam UTC. |

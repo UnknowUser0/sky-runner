@@ -15,7 +15,7 @@ Admins sign in with email and password. Admin accounts can't sign in with GitHub
 
 ## Labels, limits, and tenants
 
-- [Labels](/dashboard#/labels) sets the names used in `runs-on` and their VM sizes.
+- [Labels](/dashboard#/labels) sets the names used in `runs-on` and their VM sizes. A label that's off isn't served for regular users, but tenants linked to an admin account can still use it.
 - [Limits](/dashboard#/limits) apply to every tenant.
 - [Tenants](/dashboard#/tenants) are the accounts or organizations that installed the GitHub App. Each tenant can get its own limits or be suspended.
 

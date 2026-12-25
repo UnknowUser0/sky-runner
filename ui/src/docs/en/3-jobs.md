@@ -21,6 +21,7 @@ The reason is shown on the job page. A rejected job still looks *Queued* on GitH
 | Reason | What you can do |
 |---|---|
 | Unknown label | Check the spelling of `runs-on` against the [Labels](/dashboard#/labels) page. |
+| Label is turned off | Use another label from the [Labels](/dashboard#/labels) page, or ask the admin to turn it back on. |
 | Repo isn't turned on | Turn on the repo on the [Repos](/dashboard#/repos) page. |
 | VM size over the limit | Use a smaller label, or ask the admin to raise the limit. |
 | Daily quota reached | Wait until the next day. Quota days are counted in UTC. |
