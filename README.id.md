@@ -47,7 +47,7 @@ Detail: [docs/architecture.md](docs/architecture.md). Model keamanan: [docs/secu
 | **Tidak didukung** | Container sistem: LXC, LXD, Proxmox CT, OpenVZ, Docker. Tidak ada `/dev/kvm` yang layak dan isolasinya lemah. Preflight akan menolak |
 | OS host | Debian 12 (kernel 6.1, divalidasi Firecracker) atau Ubuntu 24.04 LTS (kernel 6.8, best effort) |
 | Arsitektur | x86_64 (menjalankan image x64, dan ARM64 lewat emulasi) atau aarch64 (image ARM64 saja) |
-| Software | Control plane: Docker Compose atau Dokploy. Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang skrip, tanpa Docker) |
+| Software | Control plane: mesin x86_64 dengan Docker Engine dan Compose 2.23.1 atau lebih baru (image rilis hanya `linux/amd64`), atau Dokploy. Host agent: systemd, nftables, iproute2, e2fsprogs (dipasang skrip, tanpa Docker) |
 | Jaringan | Domain publik dengan reverse proxy ber-TLS milikmu (nginx, Caddy, Traefik, Dokploy) ke controller `:8080` |
 | Sumber daya | Minimal 4 GiB RAM dan 20 GiB disk; disarankan ≥ 16 GiB RAM dan ≥ 100 GiB disk |
 
@@ -68,6 +68,17 @@ sudo ./scripts/install-controller.sh     # Docker, control plane di 127.0.0.1:80
 # 2. Arahkan reverse proxy ber-TLS milikmu (https://runner.contoh.com) ke 127.0.0.1:8080.
 ```
 
+Skrip itu untuk Debian dan Ubuntu. Di distro lain, atau bila Docker kamu kelola sendiri, pakai Docker Compose langsung. Cukup dua file ([docs/install.md §5a](docs/install.md#5a-docker-compose-tanpa-skrip)):
+
+```bash
+mkdir -p ~/sky-runner && cd ~/sky-runner    # docker butuh sudo kecuali user-mu ada di grup docker
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.10.0/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.10.0/.env.example && chmod 600 .env
+nano .env                                # isi SKY_PUBLIC_URL dan POSTGRES_PASSWORD (mis. openssl rand -hex 24)
+docker compose config -q && docker compose pull && docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz  # ok
+```
+
 3. **Buka `https://runner.contoh.com`** (atau `http://localhost:8080` untuk mencoba). Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
 4. **Menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah tersedia, lalu isi App ID dan tempel private key. Tersimpan terenkripsi di database ([docs/install.md §4](docs/install.md#4-menghubungkan-github-app-dari-dashboard)).
 5. **Mesin → Host → Tambah host**: modal menampilkan satu perintah untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online. Setelah itu pilih image yang boleh dijalankan; tanpa image, host tidak menerima job:
@@ -80,9 +91,9 @@ curl -fsSL https://runner.contoh.com/install/agent.sh | sudo bash -s -- --contro
 
 Mau lebih banyak kapasitas? Ulangi langkah 5 di mesin ber-KVM lain (satu perintah per host). Tidak ada konfigurasi tambahan di controller; lihat [docs/install.md §5d](docs/install.md#5d-menambah-host-sebanyak-banyaknya).
 
-Memakai **Dokploy**: deploy `docker-compose.yml` repo ini sebagai service Compose, isi `SKY_PUBLIC_URL` di Environment (hanya itu), tambahkan domain ke service `controller` port 8080. Langkahnya di [docs/install.md §5c](docs/install.md#5c-control-plane-di-dokploy).
+Memakai **Dokploy**: deploy `docker-compose.yml` repo ini sebagai service Compose, isi `SKY_PUBLIC_URL` dan `POSTGRES_PASSWORD` di Environment, lalu tambahkan domain ke service `controller` port 8080. Langkahnya di [docs/install.md §5c](docs/install.md#5c-control-plane-di-dokploy). Semua variabel `.env` dijelaskan di [§5e](docs/install.md#5e-referensi-variabel-env).
 
-Panduan lengkap (peran, GitHub App, reverse proxy, Dokploy, banyak host, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
+Panduan lengkap (peran, GitHub App, reverse proxy, Compose tanpa skrip, Dokploy, variabel `.env`, banyak host, nested virtualization per platform, troubleshooting): [docs/install.md](docs/install.md).
 
 ## Label
 

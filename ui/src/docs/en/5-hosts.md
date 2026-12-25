@@ -5,7 +5,7 @@ This page is for admins. A machine that runs VMs is called a host.
 ## Requirements
 
 - An x86_64 or ARM64 CPU with KVM enabled: a physical machine, or a VM with nested virtualization.
-- Debian 12 is recommended. Ubuntu 24.04 works too.
+- Debian 12 is recommended. Ubuntu 24.04 works too. Other systems, such as Debian 13, get a warning from the check and aren't guaranteed.
 - Not a system container such as LXC, Proxmox CT, or OpenVZ.
 - WSL2 works for trying things out, but the host goes down when Windows sleeps.
 

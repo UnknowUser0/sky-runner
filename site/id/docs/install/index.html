@@ -73,16 +73,41 @@
 <p>sky-runner punya dua bagian. Control plane adalah situs web, antrean, dan databasenya. Host adalah mesin yang menjalankan VM. Keduanya boleh di satu mesin atau terpisah.</p>
 <h2>Yang dibutuhkan</h2>
 <ul>
-<li><strong>Untuk control plane:</strong> server Linux apa pun dengan Docker dan Compose. Tidak butuh KVM. Di Debian dan Ubuntu, skrip pemasang menambahkan Docker sendiri.</li>
+<li><strong>Untuk control plane:</strong> server Linux x86_64 dengan Docker Engine dan Compose 2.23.1 atau lebih baru, atau server Dokploy. Tidak butuh KVM. Image rilis hanya untuk x86_64. Di Debian dan Ubuntu, skrip pemasang menambahkan Docker sendiri.</li>
 <li><strong>Untuk host:</strong> mesin x86_64 atau ARM64 dengan KVM. Lihat <a href="../hosts/">Menambah mesin</a>.</li>
 <li><strong>Domain publik dengan HTTPS</strong>, lewat reverse proxy milik Anda, misalnya Caddy, nginx, Traefik, atau Dokploy. GitHub mengirim event ke alamat ini.</li>
 </ul>
 <h2>1. Jalankan control plane</h2>
+<p>Control plane terdiri dari controller, database Postgres, dan cache Redis yang dijalankan Docker Compose. Pilih salah satu dari tiga cara di bawah. Hasilnya sama, dan semuanya mengunduh image jadi, jadi tidak ada yang dikompilasi di server Anda.</p>
+<h3>Dengan skrip pemasang (Debian dan Ubuntu)</h3>
 <pre><code class="language-bash">git clone https://github.com/UnknowUser0/sky-runner.git &amp;&amp; cd sky-runner
 cp .env.example .env &amp;&amp; nano .env
 sudo ./scripts/install-controller.sh
 </code></pre>
-<p>Di <code>.env</code>, isi <code>SKY_PUBLIC_URL</code> dengan alamat yang akan dibuka orang, misalnya <code>https://runner.contoh.com</code>. <code>POSTGRES_PASSWORD</code> diisi acak oleh skrip bila Anda mengosongkannya. Image-nya tinggal diunduh, jadi tidak ada yang dikompilasi di server Anda.</p>
+<p>Di <code>.env</code>, isi <code>SKY_PUBLIC_URL</code> dengan alamat yang akan dibuka orang, misalnya <code>https://runner.contoh.com</code>. Skrip memasang Docker bila belum ada, mengisi <code>POSTGRES_PASSWORD</code> acak bila Anda mengosongkannya, lalu menjalankan semuanya.</p>
+<h3>Dengan Docker Compose</h3>
+<p>Pakai cara ini di distro lain, atau bila Docker Anda kelola sendiri. Cukup dua berkas dari rilis:</p>
+<pre><code class="language-bash">sudo mkdir -p /opt/sky-runner &amp;&amp; cd /opt/sky-runner
+V=0.10.0
+sudo curl -fsSLo docker-compose.yml &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml&quot;
+sudo curl -fsSLo .env &quot;https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example&quot;
+sudo chmod 600 .env
+sudo sed -i &quot;s|^SKY_PUBLIC_URL=.*|SKY_PUBLIC_URL=https://runner.contoh.com|&quot; .env
+sudo sed -i &quot;s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|&quot; .env
+sudo docker compose config -q
+sudo docker compose pull
+sudo docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz
+</code></pre>
+<p><code>docker compose config -q</code> tidak menampilkan apa pun bila <code>.env</code> sudah lengkap. Baris terakhir menampilkan <code>ok</code> begitu controller berjalan. Jalankan perintah <code>docker compose</code> berikutnya dari folder yang sama.</p>
+<h3>Di Dokploy</h3>
+<ol>
+<li>Buat service <strong>Compose</strong> dari repo Git <code>https://github.com/UnknowUser0/sky-runner.git</code>, dengan Compose path <code>./docker-compose.yml</code>.</li>
+<li>Di <strong>Environment</strong>, isi <code>SKY_PUBLIC_URL</code> dan <code>POSTGRES_PASSWORD</code>.</li>
+<li>Di <strong>Domains</strong>, tambahkan domain Anda ke service <code>controller</code> port <code>8080</code> dengan HTTPS.</li>
+<li>Tekan <strong>Deploy</strong>. Sertifikat diurus Dokploy, jadi langkah 2 di bawah bisa dilewati.</li>
+</ol>
+<p>Cara ini belum dicoba di server Dokploy sungguhan.</p>
 <p><strong>Simpan salinan <code>.env</code> di tempat aman.</strong> Password database juga mengenkripsi kredensial GitHub App, jadi jangan menggantinya nanti tanpa mengisi <code>SKY_MASTER_KEY</code> dengan nilai lama.</p>
 <h2>2. Atur reverse proxy</h2>
 <p>Control plane mendengarkan di <code>127.0.0.1:8080</code> lewat HTTP biasa. HTTPS diurus proxy Anda. Proxy butuh batas waktu baca minimal 45 detik, dukungan WebSocket, serta header <code>X-Forwarded-For</code> dan <code>X-Forwarded-Proto</code>.</p>
@@ -184,6 +209,68 @@ nestedVirtualization=true
 vmIdleTimeout=-1
 </code></pre>
 <p>Jalankan <code>wsl --shutdown</code>, buka WSL lagi, lalu tambahkan host-nya.</p>
+<h2>Pengaturan di .env</h2>
+<p>Yang wajib hanya <code>SKY_PUBLIC_URL</code> dan <code>POSTGRES_PASSWORD</code>. Setelah mengubah <code>.env</code>, jalankan <code>docker compose up -d</code> (di Dokploy, tekan <strong>Deploy</strong>).</p>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th scope="col">Pengaturan</th>
+<th scope="col">Bawaan</th>
+<th scope="col">Gunanya</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>SKY_PUBLIC_URL</code></td>
+<td>(wajib)</td>
+<td>Alamat https yang dibuka orang, tanpa path</td>
+</tr>
+<tr>
+<td><code>POSTGRES_PASSWORD</code></td>
+<td>(wajib)</td>
+<td>Password database. Juga mengenkripsi kredensial GitHub App bila <code>SKY_MASTER_KEY</code> kosong</td>
+</tr>
+<tr>
+<td><code>SKY_VERSION</code></td>
+<td>rilis terbaru</td>
+<td>Rilis control plane yang dijalankan</td>
+</tr>
+<tr>
+<td><code>SKY_HTTP_BIND</code>, <code>SKY_HTTP_PORT</code></td>
+<td><code>127.0.0.1</code>, <code>8080</code></td>
+<td>Tempat controller mendengarkan di server</td>
+</tr>
+<tr>
+<td><code>SKY_MASTER_KEY</code></td>
+<td>password database</td>
+<td>Isi dengan password lama bila Anda mengganti <code>POSTGRES_PASSWORD</code></td>
+</tr>
+<tr>
+<td><code>SKY_REDIS_URL</code></td>
+<td>Redis bawaan</td>
+<td>Server Redis lain, atau kosong untuk berjalan tanpa Redis</td>
+</tr>
+<tr>
+<td><code>SKY_TRUSTED_PROXIES</code></td>
+<td>jaringan lokal dan privat</td>
+<td>Proxy mana yang boleh memberi tahu alamat IP pengunjung</td>
+</tr>
+<tr>
+<td><code>SKY_LOG_LEVEL</code></td>
+<td><code>info</code></td>
+<td><code>debug</code>, <code>info</code>, <code>warn</code>, atau <code>error</code></td>
+</tr>
+<tr>
+<td><code>SKY_SMTP_*</code></td>
+<td>mati</td>
+<td>Mengirim undangan lewat email</td>
+</tr>
+<tr>
+<td><code>GRAFANA_ADMIN_*</code></td>
+<td><code>admin</code></td>
+<td>Login Grafana, hanya dengan <code>docker compose --profile monitoring up -d</code></td>
+</tr>
+</tbody></table></div>
+<p><code>SKY_MASTER_KEY</code>, <code>SKY_TRUSTED_PROXIES</code>, dan <code>SKY_LOG_LEVEL</code> berlaku dengan <code>docker-compose.yml</code> dari rilis setelah v0.10.0.</p>
 <h2>Undangan lewat email</h2>
 <p>Tanpa server email, dashboard menampilkan tautan undangan untuk Anda kirim sendiri. Supaya terkirim lewat email, isi baris <code>SKY_SMTP_*</code> di <code>.env</code>, lalu jalankan <code>docker compose up -d</code>.</p>
 <h2>Cadangan dan pembaruan</h2>
@@ -194,6 +281,10 @@ vmIdleTimeout=-1
 <pre><code class="language-bash">git fetch --tags &amp;&amp; git checkout vX.Y.Z
 sudo ./scripts/install-controller.sh
 </code></pre>
+<p>Bila Anda memasang dengan Docker Compose, unduh lagi <code>docker-compose.yml</code> rilis itu seperti di langkah 1, biarkan <code>.env</code> Anda, lalu jalankan:</p>
+<pre><code class="language-bash">sudo docker compose pull &amp;&amp; sudo docker compose up -d --wait --remove-orphans
+</code></pre>
+<p>Di Dokploy, ubah <code>SKY_VERSION</code> di <strong>Environment</strong>, lalu tekan <strong>Deploy</strong>.</p>
 <p>Setelah itu tekan <strong>Upgrade agent</strong> di tiap host yang ditandai lama.</p>
 <h2>Bila ada masalah</h2>
 <div class="wrap"><table>
@@ -204,6 +295,14 @@ sudo ./scripts/install-controller.sh
 </tr>
 </thead>
 <tbody><tr>
+<td><code>docker compose</code> menulis <code>required variable ... is missing a value</code></td>
+<td>Isi pengaturan itu di <code>.env</code>, dan jalankan perintahnya dari folder yang berisi <code>.env</code>.</td>
+</tr>
+<tr>
+<td><code>docker compose pull</code> menulis <code>no matching manifest</code></td>
+<td>Image rilis hanya berjalan di x86_64. Pakai server x86_64.</td>
+</tr>
+<tr>
 <td>Situs tidak terbuka, atau GitHub melaporkan <code>502</code></td>
 <td>Jalankan <code>curl http://127.0.0.1:8080/healthz</code> di server. Bila berhasil, periksa proxy Anda.</td>
 </tr>

@@ -5,7 +5,7 @@ Halaman ini untuk admin. Mesin yang menjalankan VM disebut host.
 ## Syarat
 
 - CPU x86_64 atau ARM64 dengan KVM aktif: mesin fisik, atau VM dengan nested virtualization.
-- Debian 12 disarankan. Ubuntu 24.04 juga bisa.
+- Debian 12 disarankan. Ubuntu 24.04 juga bisa. Sistem lain, misalnya Debian 13, mendapat peringatan dari pemeriksaan dan tidak dijamin.
 - Bukan container sistem seperti LXC, Proxmox CT, atau OpenVZ.
 - WSL2 bisa untuk uji coba, tetapi host ikut mati saat Windows tidur.
 

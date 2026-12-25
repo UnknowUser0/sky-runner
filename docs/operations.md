@@ -125,6 +125,8 @@ git fetch --tags && git checkout v<versi-baru>
 sudo ./scripts/install-controller.sh    # pull image controller versi itu
 ```
 
+Dipasang dengan Docker Compose tanpa skrip ([install.md §5a](install.md#5a-docker-compose-tanpa-skrip)): backup database, unduh ulang `docker-compose.yml` dari tag baru (jangan timpa `.env`), ubah `SKY_VERSION` di `.env`, lalu `docker compose pull && docker compose up -d --wait --remove-orphans`.
+
 Dokploy: backup database dulu (`docker exec <container-postgres> pg_dump ...`), ubah `SKY_VERSION` di tab Environment, lalu Deploy.
 
 Migrasi database berjalan otomatis saat controller start dan **hanya maju**. Controller memakai advisory lock, jadi aman bila ter-restart di tengah migrasi.
@@ -341,7 +343,7 @@ Untuk maintainer, sebelum memberi tag `vX.Y.Z`:
 4. Cek ulang versi yang dipin: image Postgres, Redis (juga di `ci.yml`), Prometheus, Grafana, Go, Firecracker (dan checksum), kernel guest, Actions runner (dan checksum), image Ubuntu dan Debian (`image/Dockerfile`).
 5. Cek `GITHUB_API_VERSION` masih didukung GitHub.
 6. Catatan rilis menyebut: migrasi database (dan bahwa rollback butuh restore), perubahan konfigurasi atau `.env`, perubahan label default, perubahan kebijakan keamanan.
-7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), `.env.example`, `README.md`, dan `README.id.md`, tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `ci` membangun image controller (GHCR) dan `sky-agent`, lalu membuat GitHub Release. Base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation) hanya dibangun bila `image/VERSION` belum punya rilis, dan terbit sebagai rilis `image-vX.Y.Z`; build kernel di runner GitHub butuh waktu.
+7. Naikkan default `SKY_VERSION` di `docker-compose.yml` (`${SKY_VERSION:-X.Y.Z}`), `.env.example`, `README.md`, dan `README.id.md`, serta contoh versi di `docs/install.md` (§5a, §5e) dan `ui/site/*/install.md` (cari dengan `grep -rn '<versi-lama>' README* docs/install.md ui/site`, lalu `bun site/build.js` di `ui/`), tulis `docs/releases/vX.Y.Z.md`, merge ke `main`, lalu push tag `vX.Y.Z`. Workflow `ci` membangun image controller (GHCR) dan `sky-agent`, lalu membuat GitHub Release. Base image (`vmlinux`, `rootfs.ext4.gz`, `SHA256SUMS`, attestation) hanya dibangun bila `image/VERSION` belum punya rilis, dan terbit sebagai rilis `image-vX.Y.Z`; build kernel di runner GitHub butuh waktu.
    Bila PR mengubah agent atau image, naikkan `cmd/sky-agent/VERSION` atau `image/VERSION` di PR yang sama; CI menolak bila lupa. Paket Ubuntu dan Debian di image hanya diperbarui saat `image/VERSION` naik, jadi naikkan juga secara berkala untuk patch keamanan.
 8. Rilis yang sudah terbit tidak bisa diubah, dan tag `v*` serta `image-v*` tidak bisa dipindah atau dihapus (ruleset repo). Bila ada yang salah, terbitkan versi baru.
 9. Setelah rilis jadi, cek `gh attestation verify` pada image dan satu aset, lalu uji `install-controller.sh` di mesin bersih.

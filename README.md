@@ -54,7 +54,7 @@ More detail: [architecture](docs/architecture.md) and [security model](docs/secu
 | **Not supported** | System containers: LXC, LXD, Proxmox CT, OpenVZ, Docker. The preflight check rejects them |
 | Host OS | Debian 12 (kernel 6.1, validated by Firecracker) or Ubuntu 24.04 LTS (kernel 6.8, best effort) |
 | Architecture | x86_64 (runs x64 images, and ARM64 through slow emulation) or aarch64 (ARM64 images only) |
-| Software | Control plane: Docker Compose. Host agent: systemd, nftables, iproute2, e2fsprogs, installed by the script. The agent doesn't need Docker |
+| Software | Control plane: an x86_64 machine with Docker Engine and Compose 2.23.1 or newer (the release image is `linux/amd64` only), or Dokploy. Host agent: systemd, nftables, iproute2, e2fsprogs, installed by the script. The agent doesn't need Docker |
 | Network | A public domain with your own TLS reverse proxy (nginx, Caddy, Traefik, Dokploy) in front of the controller on port 8080 |
 | Resources | At least 4 GiB RAM and 20 GiB disk. 16 GiB RAM and 100 GiB disk or more recommended |
 
@@ -72,6 +72,19 @@ cp .env.example .env && nano .env        # set SKY_PUBLIC_URL=https://runner.exa
 sudo ./scripts/install-controller.sh     # installs Docker if needed, listens on 127.0.0.1:8080
 ```
 
+The script is for Debian and Ubuntu. On another distro, or if you manage Docker yourself, use Compose directly. Only two files are needed:
+
+```bash
+mkdir -p ~/sky-runner && cd ~/sky-runner    # docker needs sudo unless you are in the docker group
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.10.0/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.10.0/.env.example && chmod 600 .env
+nano .env                                # set SKY_PUBLIC_URL, and POSTGRES_PASSWORD (e.g. openssl rand -hex 24)
+docker compose config -q && docker compose pull && docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz  # ok
+```
+
+On Dokploy, deploy this repository as a Compose service, set `SKY_PUBLIC_URL` and `POSTGRES_PASSWORD` under Environment, and add your domain to the `controller` service on port 8080. Every `.env` variable is listed in the [installation guide](docs/install.md#5e-referensi-variabel-env).
+
 **2. Point your TLS reverse proxy** at `127.0.0.1:8080`.
 
 **3. Open `https://runner.example.com` right away** and create the super admin account. Until an account exists, anyone who reaches the address can create it.
@@ -88,7 +101,7 @@ When the host is online, choose which images it may run. A host without an image
 
 **6. Install the GitHub App** on your account or organization using the link in the dashboard, and write `runs-on: sky-runner-medium`.
 
-For more capacity, repeat step 5 on another machine. The [installation guide](docs/install.md) covers proxies, Dokploy, nested virtualization, and troubleshooting.
+For more capacity, repeat step 5 on another machine. The [installation guide](docs/install.md) covers Compose without the script, every `.env` variable, proxies, Dokploy, nested virtualization, and troubleshooting.
 
 ## Labels
 

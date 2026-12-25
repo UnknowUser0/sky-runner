@@ -4,11 +4,15 @@ sky-runner punya dua bagian. Control plane adalah situs web, antrean, dan databa
 
 ## Yang dibutuhkan
 
-- **Untuk control plane:** server Linux apa pun dengan Docker dan Compose. Tidak butuh KVM. Di Debian dan Ubuntu, skrip pemasang menambahkan Docker sendiri.
+- **Untuk control plane:** server Linux x86_64 dengan Docker Engine dan Compose 2.23.1 atau lebih baru, atau server Dokploy. Tidak butuh KVM. Image rilis hanya untuk x86_64. Di Debian dan Ubuntu, skrip pemasang menambahkan Docker sendiri.
 - **Untuk host:** mesin x86_64 atau ARM64 dengan KVM. Lihat [Menambah mesin](/#/docs/hosts).
 - **Domain publik dengan HTTPS**, lewat reverse proxy milik Anda, misalnya Caddy, nginx, Traefik, atau Dokploy. GitHub mengirim event ke alamat ini.
 
 ## 1. Jalankan control plane
+
+Control plane terdiri dari controller, database Postgres, dan cache Redis yang dijalankan Docker Compose. Pilih salah satu dari tiga cara di bawah. Hasilnya sama, dan semuanya mengunduh image jadi, jadi tidak ada yang dikompilasi di server Anda.
+
+### Dengan skrip pemasang (Debian dan Ubuntu)
 
 ```bash
 git clone https://github.com/UnknowUser0/sky-runner.git && cd sky-runner
@@ -16,7 +20,36 @@ cp .env.example .env && nano .env
 sudo ./scripts/install-controller.sh
 ```
 
-Di `.env`, isi `SKY_PUBLIC_URL` dengan alamat yang akan dibuka orang, misalnya `https://runner.contoh.com`. `POSTGRES_PASSWORD` diisi acak oleh skrip bila Anda mengosongkannya. Image-nya tinggal diunduh, jadi tidak ada yang dikompilasi di server Anda.
+Di `.env`, isi `SKY_PUBLIC_URL` dengan alamat yang akan dibuka orang, misalnya `https://runner.contoh.com`. Skrip memasang Docker bila belum ada, mengisi `POSTGRES_PASSWORD` acak bila Anda mengosongkannya, lalu menjalankan semuanya.
+
+### Dengan Docker Compose
+
+Pakai cara ini di distro lain, atau bila Docker Anda kelola sendiri. Cukup dua berkas dari rilis:
+
+```bash
+sudo mkdir -p /opt/sky-runner && cd /opt/sky-runner
+V=0.10.0
+sudo curl -fsSLo docker-compose.yml "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/docker-compose.yml"
+sudo curl -fsSLo .env "https://raw.githubusercontent.com/UnknowUser0/sky-runner/v$V/.env.example"
+sudo chmod 600 .env
+sudo sed -i "s|^SKY_PUBLIC_URL=.*|SKY_PUBLIC_URL=https://runner.contoh.com|" .env
+sudo sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
+sudo docker compose config -q
+sudo docker compose pull
+sudo docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+`docker compose config -q` tidak menampilkan apa pun bila `.env` sudah lengkap. Baris terakhir menampilkan `ok` begitu controller berjalan. Jalankan perintah `docker compose` berikutnya dari folder yang sama.
+
+### Di Dokploy
+
+1. Buat service **Compose** dari repo Git `https://github.com/UnknowUser0/sky-runner.git`, dengan Compose path `./docker-compose.yml`.
+2. Di **Environment**, isi `SKY_PUBLIC_URL` dan `POSTGRES_PASSWORD`.
+3. Di **Domains**, tambahkan domain Anda ke service `controller` port `8080` dengan HTTPS.
+4. Tekan **Deploy**. Sertifikat diurus Dokploy, jadi langkah 2 di bawah bisa dilewati.
+
+Cara ini belum dicoba di server Dokploy sungguhan.
 
 **Simpan salinan `.env` di tempat aman.** Password database juga mengenkripsi kredensial GitHub App, jadi jangan menggantinya nanti tanpa mengisi `SKY_MASTER_KEY` dengan nilai lama.
 
@@ -123,6 +156,25 @@ vmIdleTimeout=-1
 
 Jalankan `wsl --shutdown`, buka WSL lagi, lalu tambahkan host-nya.
 
+## Pengaturan di .env
+
+Yang wajib hanya `SKY_PUBLIC_URL` dan `POSTGRES_PASSWORD`. Setelah mengubah `.env`, jalankan `docker compose up -d` (di Dokploy, tekan **Deploy**).
+
+| Pengaturan | Bawaan | Gunanya |
+|---|---|---|
+| `SKY_PUBLIC_URL` | (wajib) | Alamat https yang dibuka orang, tanpa path |
+| `POSTGRES_PASSWORD` | (wajib) | Password database. Juga mengenkripsi kredensial GitHub App bila `SKY_MASTER_KEY` kosong |
+| `SKY_VERSION` | rilis terbaru | Rilis control plane yang dijalankan |
+| `SKY_HTTP_BIND`, `SKY_HTTP_PORT` | `127.0.0.1`, `8080` | Tempat controller mendengarkan di server |
+| `SKY_MASTER_KEY` | password database | Isi dengan password lama bila Anda mengganti `POSTGRES_PASSWORD` |
+| `SKY_REDIS_URL` | Redis bawaan | Server Redis lain, atau kosong untuk berjalan tanpa Redis |
+| `SKY_TRUSTED_PROXIES` | jaringan lokal dan privat | Proxy mana yang boleh memberi tahu alamat IP pengunjung |
+| `SKY_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, atau `error` |
+| `SKY_SMTP_*` | mati | Mengirim undangan lewat email |
+| `GRAFANA_ADMIN_*` | `admin` | Login Grafana, hanya dengan `docker compose --profile monitoring up -d` |
+
+`SKY_MASTER_KEY`, `SKY_TRUSTED_PROXIES`, dan `SKY_LOG_LEVEL` berlaku dengan `docker-compose.yml` dari rilis setelah v0.10.0.
+
 ## Undangan lewat email
 
 Tanpa server email, dashboard menampilkan tautan undangan untuk Anda kirim sendiri. Supaya terkirim lewat email, isi baris `SKY_SMTP_*` di `.env`, lalu jalankan `docker compose up -d`.
@@ -142,12 +194,22 @@ git fetch --tags && git checkout vX.Y.Z
 sudo ./scripts/install-controller.sh
 ```
 
+Bila Anda memasang dengan Docker Compose, unduh lagi `docker-compose.yml` rilis itu seperti di langkah 1, biarkan `.env` Anda, lalu jalankan:
+
+```bash
+sudo docker compose pull && sudo docker compose up -d --wait --remove-orphans
+```
+
+Di Dokploy, ubah `SKY_VERSION` di **Environment**, lalu tekan **Deploy**.
+
 Setelah itu tekan **Upgrade agent** di tiap host yang ditandai lama.
 
 ## Bila ada masalah
 
 | Yang terlihat | Yang bisa dilakukan |
 |---|---|
+| `docker compose` menulis `required variable ... is missing a value` | Isi pengaturan itu di `.env`, dan jalankan perintahnya dari folder yang berisi `.env`. |
+| `docker compose pull` menulis `no matching manifest` | Image rilis hanya berjalan di x86_64. Pakai server x86_64. |
 | Situs tidak terbuka, atau GitHub melaporkan `502` | Jalankan `curl http://127.0.0.1:8080/healthz` di server. Bila berhasil, periksa proxy Anda. |
 | GitHub melaporkan `401` untuk webhook | Salin ulang webhook secret dari dashboard ke GitHub. |
 | GitHub melaporkan `503` untuk webhook | GitHub App belum terhubung. Selesaikan langkah 4. |

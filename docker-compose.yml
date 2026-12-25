@@ -67,6 +67,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-skyrunner}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SKY_DB_HOST: postgres:5432
+      # Kunci enkripsi kredensial GitHub App di database. Kosong = POSTGRES_PASSWORD.
+      SKY_MASTER_KEY: ${SKY_MASTER_KEY:-}
+      # CIDR proxy yang X-Forwarded-For-nya dipercaya. Kosong = loopback + jaringan privat.
+      SKY_TRUSTED_PROXIES: ${SKY_TRUSTED_PROXIES:-}
+      SKY_LOG_LEVEL: ${SKY_LOG_LEVEL:-info}
       # Isi SKY_REDIS_URL= (kosong) di .env untuk berjalan tanpa Redis, atau arahkan ke Redis lain.
       SKY_REDIS_URL: ${SKY_REDIS_URL-redis://redis:6379/0}
       # Email undangan pengguna (opsional; tanpa ini tautan undangan disalin manual).
