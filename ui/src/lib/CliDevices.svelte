@@ -12,7 +12,7 @@
 
 {#if err}<p class="error" role="alert">{err}</p>{/if}
 {#if items.length}
-  <section class="narrow">
+  <section>
     <div class="sec"><h2>{tr('Perangkat sky-sbx')}</h2></div>
     {#each items as t (t.id)}
       <div class="tr fold" style="--cols: minmax(0, 1fr) auto">

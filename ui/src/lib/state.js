@@ -1,5 +1,6 @@
 import { cap } from './format.js'
 import { list, num, tr, words } from './i18n.js'
+import { isForge, logins, platformName } from './platform.js'
 
 // Aturan keadaan armada, host, dan akun. Satu tempat, supaya semua halaman selalu sepakat.
 // kind: ok, busy (ramai), full (penuh), todo (perlu disiapkan), bad (bermasalah).
@@ -23,7 +24,7 @@ export function fleetState({ configured, o }) {
   const running = o.vms_by_status?.running ?? 0
   const wait = o.pending_requests
   const out = (kind, title, text) => ({ kind, title, text })
-  if (!configured) return out('bad', tr('GitHub belum terhubung'), tr('GitHub App belum terhubung, jadi belum ada job yang bisa masuk.'))
+  if (!configured) return out('bad', tr('Belum ada platform'), tr('Hubungkan GitHub, GitLab, atau Gitea supaya job bisa masuk.'))
   if (!total) return out('todo', tr('Belum ada host'), tr('Tambahkan satu mesin Linux ber-KVM supaya job bisa berjalan.'))
   if (!open && no_image) return out('todo', tr('Host belum punya image'), tr('Pilih image di halaman host supaya job bisa berjalan. {wait} job menunggu.', { wait }))
   if (!open) return out('bad', tr('Semua host berhenti'), tr('Tidak ada host yang menerima job. {wait} job menunggu.', { wait }))
@@ -36,13 +37,18 @@ export function fleetState({ configured, o }) {
   return out('ok', title, tr('{calm} Semua host sehat.', { calm }))
 }
 
+// Akun yang sudah bisa menerima job: di GitLab dan Gitea minimal satu repo harus diaktifkan dulu.
+export const usable = (me) => me.installations.filter((t) => !isForge(t.provider) || t.repo_count)
+
 // Keadaan dari sudut pandang satu pengguna. me = /me, running = jumlah job miliknya yang berjalan.
 export function userState({ me, running }) {
   const out = (kind, title, text) => ({ kind, title, text })
-  if (!me.user.github_login) return out('todo', tr('Mari mulai'), tr('Tiga langkah, lalu job GitHub Actions Anda berjalan di sini.'))
-  if (!me.installations.length) return out('busy', tr('Tinggal sedikit lagi'), tr('GitHub sudah terkait sebagai @{github_login}.', { github_login: me.user.github_login }))
-  if (!me.app_ready) return out('bad', tr('Belum bisa dipakai'), tr('Admin belum menghubungkan GitHub App, jadi job belum bisa masuk.'))
-  const open = me.installations.filter((t) => !t.suspended)
+  const linked = Object.entries(logins(me.user))
+  if (!linked.length) return out('todo', tr('Mari mulai'), tr('Tiga langkah, lalu job Anda berjalan di sini.'))
+  const use = usable(me)
+  if (!use.length) return out('busy', tr('Tinggal sedikit lagi'), tr('Sudah terkait: {accounts}.', { accounts: list(linked.map(([p, name]) => `${platformName(p)} @${name}`)) }))
+  if (!me.app_ready && !use.some((t) => isForge(t.provider))) return out('bad', tr('Belum bisa dipakai'), tr('Admin belum menghubungkan GitHub App, jadi job belum bisa masuk.'))
+  const open = use.filter((t) => !t.suspended)
   if (!open.length) return out('bad', tr('Akun ditangguhkan'), tr('Job baru tidak diterima. Hubungi admin untuk membukanya lagi.'))
   if (!me.hosts_ready) return out('bad', tr('Runner sedang terputus'), tr('Tidak ada mesin yang aktif saat ini. Job tetap masuk antrean dan berjalan begitu mesin kembali.'))
   const title = running ? tr('{count} job Anda jalan', { n: running, count: cap(words(running)) }) : tr('Siap menerima job')

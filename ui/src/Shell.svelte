@@ -45,7 +45,7 @@
 
   const section = $derived(route.seg[0] ?? '')
   const id = $derived(route.seg[1])
-  const state = $derived(fleet.o ? fleetState({ configured: st.github_configured, o: fleet.o }) : null)
+  const state = $derived(fleet.o ? fleetState({ configured: st.connected, o: fleet.o }) : null)
   const down = $derived(fleet.o?.fleet.down ?? 0)
   const nav = $derived([
     { key: '', label: tr('Ringkasan'), icon: 'home' },
@@ -61,8 +61,7 @@
       { key: 'limits', label: tr('Limit') },
     ] },
     { label: tr('Pengaturan'), icon: 'gear', items: [
-      { key: 'settings/github', label: 'GitHub App', flag: !st.github_configured },
-      { key: 'settings/forges', label: tr('Gitea dan GitLab') },
+      { key: 'settings/apps', label: tr('Aplikasi'), flag: !st.connected },
       { key: 'settings/updates', label: tr('Pembaruan'), flag: !!st.update?.available },
       { key: 'settings/account', label: tr('Akun') },
     ] },

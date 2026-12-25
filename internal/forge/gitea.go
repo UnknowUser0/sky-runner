@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/UnknowUser0/sky-runner/internal/labels"
@@ -82,7 +83,7 @@ func (g gitea) event(ctx context.Context, m *Manager, c *conn, r *http.Request, 
 	ev := &store.JobEvent{Action: p.Action, ExternalID: p.Job.ID, RunID: p.Job.RunID, RunAttempt: p.Job.RunAttempt,
 		RepoFullName: p.Repository.FullName, RepoPrivate: p.Repository.Private, JobName: p.Job.Name,
 		RunnerName: p.Job.RunnerName, Conclusion: p.Job.Conclusion, HTMLURL: p.Job.HTMLURL}
-	if ev.Action == "queued" && !ev.RepoPrivate && underOwner(ev.RepoFullName, c.owner) {
+	if ev.Action == "queued" && !ev.RepoPrivate && c.covers(ev.RepoFullName) {
 		fork, err := g.isFork(ctx, c, ev.RepoFullName, ev.RunID)
 		if err != nil { // job ditahan, lalu dicek lagi oleh reconciler
 			m.Log.Warn("cek fork gagal, dicoba lagi", "forge", c.id, "job", ev.ExternalID, "err", err)
@@ -156,4 +157,75 @@ func (g gitea) register(ctx context.Context, c *conn, t *store.JITTarget, vmID s
 
 func (g gitea) deleteRunner(ctx context.Context, c *conn, repo string, id int64) error {
 	return g.api(ctx, c, http.MethodDelete, fmt.Sprintf("%s/actions/runners/%d", repoPath(repo), id), nil, nil)
+}
+
+func (gitea) oauth() oauth {
+	return oauth{"/login/oauth/authorize", "/login/oauth/access_token", "read:user write:repository"}
+}
+
+func (g gitea) me(ctx context.Context, c *conn) (int64, string, error) {
+	var u struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	}
+	err := g.api(ctx, c, http.MethodGet, "/user", nil, &u)
+	return u.ID, u.Login, err
+}
+
+type giteaRepo struct {
+	ID          int64  `json:"id"`
+	FullName    string `json:"full_name"`
+	Private     bool   `json:"private"`
+	Archived    bool   `json:"archived"`
+	HasActions  *bool  `json:"has_actions"`
+	Permissions struct {
+		Admin bool `json:"admin"`
+	} `json:"permissions"`
+}
+
+func (g gitea) repos(ctx context.Context, c *conn) ([]Repo, error) {
+	out := []Repo{}
+	// Halaman kosong menandai akhir: server boleh memberi kurang dari limit yang diminta.
+	for page := 1; page <= 20; page++ {
+		var l []giteaRepo
+		if err := g.api(ctx, c, http.MethodGet, fmt.Sprintf("/user/repos?limit=50&page=%d", page), nil, &l); err != nil {
+			return nil, err
+		}
+		if len(l) == 0 {
+			break
+		}
+		for _, r := range l {
+			if r.Permissions.Admin && !r.Archived && (r.HasActions == nil || *r.HasActions) {
+				out = append(out, Repo{ID: r.ID, Name: r.FullName, Private: r.Private})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (g gitea) repo(ctx context.Context, c *conn, id int64) (Repo, error) {
+	var r giteaRepo
+	err := g.api(ctx, c, http.MethodGet, fmt.Sprintf("/repositories/%d", id), nil, &r)
+	return Repo{ID: r.ID, Name: r.FullName, Private: r.Private}, err
+}
+
+func (g gitea) addHook(ctx context.Context, c *conn, r Repo, url, secret string) (int64, error) {
+	var h struct {
+		ID     int64    `json:"id"`
+		Events []string `json:"events"`
+	}
+	in := map[string]any{"type": "gitea", "active": true, "events": []string{"workflow_job"},
+		"config": map[string]string{"url": url, "content_type": "json", "secret": secret}}
+	if err := g.api(ctx, c, http.MethodPost, repoPath(r.Name)+"/hooks", in, &h); err != nil {
+		return 0, err
+	}
+	if !slices.Contains(h.Events, "workflow_job") { // server lama mengabaikan event yang tidak dikenalnya
+		_ = g.deleteHook(ctx, c, r, h.ID)
+		return 0, invalid("versi Gitea ini belum mengirim webhook job")
+	}
+	return h.ID, nil
+}
+
+func (g gitea) deleteHook(ctx context.Context, c *conn, r Repo, hook int64) error {
+	return g.api(ctx, c, http.MethodDelete, fmt.Sprintf("%s/hooks/%d", repoPath(r.Name), hook), nil, nil)
 }

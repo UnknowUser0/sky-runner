@@ -71,7 +71,7 @@ type ActiveRunner struct {
 
 // PrivateAccess: hubungan user dengan instalasi pemilik repo privat.
 type PrivateAccess struct {
-	Owner    bool // akun pribadi milik user sendiri
+	Owner    bool // akun pribadi milik user sendiri, atau akun GitLab/Gitea yang ia kaitkan
 	Member   bool // organisasi; akses per repo masih harus dicek ke GitHub
 	Login    string
 	GitHubID int64
@@ -81,9 +81,10 @@ func (s *Store) PrivateAccess(ctx context.Context, userID, installation int64) (
 	var a PrivateAccess
 	err := s.Pool.QueryRow(ctx, `
 		SELECT coalesce(u.github_login, ''), coalesce(u.github_id, 0),
-		  t.account_type = 'User' AND lower(t.account_login) = lower(u.github_login), t.account_type = 'Organization'
+		  t.provider <> 'github' OR (t.account_type = 'User' AND lower(t.account_login) = lower(u.github_login)),
+		  t.provider = 'github' AND t.account_type = 'Organization'
 		FROM user_installations ui JOIN users u ON u.id = ui.user_id JOIN tenants t ON t.installation_id = ui.installation_id
-		WHERE ui.user_id = $1 AND ui.installation_id = $2 AND u.github_login IS NOT NULL`, userID, installation).
+		WHERE ui.user_id = $1 AND ui.installation_id = $2 AND (u.github_login IS NOT NULL OR t.provider <> 'github')`, userID, installation).
 		Scan(&a.Login, &a.GitHubID, &a.Owner, &a.Member)
 	if err == pgx.ErrNoRows {
 		return PrivateAccess{}, nil

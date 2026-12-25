@@ -1,6 +1,6 @@
 # Arsitektur sky-runner
 
-Status: **sesuai kode** (v0.12.0). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
+Status: **sesuai kode** (v0.13.0). Bagian bertanda **(perlu dicek ulang)** adalah fakta eksternal yang belum bisa dipastikan dari dokumentasi resmi atau belum diperiksa khusus lewat uji e2e.
 
 ## 1. Ringkasan
 
@@ -59,7 +59,7 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 
 | Entitas | Kunci | Keterangan |
 |---|---|---|
-| `tenants` | `installation_id` GitHub, atau nomor dari sequence untuk Gitea dan GitLab | Satu instalasi GitHub App, atau satu koneksi di tabel `forges`, = satu tenant. Menyimpan kuota dan scope (repo/org) |
+| `tenants` | `installation_id` GitHub, atau nomor dari sequence untuk Gitea dan GitLab | Satu instalasi GitHub App, atau satu baris di tabel `forges` (akun GitLab/Gitea yang dikaitkan pengguna, atau koneksi access token admin), = satu tenant. Menyimpan kuota dan scope (repo/org) |
 | `webhook_deliveries` | `X-GitHub-Delivery` (GUID) | Idempotency. Disimpan 7 hari lalu dihapus reconciler |
 | `jobs` | `workflow_job.id` | Satu baris per job GitHub yang memakai label `sky-runner*` |
 | `vm_requests` | id internal | **Permintaan kapasitas**: satu per job `queued` yang lolos validasi. Inilah antrean yang di-claim agent |
@@ -469,6 +469,7 @@ Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), 
 | 9 | Base image dibangun CI rilis dan diunduh agent; tidak ada image-builder di Compose | §11 |
 | 10 | Konfigurasi infrastruktur hanya di `.env`; GitHub App diisi di dashboard dan disimpan terenkripsi di Postgres; compose tanpa path host (Dokploy) | [ADR-0006](adr/0006-operator-owned-app-and-placement.md) |
 | 11 | Gitea dan GitLab lewat satu adapter per platform di controller | [ADR-0007](adr/0007-gitea-gitlab-adapters.md) |
+| 12 | Pengguna masuk dengan GitLab dan Gitea lewat aplikasi OAuth milik operator; satu akun bisa dikaitkan ke tiga platform | [ADR-0008](adr/0008-gitlab-gitea-login.md) |
 
 ## 15. Host yang didukung
 

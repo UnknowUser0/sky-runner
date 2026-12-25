@@ -12,14 +12,18 @@
   import { get } from '../../lib/api.js'
   import { live } from '../../lib/live.js'
   import { flow } from '../../lib/motion.js'
+  import { usable } from '../../lib/state.js'
+  import { isForge, linkable, logins, platformName } from '../../lib/platform.js'
   import { date, tr, trh } from '../../lib/i18n.js'
 
   let { st, me, labels, state: now } = $props()
   const last = paged(() => '/me/jobs', ['jobs'])
   const active = paged(() => '/me/running' + boardQs('repo'), ['jobs'])
   const err = $derived(last.err || active.err)
-  // Langkah persiapan: 0 kaitkan GitHub, 1 pasang App, 2 siap.
-  const step = $derived(!me.user.github_login ? 0 : !me.installations.length ? 1 : 2)
+  // Langkah persiapan: 0 kaitkan akun, 1 pilih repo, 2 siap.
+  const mine = $derived(logins(me.user))
+  const step = $derived(!Object.keys(mine).length ? 0 : !usable(me).length ? 1 : 2)
+  const gitlab = $derived(me.installations.some((t) => t.provider === 'gitlab'))
   let sandboxes = $state(null)
   const loadBoxes = () => get('/me/sandboxes').then((r) => (sandboxes = r), () => {}) // tanpa ini beranda tetap berguna
   $effect(() => {
@@ -35,17 +39,25 @@
     <Head title={now.title} sub={now.text} />
     <Usage {sandboxes} link />
     <ol class="steps">
-      {#each [tr('Kaitkan GitHub'), tr('Pasang App dan pilih repo'), tr('Pilih label')] as t, i}
+      {#each [tr('Kaitkan akun'), tr('Pilih repo'), tr('Pilih label')] as t, i}
         <li class:done={i < step} class:on={i === step} aria-current={i === step ? 'step' : undefined}><span>{#if i < step}<Icon name="check" size={18} />{:else}{i + 1}{/if}</span>{t}</li>
       {/each}
     </ol>
     <section class="stack" style="max-width: 640px">
       {#if step === 0}
-        <h2>{tr('Kaitkan akun GitHub Anda')}</h2>
-        <p>{tr('Kami perlu tahu akun dan organisasi mana yang boleh Anda atur. Anda akan diminta menyetujuinya di GitHub.')}</p>
-        {#if st.github_link}<div class="acts"><a class="btn main" href="/auth/github/start"><Icon name="github" />{tr('Kaitkan GitHub')}</a></div>
-        {:else}<div class="note warn"><p>{@html trh('<b>Belum bisa dikaitkan.</b> Admin belum mengaktifkan pengaitan GitHub. Hubungi admin Anda.')}</p></div>{/if}
-      {:else}
+        <h2>{tr('Kaitkan akun Anda')}</h2>
+        <p>{tr('Kami perlu tahu repo mana yang boleh Anda atur. Anda akan diminta menyetujuinya di sana. Platform lain bisa ditambahkan nanti.')}</p>
+        {#if linkable(st).length}<div class="acts">{#each linkable(st) as p}<a class="btn main" href="/auth/{p}/start"><Icon name={p} />{tr('Kaitkan {name}', { name: platformName(p) })}</a>{/each}</div>
+        {:else}<div class="note warn"><p>{@html trh('<b>Belum bisa dikaitkan.</b> Admin belum menghubungkan satu platform pun. Hubungi admin Anda.')}</p></div>{/if}
+      {/if}
+      {#if step === 1}
+        {#each me.installations.filter((t) => isForge(t.provider)) as t (t.installation_id)}
+          <h2>{tr('Aktifkan repo {platform}', { platform: platformName(t.provider) })}</h2>
+          <p>{tr('Pilih repo yang job-nya boleh berjalan di sini. Webhook dipasang otomatis.')}</p>
+          <div class="acts"><a class="btn main" href={'#/repos/' + t.installation_id}>{tr('Pilih repo')}</a></div>
+        {/each}
+      {/if}
+      {#if step === 1 && mine.github}
         <h2>{tr('Pasang GitHub App')}</h2>
         <p>{tr('Pilih akun atau organisasi, lalu repo yang ingin dijalankan di sini. Setelah selesai, kembali ke halaman ini.')}</p>
         {#if !me.install_url}<div class="note warn"><p>{@html trh('<b>Belum bisa dipasang.</b> Admin belum menghubungkan GitHub App. Hubungi admin Anda.')}</p></div>{/if}
@@ -74,13 +86,13 @@
         {#each labels as l (l.name)}
           <div class="tr" style="--cols: minmax(0, 1fr) auto"><span><code style="font-size: 17px">{l.name}</code><small>{size(l)}</small></span><CopyBtn value={l.name} label={tr('Salin {name}', { name: l.name })} /></div>
         {/each}
-        <p class="soft" style="margin-top: 14px">{@html trh('Tulis di baris <code>runs-on</code> pada workflow Anda.')}</p>
+        <p class="soft" style="margin-top: 14px">{@html gitlab ? trh('Tulis di baris <code>runs-on</code>, atau <code>tags</code> di GitLab.') : trh('Tulis di baris <code>runs-on</code> pada workflow Anda.')}</p>
       </section>
     <section style="--cols: minmax(120px, 170px) repeat(3, minmax(110px, 1fr))">
       <div class="sec"><h2>{tr('Pemakaian hari ini')}</h2><span class="soft">{tr('Mulai dari nol lagi pukul {reset}', { reset })}</span></div>
       {#each me.installations as t (t.installation_id)}
         <a class="tr use" href={'#/repos/' + t.installation_id}>
-          <span><b>{t.login}</b><small>{t.suspended ? tr('Ditangguhkan') : t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}</small></span>
+          <span><b>{t.login}</b><small>{platformName(t.provider)}, {t.suspended ? tr('Ditangguhkan') : t.type === 'Organization' ? tr('Organisasi') : tr('Pribadi')}</small></span>
           <Meter label={tr('VM bersamaan')} used={t.active_vms} max={t.max_parallel} />
           <Meter label={tr('Job')} used={t.jobs_today} max={t.max_jobs} />
           <Meter label={tr('Menit VM')} used={Math.round(t.minutes_today)} max={t.max_minutes} />

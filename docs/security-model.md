@@ -142,6 +142,8 @@ Untuk Gitea, controller membaca nomor pull request dari workflow run lalu memban
 
 Token Gitea dan GitLab disimpan terenkripsi, terikat ke alamat server dan pemiliknya, dan tidak pernah dikirim ke agent atau VM. VM hanya menerima kredensial satu runner sekali pakai.
 
+Pengguna juga bisa mengaitkan akun GitLab dan Gitea-nya sendiri (ADR-0008). Token OAuth dan refresh token-nya disimpan terenkripsi dengan cara yang sama, berbeda dengan token GitHub pengguna yang tidak disimpan. Scope-nya luas (`api` di GitLab; akses penuh di Gitea sebelum 1.23), jadi controller yang disusupi berarti repo semua akun terkait ikut terbuka. Webhook secret berbeda per repo. Akun tidak pernah digabung lewat kesamaan email, dan admin tetap masuk dengan password.
+
 Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOKEN` dan cache, bisa meracuni cache Actions, menghabiskan kuota, dan memakai egress host untuk penyalahgunaan yang tercatat atas IP operator.
 
 ## 8. Ancaman dan mitigasi

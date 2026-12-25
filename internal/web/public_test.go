@@ -31,7 +31,7 @@ func githubSignIn(t *testing.T, base string) ([]*http.Cookie, string) {
 			jar = append(jar, ck)
 		}
 	}
-	return jar, back.Query().Get("github_error")
+	return jar, back.Query().Get("link_error")
 }
 
 func TestOpenSignup(t *testing.T) {

@@ -1,6 +1,6 @@
 # Batasan, non-goals, dan risiko tersisa
 
-Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.12.0.
+Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: sesuai v0.13.0.
 
 ## Non-goals v1
 
@@ -43,14 +43,17 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: se
 
 ## Gitea dan GitLab
 
-Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md).
+Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md) dan [ADR-0008](adr/0008-gitlab-gitea-login.md).
 
 - **GitLab belum diuji dengan server sungguhan**, hanya dengan server tiruan yang mengikuti kode sumbernya. Gitea diuji dengan Gitea 1.26.2 dan gitea-runner 6.2.1 (job, `actions/checkout`, PR dari fork), tetapi runner-nya berjalan di container, belum di dalam microVM.
 - **Butuh image-v0.9.0.** VM dari base image lama tidak bisa menjalankan job Gitea dan GitLab.
 - **Gitea harus mendukung runner ephemeral** dan mengirim webhook *Workflow Job*. Versi yang belum mendukungnya ditolak saat runner didaftarkan, dan job-nya tetap antre.
 - **Job yang ditolak bisa sempat berjalan.** Seperti di GitHub, VM bisa mengambil job lain dengan label sama di repo yang sama. Controller menghentikan VM itu begitu webhook-nya masuk, jadi job fork bisa berjalan beberapa detik. Di Gitea tidak ada hook di guest sebagai lapis kedua.
-- **Tenant Gitea dan GitLab hanya terlihat oleh admin**, dan log job dibuka di platformnya.
-- **Webhook dipasang manual.** GitLab Free tidak punya webhook grup, jadi pasang di tiap project.
+- **Login dengan GitLab dan Gitea hanya diuji dengan server tiruan.** Satu server per platform untuk login; server lain lewat access token.
+- **Repo yang ditambah belakangan tidak aktif sendiri.** Pengguna mengaktifkan repo satu per satu atau semuanya sekaligus, dan satu repo hanya dilayani satu akun.
+- **Webhook menyimpan alamat server.** Bila `SKY_PUBLIC_URL` berubah, matikan lalu aktifkan lagi repo GitLab dan Gitea.
+- **Webhook koneksi access token dipasang manual.** GitLab Free tidak punya webhook grup, jadi pasang di tiap project.
+- **Log job dibuka di platformnya**, bukan di dashboard.
 - **Job GitLab selalu berjalan di container** (executor Docker, bawaan `debian:trixie`). Image pembantu GitLab Runner diunduh di setiap VM.
 - **Job Gitea berjalan langsung di VM.** Node.js untuk action JavaScript diunduh di setiap VM.
 - **Server di jaringan privat** tidak bisa dijangkau VM kecuali rentangnya diizinkan di host.

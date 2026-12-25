@@ -71,15 +71,24 @@
 <main id="main">
 <h1>Mengelola server</h1>
 <p>Halaman ini untuk admin.</p>
-<h2>Hubungkan GitHub</h2>
-<p>Tanpa GitHub App, sky-runner tidak menerima job. Buka <strong>GitHub App</strong> dan ikuti langkahnya. Alamat server harus https dan bisa dijangkau dari internet.</p>
-<h2>Hubungkan Gitea atau GitLab</h2>
-<p>Buka <strong>Gitea dan GitLab</strong>. Satu koneksi untuk satu organisasi, grup, atau pengguna.</p>
+<h2>Hubungkan GitHub, GitLab, dan Gitea</h2>
+<p>Ketiganya diatur di satu halaman: <strong>Aplikasi</strong>. Hubungkan minimal satu, karena tanpa itu tidak ada job yang masuk. Alamat server harus https dan bisa dijangkau dari internet.</p>
+<ul>
+<li><strong><strong>GitHub</strong>.</strong> Buat satu GitHub App dan ikuti empat langkahnya.</li>
+<li><strong><strong>GitLab</strong>.</strong> Buat aplikasi di GitLab dengan Redirect URI yang ditampilkan, <strong>Confidential</strong> dicentang, dan scope <code>api</code>. Lalu isi Application ID dan Secret-nya.</li>
+<li><strong><strong>Gitea</strong>.</strong> Buat aplikasi OAuth2 di Gitea dengan Redirect URI yang ditampilkan dan <strong>Confidential Client</strong> dicentang. Lalu isi Client ID dan Client Secret-nya.</li>
+</ul>
+<p>Setelah itu pengguna mengaitkan akunnya, memilih repo sendiri, dan webhook dipasang otomatis. Tombol masuk untuk tiap platform muncul setelah <strong>pendaftaran dibuka</strong>.</p>
+<p>Untuk login, satu server GitLab dan satu server Gitea. Gitea sebelum 1.23 memberi aplikasi akses penuh ke akun pengguna; versi yang lebih baru membatasinya.</p>
+<h3>Koneksi access token</h3>
+<p>Tidak wajib. Pakai ini untuk server kedua, atau untuk satu organisasi atau grup yang Anda urus sendiri tanpa login pengguna.</p>
 <ol>
 <li>Buat access token. Di Gitea izinnya repository (read and write), organization (read), dan user (read), dan pemiliknya harus admin di repo yang dipakai. Di GitLab scope-nya <code>api</code>, dan pemiliknya harus Maintainer atau Owner di project yang dipakai.</li>
-<li>Isi alamat server, pemilik, dan token, lalu pilih <strong>Hubungkan</strong>.</li>
+<li>Isi alamat server, pemilik, dan token di tab platformnya, lalu pilih <strong>Tambah koneksi</strong>.</li>
 <li>Pasang webhook di Gitea atau GitLab dengan alamat dan secret yang ditampilkan. Centang hanya <strong>Workflow Job</strong> di Gitea, atau <strong>Job events</strong> di GitLab.</li>
 </ol>
+<p>Tenant dari koneksi ini hanya terlihat oleh admin.</p>
+<h3>Yang perlu disiapkan</h3>
 <p>Kalau sky-runner memakai alamat IP privat, Gitea memblokir webhook sampai alamat itu ditambahkan ke <code>ALLOWED_HOST_LIST</code> di bagian <code>[webhook]</code> pada <code>app.ini</code>.</p>
 <p>Alamat Gitea atau GitLab harus bisa dijangkau dari server ini dan dari dalam VM. Perbarui dulu base image di host ke image-v0.9.0 atau lebih baru.</p>
 <p>Di Gitea, tulis labelnya di <code>runs-on</code>:</p>
@@ -92,18 +101,18 @@
   tags: [sky-runner-small]
   script: make
 </code></pre>
-<p>Setiap koneksi menjadi satu <strong>tenant</strong> dengan limit yang sama seperti tenant lain. Hanya admin yang melihatnya, dan log job dibuka di Gitea atau GitLab.</p>
+<p>Setiap akun yang dikaitkan dan setiap koneksi menjadi satu <strong>tenant</strong> dengan limit yang sama seperti tenant lain. Log job dibuka di Gitea atau GitLab.</p>
 <h2>Siapa yang boleh memakai</h2>
 <ul>
 <li><strong>Undangan.</strong> Undang lewat email di halaman <strong>Pengguna</strong>. Tautannya berlaku 7 hari.</li>
-<li><strong>Pendaftaran terbuka.</strong> Kalau diaktifkan, siapa saja yang punya akun GitHub bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.</li>
+<li><strong>Pendaftaran terbuka.</strong> Kalau diaktifkan, siapa saja yang punya akun di platform yang dihubungkan (GitHub, GitLab, atau Gitea) bisa mendaftar dan menjalankan job di mesin Anda. Batas pemakaian tetap berlaku.</li>
 </ul>
-<p>Admin masuk dengan email dan password. Akun admin tidak bisa masuk dengan GitHub.</p>
+<p>Admin masuk dengan email dan password. Akun admin tidak bisa masuk lewat GitHub, GitLab, atau Gitea.</p>
 <h2>Admin dan super admin</h2>
 <p>Akun pertama yang dibuat saat setup adalah <strong>super admin</strong>. Admin lain tidak bisa menurunkan, menonaktifkan, atau menghapusnya, dan server menolak permintaan itu walau dikirim langsung ke API.</p>
 <p>Di halaman <strong>Pengguna</strong>, admin bisa:</p>
 <ul>
-<li><strong>Jadikan admin</strong> untuk pengguna yang sudah pernah masuk dengan email dan password. Akun yang hanya masuk lewat GitHub tidak bisa dijadikan admin, karena admin wajib masuk dengan password.</li>
+<li><strong>Jadikan admin</strong> untuk pengguna yang sudah pernah masuk dengan email dan password. Akun tanpa password tidak bisa dijadikan admin, karena admin wajib masuk dengan password.</li>
 <li><strong>Jadikan pengguna</strong> untuk admin selain super admin. Sesi admin orang itu langsung dicabut.</li>
 </ul>
 <p>Harus selalu tersisa minimal satu admin aktif. Tidak ada yang bisa mengubah akunnya sendiri.</p>
@@ -112,9 +121,9 @@
 </code></pre>
 <h2>Label, limit, dan tenant</h2>
 <ul>
-<li><strong>Label</strong> mengatur nama yang ditulis di <code>runs-on</code> beserta ukuran VM-nya. Label nonaktif tidak dilayani untuk user biasa, tetapi tetap bisa dipakai tenant yang terhubung ke akun admin.</li>
+<li><strong>Label</strong> mengatur nama yang ditulis di <code>runs-on</code> atau <code>tags</code> beserta ukuran VM-nya. Label nonaktif tidak dilayani untuk user biasa, tetapi tetap bisa dipakai tenant yang terhubung ke akun admin.</li>
 <li><strong>Limit</strong> berlaku untuk semua tenant.</li>
-<li><strong>Tenant</strong> adalah akun atau organisasi yang memasang GitHub App. Tiap tenant bisa diberi batas sendiri atau ditangguhkan.</li>
+<li><strong>Tenant</strong> adalah akun atau organisasi yang memasang GitHub App, serta akun dan koneksi GitLab dan Gitea. Tiap tenant bisa diberi batas sendiri atau ditangguhkan.</li>
 </ul>
 <p>Perubahan berlaku untuk job berikutnya, tanpa restart.</p>
 <h2>Sandbox</h2>

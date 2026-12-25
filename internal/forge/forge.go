@@ -40,6 +40,14 @@ type platform interface {
 	register(ctx context.Context, c *conn, t *store.JITTarget, vmID string) (*RunnerConfig, error)
 	deleteRunner(ctx context.Context, c *conn, repo string, id int64) error
 	isFork(ctx context.Context, c *conn, repo string, runID int64) (bool, error)
+
+	// Akun pengguna (ADR-0008).
+	oauth() oauth
+	me(ctx context.Context, c *conn) (id int64, login string, err error)
+	repos(ctx context.Context, c *conn) ([]Repo, error)
+	repo(ctx context.Context, c *conn, id int64) (Repo, error)
+	addHook(ctx context.Context, c *conn, r Repo, url, secret string) (int64, error)
+	deleteHook(ctx context.Context, c *conn, r Repo, hook int64) error
 }
 
 var platforms = map[string]platform{Gitea: gitea{}, GitLab: gitlab{}}
@@ -68,6 +76,17 @@ type Manager struct {
 type conn struct {
 	id                             int64
 	kind, base, owner, token, hook string
+
+	account int64  // nomor akun pengguna di platform; 0 = koneksi access token milik admin
+	repo    string // akun pengguna: repo webhook yang sedang diproses
+}
+
+// covers: repo ini dilayani koneksi ini.
+func (c *conn) covers(repo string) bool {
+	if c.account != 0 {
+		return c.repo != "" && repo == c.repo
+	}
+	return underOwner(repo, c.owner)
 }
 
 // aad mengikat token ke server dan pemiliknya: baris yang dialihkan ke server lain gagal dibuka.
@@ -76,21 +95,30 @@ func aad(name, kind, base, owner string) string {
 }
 
 func (m *Manager) open(f *store.Forge) (*conn, error) {
-	tok, err := m.Box.Open(f.Token, aad("token", f.Kind, f.BaseURL, f.Owner))
+	owner := f.Owner
+	if f.ExternalID != 0 {
+		owner = accountOwner(f.ExternalID)
+	}
+	tok, err := m.Box.Open(f.Token, aad("token", f.Kind, f.BaseURL, owner))
 	if err != nil {
 		return nil, fmt.Errorf("kredensial koneksi %d tidak bisa dibuka (SKY_MASTER_KEY berubah?): %w", f.ID, err)
 	}
-	hook, err := m.Box.Open(f.Secret, aad("webhook", f.Kind, f.BaseURL, f.Owner))
+	hook, err := m.Box.Open(f.Secret, aad("webhook", f.Kind, f.BaseURL, owner))
 	if err != nil {
 		return nil, fmt.Errorf("webhook secret koneksi %d tidak bisa dibuka: %w", f.ID, err)
 	}
-	return &conn{id: f.ID, kind: f.Kind, base: f.BaseURL, owner: f.Owner, token: string(tok), hook: string(hook)}, nil
+	return &conn{id: f.ID, kind: f.Kind, base: f.BaseURL, owner: f.Owner, token: string(tok), hook: string(hook), account: f.ExternalID}, nil
 }
 
 func (m *Manager) load(ctx context.Context, id int64) (*conn, error) {
 	f, err := m.Store.Forge(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if soon := time.Now().Add(time.Minute); f.ExternalID != 0 && f.Expires != nil && f.Expires.Before(soon) {
+		if f, err = m.refresh(ctx, id, soon); err != nil {
+			return nil, err
+		}
 	}
 	return m.open(f)
 }
@@ -228,8 +256,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log := m.Log.With("forge", id)
-	c, err := m.load(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
+	// Repo milik akun pengguna membawa nomornya di alamat webhook.
+	var rp store.ForgeRepo
+	if q := r.URL.Query().Get("repo"); q != "" {
+		n, _ := strconv.ParseInt(q, 10, 64)
+		if rp, err = m.Store.ForgeRepo(r.Context(), id, n); errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	var c *conn
+	if err == nil {
+		c, err = m.load(r.Context(), id)
+	}
+	if errors.Is(err, store.ErrNotFound) || err == nil && (c.account != 0) != (rp.ID != 0) {
 		http.NotFound(w, r)
 		return
 	}
@@ -239,7 +279,11 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := platforms[c.kind]
-	if c.hook == "" || !p.signed(c.hook, r, body) {
+	secret := c.hook
+	if c.account != 0 && secret != "" {
+		secret = repoSecret(secret, rp.ID)
+	}
+	if secret == "" || !p.signed(secret, r, body) {
 		log.Warn("webhook signature tidak valid", "remote", r.RemoteAddr)
 		http.Error(w, "signature tidak valid", http.StatusUnauthorized)
 		return
@@ -247,7 +291,15 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Gitea menunggu jawaban 5 detik dan GitLab 10 detik; panggilan API di sini harus lebih cepat.
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
-	ev, d, err := p.event(ctx, m, c, r, body)
+	var ev *store.JobEvent
+	var d labels.Decision
+	mine := true
+	if c.account != 0 {
+		mine, err = m.confirmRepo(ctx, c, rp, body)
+	}
+	if err == nil && mine {
+		ev, d, err = p.event(ctx, m, c, r, body)
+	}
 	switch {
 	case errors.Is(err, errPayload):
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -259,7 +311,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case ev == nil:
 		w.WriteHeader(http.StatusAccepted)
 		return
-	case !underOwner(ev.RepoFullName, c.owner):
+	case !c.covers(ev.RepoFullName):
 		log.Warn("webhook dari repo di luar pemilik koneksi diabaikan", "repo", ev.RepoFullName, "owner", c.owner)
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -300,6 +352,7 @@ func underOwner(repo, owner string) bool {
 type statusError struct {
 	status int
 	msg    string
+	code   string // "error" dari jawaban OAuth, mis. invalid_grant
 }
 
 func (e *statusError) Error() string {
@@ -352,11 +405,21 @@ func (c *conn) call(ctx context.Context, auth, method, path string, in, out any)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {
-			Message any `json:"message"`
+			Message any    `json:"message"`
+			Error   any    `json:"error"`
+			Desc    string `json:"error_description"`
 		}
 		_ = json.Unmarshal(raw, &e)
 		msg, _ := e.Message.(string)
-		return &statusError{resp.StatusCode, msg[:min(len(msg), 200)]}
+		se := &statusError{status: resp.StatusCode}
+		if e.Desc != "" { // API biasa juga memakai "error", tanpa penjelasan
+			se.code, _ = e.Error.(string)
+		}
+		if msg == "" {
+			msg = e.Desc
+		}
+		se.msg = msg[:min(len(msg), 200)]
+		return se
 	}
 	if out == nil {
 		return nil

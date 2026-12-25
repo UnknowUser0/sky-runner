@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Getting started: sky-runner</title>
-<meta name="description" content="sky-runner runs GitHub Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.">
+<meta name="description" content="sky-runner runs GitHub Actions, GitLab CI, and Gitea Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.">
 <link rel="canonical" href="https://unknowuser0.github.io/sky-runner/docs/">
 <link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/">
 <link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Getting started: sky-runner">
-<meta property="og:description" content="sky-runner runs GitHub Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.">
+<meta property="og:description" content="sky-runner runs GitHub Actions, GitLab CI, and Gitea Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.">
 <meta property="og:url" content="https://unknowuser0.github.io/sky-runner/docs/">
 <meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-en.png">
 <meta property="og:image:width" content="1200">
@@ -70,15 +70,16 @@
 </details>
 <main id="main">
 <h1>Getting started</h1>
-<p>sky-runner runs GitHub Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.</p>
+<p>sky-runner runs GitHub Actions, GitLab CI, and Gitea Actions jobs on your own machines. Every job gets a fresh VM, and that VM is deleted as soon as the job finishes.</p>
 <h2>Set up your account</h2>
 <ol>
-<li>Open the <strong>dashboard</strong>, then sign in with GitHub or through an invitation from an admin.</li>
-<li>Install the GitHub App on your account or organization. The button is on the dashboard home page.</li>
-<li>Choose the repos that can use the runners. You can change this at any time on the <strong>Repos</strong> page.</li>
+<li>Open the <strong>dashboard</strong>, then sign in with GitHub, GitLab, or Gitea, or through an invitation from an admin. The buttons you see depend on the platforms your admin turned on.</li>
+<li>Choose the repos that can use the runners. On GitHub, first install the GitHub App with the button on the home page. On GitLab and Gitea, select <strong>Turn on</strong> next to a repo on the <strong>Repos</strong> page; the webhook is installed for you.</li>
 </ol>
+<p>One account can be linked to all three platforms on the <strong>Account</strong> page, and you can then sign in with any of them.</p>
+<p>GitLab repos appear only if you are a Maintainer or Owner. Gitea repos appear only if you are an admin there.</p>
 <h2>Write your first workflow</h2>
-<p>Set <code>runs-on</code> to one of the sky-runner labels:</p>
+<p>On GitHub and Gitea, set <code>runs-on</code> to one of the sky-runner labels:</p>
 <pre><code class="language-yaml">name: test
 on: push
 
@@ -88,6 +89,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: echo &quot;Hello from sky-runner&quot;
+</code></pre>
+<p>On GitLab, write the label in <code>tags</code>:</p>
+<pre><code class="language-yaml">test:
+  tags: [sky-runner-medium]
+  script: echo &quot;Hello from sky-runner&quot;
 </code></pre>
 <p>After you push, the job shows up on the <strong>Jobs</strong> page a few seconds later.</p>
 <h2>Pages anyone can open</h2>

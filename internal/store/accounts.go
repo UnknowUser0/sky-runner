@@ -21,6 +21,8 @@ type User struct {
 	Role        string `json:"role"`  // "admin" atau "user"
 	GitHubLogin string `json:"github_login,omitempty"`
 	Avatar      string `json:"avatar,omitempty"`
+	// Logins: nama akun GitLab dan Gitea yang dikaitkan. Hanya diisi SessionUser dan daftar pengguna.
+	Logins map[string]string `json:"logins,omitempty"`
 }
 
 const userCols = `id, username, role, coalesce(github_login, ''), coalesce(github_avatar, '')`
@@ -90,10 +92,10 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Durati
 func (s *Store) SessionUser(ctx context.Context, tok string) (*User, error) {
 	var u User
 	err := s.Pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.role, coalesce(u.github_login, ''), coalesce(u.github_avatar, '')
+		SELECT u.id, u.username, u.role, coalesce(u.github_login, ''), coalesce(u.github_avatar, ''), `+forgeLogins("u")+`
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashSession(tok)).
-		Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar)
+		Scan(&u.ID, &u.Username, &u.Role, &u.GitHubLogin, &u.Avatar, &u.Logins)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

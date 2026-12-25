@@ -20,7 +20,7 @@
   </Head>
   {#if list.err}<p class="error" role="alert">{list.err}</p>{/if}
   {#if list.d && !list.d.all}
-    <Empty title={tr('Belum ada tenant')} text={tr('Tenant muncul saat sebuah akun atau organisasi memasang GitHub App.')}><a class="btn" href="#/users">{tr('Undang pengguna')}</a></Empty>
+    <Empty title={tr('Belum ada tenant')} text={tr('Tenant muncul saat pengguna memasang GitHub App, atau mengaitkan GitLab dan Gitea.')}><a class="btn" href="#/users">{tr('Undang pengguna')}</a></Empty>
   {:else if list.d}
     <section style="--cols: minmax(130px, 1fr) repeat(3, minmax(110px, 1fr)) 140px">
       <div class="tr th"><span>{tr('Nama')}</span><span>{tr('VM bersamaan')}</span><span>{tr('Job hari ini')}</span><span>{tr('Menit VM hari ini')}</span><span>{tr('Status')}</span></div>

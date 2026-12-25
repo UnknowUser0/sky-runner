@@ -1,6 +1,6 @@
 # Batasan
 
-Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.12.0.
+Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang belum diuji. Halaman ini sesuai dengan v0.13.0.
 
 ## Tidak didukung
 
@@ -26,8 +26,9 @@ Yang tidak dilakukan sky-runner, bedanya dengan runner milik GitHub, dan yang be
 
 - **GitLab belum diuji dengan server sungguhan.** Gitea sudah diuji dengan versi 1.26.2, tetapi belum di dalam VM.
 - **Host butuh image-v0.9.0.** Base image yang lebih lama tidak bisa menjalankan job ini.
-- **Hanya admin yang melihat tenant ini**, dan log job dibuka di Gitea atau GitLab.
-- **Webhook dipasang manual.** GitLab Free tidak punya webhook grup, jadi pasang di tiap project.
+- **Login pengguna belum diuji dengan server GitLab dan Gitea sungguhan.** Satu server GitLab dan satu server Gitea untuk login; server lain lewat access token dengan webhook manual.
+- **Izin aplikasinya luas.** GitLab hanya punya scope `api` untuk ini, dan Gitea sebelum 1.23 memberi akses penuh ke akun.
+- **Log job dibuka di Gitea atau GitLab**, bukan di dashboard.
 - **Job fork yang ditolak di Gitea bisa berjalan beberapa detik** bila diambil VM dengan label yang sama. Server lalu menghentikan VM itu.
 
 ## Perilaku GitHub yang perlu diketahui

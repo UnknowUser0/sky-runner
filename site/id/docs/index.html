@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Mulai: sky-runner</title>
-<meta name="description" content="sky-runner menjalankan job GitHub Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
+<meta name="description" content="sky-runner menjalankan job GitHub Actions, GitLab CI, dan Gitea Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
 <link rel="canonical" href="https://unknowuser0.github.io/sky-runner/id/docs/">
 <link rel="alternate" hreflang="en" href="https://unknowuser0.github.io/sky-runner/docs/">
 <link rel="alternate" hreflang="id" href="https://unknowuser0.github.io/sky-runner/id/docs/">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Mulai: sky-runner">
-<meta property="og:description" content="sky-runner menjalankan job GitHub Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
+<meta property="og:description" content="sky-runner menjalankan job GitHub Actions, GitLab CI, dan Gitea Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.">
 <meta property="og:url" content="https://unknowuser0.github.io/sky-runner/id/docs/">
 <meta property="og:image" content="https://unknowuser0.github.io/sky-runner/img/og-id.png">
 <meta property="og:image:width" content="1200">
@@ -70,15 +70,16 @@
 </details>
 <main id="main">
 <h1>Mulai</h1>
-<p>sky-runner menjalankan job GitHub Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.</p>
+<p>sky-runner menjalankan job GitHub Actions, GitLab CI, dan Gitea Actions di mesin milik sendiri. Setiap job mendapat VM baru, dan VM itu dihapus begitu job selesai.</p>
 <h2>Siapkan akun</h2>
 <ol>
-<li>Buka <strong>dashboard</strong>, lalu masuk dengan GitHub atau lewat undangan dari admin.</li>
-<li>Pasang GitHub App di akun atau organisasi Anda. Tombolnya ada di beranda dashboard.</li>
-<li>Pilih repo yang boleh memakai runner. Pilihan ini bisa diubah kapan saja di halaman <strong>Repo</strong>.</li>
+<li>Buka <strong>dashboard</strong>, lalu masuk dengan GitHub, GitLab, atau Gitea, atau lewat undangan dari admin. Tombol yang tampil mengikuti platform yang diaktifkan admin.</li>
+<li>Pilih repo yang boleh memakai runner. Di GitHub, pasang dulu GitHub App lewat tombol di beranda. Di GitLab dan Gitea, pilih <strong>Aktifkan</strong> pada repo di halaman <strong>Repo</strong>; webhook dipasang otomatis.</li>
 </ol>
+<p>Satu akun bisa dikaitkan ke ketiga platform sekaligus di halaman <strong>Akun</strong>, lalu Anda bisa masuk lewat yang mana saja.</p>
+<p>Repo GitLab hanya muncul bila Anda Maintainer atau Owner. Repo Gitea hanya muncul bila Anda admin di sana.</p>
 <h2>Tulis workflow pertama</h2>
-<p>Ganti nilai <code>runs-on</code> dengan salah satu label sky-runner:</p>
+<p>Di GitHub dan Gitea, ganti nilai <code>runs-on</code> dengan salah satu label sky-runner:</p>
 <pre><code class="language-yaml">name: test
 on: push
 
@@ -88,6 +89,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: echo &quot;Halo dari sky-runner&quot;
+</code></pre>
+<p>Di GitLab, tulis labelnya di <code>tags</code>:</p>
+<pre><code class="language-yaml">test:
+  tags: [sky-runner-medium]
+  script: echo &quot;Halo dari sky-runner&quot;
 </code></pre>
 <p>Setelah di-push, job muncul di halaman <strong>Job</strong> beberapa detik kemudian.</p>
 <h2>Halaman yang bisa dibuka siapa saja</h2>

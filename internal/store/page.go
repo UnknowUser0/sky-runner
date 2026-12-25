@@ -246,7 +246,8 @@ func (s *Store) TenantAlerts(ctx context.Context) (*Page[TenantRow], error) {
 // UsersPage: Role "admin" atau "user"; kosong = keduanya.
 func (s *Store) UsersPage(ctx context.Context, f Query) (*Page[UserRow], error) {
 	const role = `($2::text = '' OR role = $2)`
-	const match = role + ` AND strpos(lower(username || ' ' || coalesce(github_login, '')), lower($1)) > 0`
+	const match = role + ` AND strpos(lower(username || ' ' || coalesce(github_login, '') || ' ' || (SELECT coalesce(string_agg(f.owner, ' '), '') FROM user_installations ui JOIN forges f USING (installation_id)
+			WHERE ui.user_id = users.id AND f.external_id IS NOT NULL)), lower($1)) > 0`
 	var total, all int
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE `+match+`), count(*) FILTER (WHERE `+role+`) FROM users`, f.Q, f.Role).Scan(&total, &all); err != nil {
 		return nil, err

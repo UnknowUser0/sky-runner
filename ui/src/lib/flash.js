@@ -1,5 +1,5 @@
-// Pesan gagal dari alur pengaitan GitHub (?github_error=…); dibaca sekali lalu dihapus dari alamat.
+// Pesan gagal dari alur masuk atau mengaitkan akun (?link_error=…); dibaca sekali lalu dihapus dari alamat.
 import { trs } from './i18n.js'
 const q = new URLSearchParams(location.search)
-export const githubError = trs(q.get('github_error') ?? '')
-if (q.has('github_error')) history.replaceState(null, '', location.pathname + location.hash)
+export const linkError = trs(q.get('link_error') ?? '')
+if (q.has('link_error')) history.replaceState(null, '', location.pathname + location.hash)

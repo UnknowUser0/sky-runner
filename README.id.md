@@ -14,7 +14,7 @@ Tanpa `config.sh`, tanpa registration token manual, tanpa runner yang hidup teru
 
 **Siapa mengerjakan apa.** Ada satu GitHub App per control plane (milik operator). Pengguna cukup *memasang App itu* dan menulis `runs-on`; mereka tidak membuat GitHub App dan tidak menjalankan server. Operator menjalankan control plane, mengisi GitHub App di dashboard sekali, dan menambah host agent sebanyak yang dibutuhkan ([docs/install.md §0](docs/install.md#0-garis-besar)).
 
-> **Status: rilis [v0.12.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.12.0) (pra-produksi).** Job Go dan UI pada [CI proyek ini](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) berjalan di sky-runner sejak 21 Desember 2026. **Uji end-to-end resmi**, termasuk uji isolasi antar-VM ([test/e2e](test/e2e/README.md)), **belum tercatat**, dan image ARM64 belum pernah dijalankan di mesin ARM. Lihat [Roadmap](#roadmap).
+> **Status: rilis [v0.13.0](https://github.com/UnknowUser0/sky-runner/releases/tag/v0.13.0) (pra-produksi).** Job Go dan UI pada [CI proyek ini](https://github.com/UnknowUser0/sky-runner/actions/workflows/ci.yml) berjalan di sky-runner sejak 21 Desember 2026. **Uji end-to-end resmi**, termasuk uji isolasi antar-VM ([test/e2e](test/e2e/README.md)), **belum tercatat**, dan image ARM64 belum pernah dijalankan di mesin ARM. Lihat [Roadmap](#roadmap).
 
 ## Cara kerja
 
@@ -72,15 +72,15 @@ Skrip itu untuk Debian dan Ubuntu. Di distro lain, atau bila Docker kamu kelola 
 
 ```bash
 mkdir -p ~/sky-runner && cd ~/sky-runner    # docker butuh sudo kecuali user-mu ada di grup docker
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.12.0/docker-compose.yml
-curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.12.0/.env.example && chmod 600 .env
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.13.0/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/UnknowUser0/sky-runner/v0.13.0/.env.example && chmod 600 .env
 nano .env                                # isi SKY_PUBLIC_URL dan POSTGRES_PASSWORD (mis. openssl rand -hex 24)
 docker compose config -q && docker compose pull && docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/healthz  # ok
 ```
 
 3. **Buka `https://runner.contoh.com`** (atau `http://localhost:8080` untuk mencoba). Database masih kosong, jadi kamu diarahkan ke halaman **Buat akun super admin**, lalu masuk ke dashboard.
-4. **Menu GitHub App**: buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah tersedia, lalu isi App ID dan tempel private key. Tersimpan terenkripsi di database ([docs/install.md §4](docs/install.md#4-menghubungkan-github-app-dari-dashboard)).
+4. **Menu Pengaturan, Aplikasi**: untuk GitHub, buat GitHub App di GitHub dengan menyalin Webhook URL, Callback URL, dan Webhook secret yang sudah tersedia, lalu isi App ID dan tempel private key. Tersimpan terenkripsi di database ([docs/install.md §4](docs/install.md#4-menghubungkan-github-app-dari-dashboard)).
 5. **Mesin → Host → Tambah host**: modal menampilkan satu perintah untuk mesin agent (ber-KVM, tanpa Docker) dan menunggu sampai agent online. Setelah itu pilih image yang boleh dijalankan; tanpa image, host tidak menerima job:
 
 ```bash
@@ -137,7 +137,7 @@ sky tenants set 4242 --max-parallel 8 --max-minutes-per-day 1200   # menimpa lim
 sky doctor                     # cek secret, labels, database, host, GitHub App
 ```
 
-- **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu GitHub App menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah limit tenant. Konsol punya dua workspace: **admin** (ringkasan dengan grafik beban yang bisa digeser, host, job, tenant, limit global yang bisa dinonaktifkan satu per satu, pengguna, pengaturan GitHub App) dan **user** (diundang admin lewat email, membuat password, mengaitkan GitHub, memilih repo atau organisasi, melihat label yang bisa dipakai, riwayat job, dan pemakaian). Login memakai email; password minimal 8 karakter dengan huruf kecil, kapital, angka, dan simbol. Halaman notifikasi untuk admin (host mati, versi baru, pengguna baru) dan pengguna (job gagal atau ditolak, kuota hampir habis, runner gagal). Tema siang dan malam, tanpa aset eksternal.
+- **Dashboard web** (Svelte, di-embed di controller): alamat `SKY_PUBLIC_URL`. Saat database masih kosong, halaman pertama adalah pembuatan akun super admin. Menu Pengaturan, Aplikasi (tab GitHub, GitLab, dan Gitea) menampilkan Webhook URL, Callback URL, dan Webhook secret untuk disalin, lalu App ID dan private key diisi di sana (disimpan terenkripsi di database). Semuanya juga tersedia sebagai API JSON di `/api/v1`. Ringkasan antrean dan host, daftar job dan siklus VM-nya, tambah host (modal berisi perintah pemasangan sekali jalan yang menunggu sampai agent online), cabut host, ubah limit tenant. Konsol punya dua workspace: **admin** (ringkasan dengan grafik beban yang bisa digeser, host, job, tenant, limit global yang bisa dinonaktifkan satu per satu, pengguna, pengaturan GitHub App) dan **user** (diundang admin lewat email, membuat password, mengaitkan GitHub, memilih repo atau organisasi, melihat label yang bisa dipakai, riwayat job, dan pemakaian). Login memakai email; password minimal 8 karakter dengan huruf kecil, kapital, angka, dan simbol. Halaman notifikasi untuk admin (host mati, versi baru, pengguna baru) dan pengguna (job gagal atau ditolak, kuota hampir habis, runner gagal). Tema siang dan malam, tanpa aset eksternal.
 - **Sandbox (opsional, mati secara bawaan):** pengguna membuat VM Linux yang tidur sendiri saat tidak dipakai, dengan terminal di browser, membagikan port HTTP lewat Cloudflare, dan masuk lewat SSH dengan `sky-sbx`. Admin mengatur jatahnya di Mesin → Sandbox.
 - **Pembaruan:** control plane mengecek rilis terbaru di GitHub tiap menit (tiap lima menit bila GitHub App belum dipasang di akun mana pun). Bila ada versi baru, konsol yang terbuka langsung menandai menu Pengaturan; halaman Pembaruan memuat detail versi, catatan perubahan, dan cara memperbarui. Tidak ada yang dipasang otomatis.
 - **Metrics:** `/metrics` format Prometheus di port 9100 controller, hanya di jaringan internal Compose (tidak dipublikasikan dan tidak lewat reverse proxy).

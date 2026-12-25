@@ -1,6 +1,6 @@
 # Limitations
 
-What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.12.0.
+What sky-runner doesn't do, how it differs from GitHub's own runners, and what hasn't been tested yet. This matches v0.13.0.
 
 ## Not supported
 
@@ -26,8 +26,9 @@ What sky-runner doesn't do, how it differs from GitHub's own runners, and what h
 
 - **GitLab hasn't been tested against a real server yet.** Gitea has been tested with version 1.26.2, but not yet inside a VM.
 - **Hosts need image-v0.9.0.** Older base images can't run these jobs.
-- **Only admins see these tenants**, and job logs open on Gitea or GitLab.
-- **You add webhooks by hand.** GitLab Free has no group webhooks, so add one to each project.
+- **User sign-in hasn't been tested against real GitLab and Gitea servers yet.** Sign-in covers one GitLab server and one Gitea server; others connect with an access token and a webhook you add by hand.
+- **The application needs broad access.** GitLab only offers the `api` scope for this, and Gitea before 1.23 gives full access to the account.
+- **Job logs open on Gitea or GitLab**, not in the dashboard.
 - **A rejected fork job on Gitea can run for a few seconds** if a VM with the same label picks it up. The server then stops that VM.
 
 ## GitHub behavior to know about

@@ -2,17 +2,29 @@
 
 This page is for admins.
 
-## Connect GitHub
+## Connect GitHub, GitLab, and Gitea
 
-Without a GitHub App, sky-runner receives no jobs. Open [GitHub App](/dashboard#/settings/github) and follow the steps. The server address must be https and reachable from the internet.
+All three are set up on one page: [Applications](/dashboard#/settings/apps). Connect at least one, because no jobs come in without it. The server address must be https and reachable from the internet.
 
-## Connect Gitea or GitLab
+- **[GitHub](/dashboard#/settings/apps/github).** Create one GitHub App and follow the four steps.
+- **[GitLab](/dashboard#/settings/apps/gitlab).** Create an application in GitLab with the Redirect URI shown, **Confidential** checked, and the `api` scope. Then fill in its Application ID and Secret.
+- **[Gitea](/dashboard#/settings/apps/gitea).** Create an OAuth2 application in Gitea with the Redirect URI shown and **Confidential Client** checked. Then fill in its Client ID and Client Secret.
 
-Open [Gitea and GitLab](/dashboard#/settings/forges). One connection covers one organization, group, or user.
+Users can then link their account and choose their own repos, and the webhook is installed for them. The sign-in button for each platform appears once [sign-up is open](/dashboard#/users).
+
+Sign-in works with one GitLab server and one Gitea server. Gitea before 1.23 gives the application full access to the user's account; newer versions limit it.
+
+### Access token connections
+
+Optional. Use one for a second server, or for a single organization or group you manage yourself without user sign-in.
 
 1. Create an access token. On Gitea it needs repository (read and write), organization (read), and user (read), and its owner must be an admin of the repositories. On GitLab it needs the `api` scope, and its owner must be Maintainer or Owner of the projects.
-2. Fill in the server address, the owner, and the token, then select **Connect**.
+2. Fill in the server address, the owner, and the token on that platform's tab, then select **Add a connection**.
 3. Add the webhook on Gitea or GitLab with the address and secret shown. Select only **Workflow Job** on Gitea, or **Job events** on GitLab.
+
+Only admins can see tenants from these connections.
+
+### Before you start
 
 If sky-runner has a private IP address, Gitea blocks the webhook until you add that address to `ALLOWED_HOST_LIST` in the `[webhook]` section of `app.ini`.
 
@@ -34,14 +46,14 @@ build:
   script: make
 ```
 
-Each connection appears as a [tenant](/dashboard#/tenants) with the same limits as the others. Only admins can see it, and job logs open on Gitea or GitLab.
+Each linked account and each connection is a [tenant](/dashboard#/tenants) with the same limits as the others. Job logs open on Gitea or GitLab.
 
 ## Who can use it
 
 - **Invitations.** Invite people by email on the [Users](/dashboard#/users) page. The link is valid for 7 days.
-- **Open sign-up.** When it's on, anyone with a GitHub account can sign up and run jobs on your machines. Usage limits still apply.
+- **Open sign-up.** When it's on, anyone with an account on a connected platform (GitHub, GitLab, or Gitea) can sign up and run jobs on your machines. Usage limits still apply.
 
-Admins sign in with email and password. Admin accounts can't sign in with GitHub.
+Admins sign in with email and password. Admin accounts can't sign in with GitHub, GitLab, or Gitea.
 
 ## Admins and the super admin
 
@@ -49,7 +61,7 @@ The first account, created during setup, is the **super admin**. Other admins ca
 
 On the [Users](/dashboard#/users) page, admins can:
 
-- **Make admin** for a user who has signed in at least once with email and password. Accounts that only sign in with GitHub can't become admins, because admins must sign in with a password.
+- **Make admin** for a user who has signed in at least once with email and password. Accounts without a password can't become admins, because admins must sign in with a password.
 - **Make user** for any admin except the super admin. That person's admin sessions end right away.
 
 At least one active admin must always remain. Nobody can change their own account.
@@ -62,9 +74,9 @@ docker compose exec -T controller /sky-runner users set-super <email>
 
 ## Labels, limits, and tenants
 
-- [Labels](/dashboard#/labels) sets the names used in `runs-on` and their VM sizes. A label that's off isn't served for regular users, but tenants linked to an admin account can still use it.
+- [Labels](/dashboard#/labels) sets the names used in `runs-on` or `tags` and their VM sizes. A label that's off isn't served for regular users, but tenants linked to an admin account can still use it.
 - [Limits](/dashboard#/limits) apply to every tenant.
-- [Tenants](/dashboard#/tenants) are the accounts or organizations that installed the GitHub App. Each tenant can get its own limits or be suspended.
+- [Tenants](/dashboard#/tenants) are the accounts or organizations that installed the GitHub App, plus GitLab and Gitea accounts and connections. Each tenant can get its own limits or be suspended.
 
 Changes apply to the next job, without a restart.
 
