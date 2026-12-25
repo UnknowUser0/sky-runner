@@ -77,6 +77,15 @@
       busy = false
     }
   }
+  async function pause(b) {
+    if (!(await confirmDialog({ title: tr('Jeda sandbox {name}?', { name: b.name }), message: tr('Program di dalamnya berhenti dan port yang dibagikan mati. Berkasnya tetap ada.'), action: tr('Jeda sandbox') }))) return
+    try {
+      await post(`/me/sandboxes/${b.id}/pause`)
+      await load()
+    } catch (x) {
+      err = x.message
+    }
+  }
   async function remove(b) {
     if (!(await confirmDialog({ title: tr('Hapus sandbox {name}?', { name: b.name }), message: tr('Semua berkas dan proses di dalamnya hilang permanen.'), action: tr('Hapus sandbox'), danger: true }))) return
     try {
@@ -92,6 +101,7 @@
 <div class="body">
   {#if id && d}
     <Head title={box?.name ?? 'Sandbox'} sub={box ? [left(box, clock.t), size(box)].filter(Boolean).join('. ') : ''} back={['#/sandboxes', tr('Semua sandbox')]}>
+      {#if box?.status === 'running'}<button class="btn" onclick={() => pause(box)}>{tr('Jeda')}</button>{/if}
       {#if box && box.status !== 'stopping'}<button class="btn danger" onclick={() => remove(box)}>{tr('Hapus')}</button>{/if}
     </Head>
     {#if err}<p class="error" role="alert">{err}</p>{/if}
@@ -139,7 +149,7 @@
         {#if b.status !== 'stopping'}
           {#if time}<p class="time"><b>{time}</b>{#if b.sleep_at}<span class="bar" aria-hidden="true"><i style="width: {Math.max(0, Math.min(100, (new Date(b.sleep_at) - clock.t) / 36e3 / b.idle_hours))}%"></i></span>{/if}</p>{/if}
           {#if b.ports.length}<ul>{#each b.ports as p (p.port)}<li><b>{p.port}</b> <a href={p.url} target="_blank" rel="noreferrer noopener">{p.url.replace('https://', '')}</a></li>{/each}</ul>{/if}
-          <div class="acts">{#if ['running', 'suspending', 'sleeping'].includes(b.status)}<a class="btn main" href="#/sandboxes/{b.id}">{b.status === 'running' ? tr('Buka terminal') : tr('Bangunkan dan buka')}</a>{/if}<button class="btn danger" onclick={() => remove(b)}>{tr('Hapus')}</button></div>
+          <div class="acts">{#if ['running', 'suspending', 'sleeping'].includes(b.status)}<a class="btn main" href="#/sandboxes/{b.id}">{b.status === 'running' ? tr('Buka terminal') : tr('Bangunkan dan buka')}</a>{/if}{#if b.status === 'running'}<button class="btn" onclick={() => pause(b)}>{tr('Jeda')}</button>{/if}<button class="btn danger" onclick={() => remove(b)}>{tr('Hapus')}</button></div>
         {/if}
       </section>
     {/each}

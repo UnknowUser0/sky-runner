@@ -9,6 +9,7 @@ export const FOREVER = -1 // tidak pernah tidur, khusus admin (store.SandboxFore
 // Keadaan sandbox untuk komponen Status: [kind, teks].
 export const boxState = (b) => {
   if (b.waking) return ['prep', tr('Menunggu dibangunkan')]
+  if (b.paused && b.status === 'sleeping') return ['off', tr('Dijeda')]
   return { running: ['run', tr('Berjalan')], suspending: ['prep', tr('Mulai tidur')], sleeping: ['off', tr('Tidur')], stopping: ['off', tr('Sedang dihapus')] }[b.status] ?? ['prep', tr('Menyiapkan VM')]
 }
 // Yang terjadi bila sandbox dibiarkan; '' selama keadaannya sedang berubah.

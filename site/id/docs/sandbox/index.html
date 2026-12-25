@@ -104,6 +104,7 @@
 <h2>Tidur dan bangun</h2>
 <p>Sandbox tidur sendiri setelah tidak ada terminal atau SSH yang tersambung selama waktu yang Anda pilih saat membuatnya. Program yang berjalan di dalamnya tidak dihitung, jadi biarkan terminalnya terbuka selama masih ada yang harus selesai.</p>
 <ul>
+<li><strong>Jeda</strong> menidurkannya saat itu juga. Sandbox yang dijeda tidak bangun sendiri, juga yang tidak pernah tidur. Admin bisa menjeda sandbox siapa pun; pemiliknya tetap bisa membangunkannya.</li>
 <li><strong>Saat tidur, VM-nya dimatikan.</strong> Berkas, paket, serta image dan container Docker tetap ada. Program yang sedang berjalan berhenti, dan isi <code>/tmp</code> hilang.</li>
 <li><strong>Membukanya lagi membangunkannya</strong>, lewat halaman sandbox atau SSH. Biasanya beberapa detik. Bila host-nya penuh, ia menunggu sampai ada tempat.</li>
 <li>Port yang dibagikan mati saat tidur. Bagikan lagi setelah bangun; alamatnya berganti.</li>

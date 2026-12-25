@@ -22,6 +22,13 @@
     "nineteen"
   ],
   "ui": {
+    "Dijeda": "Paused",
+    "Jeda": "Pause",
+    "Jeda {name}": "Pause {name}",
+    "Jeda sandbox": "Pause sandbox",
+    "Jeda sandbox {name}?": "Pause sandbox {name}?",
+    "Program di dalamnya berhenti dan port yang dibagikan mati. Berkasnya tetap ada.": "Its programs stop and shared ports go down. The files stay.",
+    "Milik {owner}. Program di dalamnya berhenti, tetapi berkasnya tetap ada. Pemiliknya bisa membangunkannya lagi.": "Owned by {owner}. Its programs stop, but the files stay. The owner can wake it again.",
     "Tidak bisa menghubungi server": "Can't reach the server",
     "{failed}. Periksa apakah control plane menyala, lalu coba lagi.": "{failed}. Check that the control plane is running, then try again.",
     "Coba lagi": "Try again",
@@ -1059,6 +1066,7 @@
     "Jadikan {name} admin": "Make {name} an admin"
   },
   "server": {
+    "Sandbox ini tidak bisa dijeda: tidak sedang berjalan, atau agent di host-nya masih versi lama.": "This sandbox can't be paused: it isn't running, or the agent on its host is an old version.",
     "endpoint tidak ada": "endpoint not found",
     "JSON tidak valid": "invalid JSON",
     "belum masuk": "not signed in",

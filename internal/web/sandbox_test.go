@@ -237,6 +237,47 @@ func TestSandboxAPI(t *testing.T) {
 	if code, _ := port(ani, "POST", "3000"); code != 409 {
 		t.Fatal("port dibuka selagi tidur", code)
 	}
+	// Jeda. Yang tidak pernah tidur tidak boleh bangun sendiri sesudahnya.
+	running := func(agent string) {
+		_, _ = st.Pool.Exec(ctx, `UPDATE hosts SET agent_version = $1`, agent)
+		_, _ = st.Pool.Exec(ctx, `UPDATE sandboxes SET status = 'running', idle_minutes = NULL, failure_reason = NULL, wake_requested_at = NULL`)
+	}
+	pause := func(c *client, path string) int {
+		code, _, _ := c.do("POST", "/api/v1"+path+"/sb-a/pause", nil)
+		return code
+	}
+	running("v0.7.0")
+	if code := pause(ani, "/me/sandboxes"); code != 409 {
+		t.Fatal("agent lama tidak bisa tidur", code)
+	}
+	running("v0.10.0")
+	if code := pause(budi, "/me/sandboxes"); code != 409 {
+		t.Fatal("sandbox orang lain dijeda", code)
+	}
+	if code := pause(ani, "/sandboxes"); code != 403 {
+		t.Fatal("route admin terbuka", code)
+	}
+	for _, x := range []struct {
+		c    *client
+		path string
+	}{{ani, "/me/sandboxes"}, {admin, "/sandboxes"}} {
+		running("v0.10.0")
+		if code := pause(x.c, x.path); code != 200 {
+			t.Fatal(x.path, code)
+		}
+		_, _ = st.Pool.Exec(ctx, `UPDATE sandboxes SET status = 'sleeping', slept_at = now() WHERE status = 'suspending'`)
+		b, err := st.UserSandbox(ctx, 2, "sb-a")
+		if err != nil || b.Status != "sleeping" || !b.Paused || b.Waking || b.WakeFail {
+			t.Fatalf("%s: %+v %v", x.path, b, err)
+		}
+		if !waking(ani) {
+			t.Fatal("yang dijeda tidak bisa dibangunkan")
+		}
+		if b, _ := st.UserSandbox(ctx, 2, "sb-a"); b.Paused {
+			t.Fatal("masih dijeda setelah diminta bangun")
+		}
+	}
+
 	if code, _, _ := budi.do("DELETE", "/api/v1/me/sandboxes/sb-a", nil); code != 404 {
 		t.Fatal("sandbox orang lain bisa dihapus")
 	}

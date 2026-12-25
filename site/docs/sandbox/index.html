@@ -104,6 +104,7 @@
 <h2>Sleeping and waking</h2>
 <p>A sandbox goes to sleep on its own once no terminal or SSH session has been connected for the time you picked when creating it. Programs running inside don&#39;t count, so keep the terminal open while something still has to finish.</p>
 <ul>
+<li><strong>Pause</strong> puts it to sleep right away. A paused sandbox doesn&#39;t wake on its own, even one that never sleeps. An admin can pause anyone&#39;s sandbox; its owner can still wake it.</li>
 <li><strong>While asleep, its VM is off.</strong> Files, packages, and Docker images and containers stay. Running programs stop, and <code>/tmp</code> is cleared.</li>
 <li><strong>Opening it again wakes it up</strong>, from the sandbox page or over SSH. That usually takes a few seconds. If its host is full, it waits for room.</li>
 <li>Shared ports go down while it sleeps. Share them again after it wakes; the address changes.</li>

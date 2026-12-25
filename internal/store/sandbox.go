@@ -28,6 +28,7 @@ var (
 	ErrSandboxSize  = errors.New("Ukuran ini baru saja dinonaktifkan atau dihapus admin. Pilih ukuran lain.")
 	ErrSandboxWait  = errors.New("Sandbox sedang dibangunkan. Bila host-nya penuh, ia menunggu sampai ada tempat.")
 	ErrSandboxWake  = errors.New("Sandbox gagal dibangunkan. Berkasnya masih ada. Coba lagi, atau hubungi admin.")
+	ErrSandboxPause = errors.New("Sandbox ini tidak bisa dijeda: tidak sedang berjalan, atau agent di host-nya masih versi lama.")
 )
 
 const (
@@ -198,6 +199,7 @@ type Sandbox struct {
 	WakeError string        `json:"-"`         // sebab gagal bangun terakhir
 	WakeFail  bool          `json:"wake_fail"` // diisi dari WakeError; sebabnya sendiri untuk admin
 	HostID    string        `json:"-"`
+	Paused    bool          `json:"paused"`           // tidur karena dijeda, bukan karena tidak dipakai
 	DeleteAt  *time.Time    `json:"delete_at" db:"-"` // saat tidur: dihapus bila tidak dibuka sampai saat ini
 }
 
@@ -208,10 +210,13 @@ const (
 	  OR (s.status = 'sleeping' AND s.idle_minutes IS NULL AND s.failure_reason IS NULL)))`
 	// sandboxSleepAt dan sandboxWakeError dipakai halaman pengguna dan admin.
 	sandboxSleepAt   = `CASE WHEN s.status = 'running' THEN s.active_at + make_interval(mins => s.idle_minutes) END`
-	sandboxWakeError = `CASE WHEN s.status = 'sleeping' THEN coalesce(s.failure_reason, '') ELSE '' END`
-	sandboxCols      = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at,
+	sandboxWakeError = `CASE WHEN s.status = 'sleeping' THEN coalesce(nullif(s.failure_reason, '` + pausedReason + `'), '') ELSE '' END`
+	// sandboxPaused: dijeda lewat konsol. Disimpan di failure_reason, jadi yang tidak pernah tidur pun tidak
+	// bangun sendiri; bangun menghapusnya.
+	sandboxPaused = `coalesce(s.failure_reason = '` + pausedReason + `', false)`
+	sandboxCols   = `s.id, s.name, s.image, s.vcpu, s.memory_mib, s.disk_gib, s.status, s.ports, s.created_at,
 	  ceil(s.idle_minutes / 60.0)::int, ` + sandboxSleepAt + `, CASE WHEN s.status = 'sleeping' THEN s.slept_at END, ` + sandboxWaking + `,
-	  ` + sandboxWakeError + `, ` + sandboxWakeError + ` <> '', s.host_id`
+	  ` + sandboxWakeError + `, ` + sandboxWakeError + ` <> '', s.host_id, ` + sandboxPaused
 )
 
 // sandboxAlive: masih memakai jatah sandbox (stopping belum benar-benar hilang dari host). Yang tidur
@@ -578,6 +583,21 @@ func (s *Store) StopSandbox(ctx context.Context, userID int64, id string) error 
 	return err
 }
 
+const pausedReason = "dijeda"
+
+// PauseSandbox menidurkan sandbox yang berjalan atas permintaan orang: vCPU dan RAM-nya lepas, disknya
+// tetap ada. userID 0 = admin.
+func (s *Store) PauseSandbox(ctx context.Context, userID int64, id string) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandboxes s SET status = 'suspending', failure_reason = '`+pausedReason+`', wake_requested_at = NULL, updated_at = now(), ports = '[]'
+		FROM hosts h WHERE h.id = s.host_id AND `+hostSleepsSQL+`
+		  AND s.id = $1 AND ($2::bigint = 0 OR s.user_id = $2) AND s.status = 'running'`, id, userID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrSandboxPause
+	}
+	return err
+}
+
 // SetSandboxPorts menyimpan port yang sedang dipublikasikan, supaya daftar tidak perlu bertanya ke VM.
 func (s *Store) SetSandboxPorts(ctx context.Context, id string, ports []SandboxPort) error {
 	b, err := json.Marshal(append([]SandboxPort{}, ports...))
@@ -608,6 +628,7 @@ type AdminSandbox struct {
 	Waking    bool       `json:"waking"`
 	WakeError string     `json:"wake_error"`
 	DeleteAt  *time.Time `json:"delete_at" db:"-"`
+	Paused    bool       `json:"paused"`
 }
 
 type SandboxPage struct {
@@ -648,7 +669,7 @@ func (s *Store) SandboxesPage(ctx context.Context, f Query) (*SandboxPage, error
 	rows, err := s.Pool.Query(ctx, `
 		SELECT s.id, s.name, coalesce(u.username, ''), h.id, h.name, s.vcpu, s.memory_mib, s.disk_gib, s.status,
 		  jsonb_array_length(s.ports), s.created_at, ceil(s.idle_minutes / 60.0)::int, `+sandboxSleepAt+`,
-		  CASE WHEN s.status = 'sleeping' THEN s.slept_at END, `+sandboxWaking+`, `+sandboxWakeError+from+` AND `+match+`
+		  CASE WHEN s.status = 'sleeping' THEN s.slept_at END, `+sandboxWaking+`, `+sandboxWakeError+`, `+sandboxPaused+from+` AND `+match+`
 		ORDER BY s.created_at DESC, s.id LIMIT $2 OFFSET $3`, f.Q, perPage, p.offset())
 	if err != nil {
 		return nil, err

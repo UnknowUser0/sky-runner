@@ -16,6 +16,7 @@ Pick Ubuntu 26.04 or Debian 13 when you create it. You can't change the OS later
 
 A sandbox goes to sleep on its own once no terminal or SSH session has been connected for the time you picked when creating it. Programs running inside don't count, so keep the terminal open while something still has to finish.
 
+- **Pause** puts it to sleep right away. A paused sandbox doesn't wake on its own, even one that never sleeps. An admin can pause anyone's sandbox; its owner can still wake it.
 - **While asleep, its VM is off.** Files, packages, and Docker images and containers stay. Running programs stop, and `/tmp` is cleared.
 - **Opening it again wakes it up**, from the sandbox page or over SSH. That usually takes a few seconds. If its host is full, it waits for room.
 - Shared ports go down while it sleeps. Share them again after it wakes; the address changes.
