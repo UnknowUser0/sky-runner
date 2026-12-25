@@ -47,11 +47,14 @@ const jobs = Array.from({ length: 42 }, (_, i) => {
     completed_at: done ? min(Math.max(q - 3 - (i % 9) * 2, 0.2)) : null,
   }
 })
+Object.assign(jobs[1], { provider: 'gitea', installation_id: 4503599627370496, tenant: 'tim-gitea', repo: 'tim-gitea/api' })
+let forges = [{ id: 4503599627370496, kind: 'gitea', base_url: 'https://git.contoh.com', owner: 'tim-gitea', webhook_secret: 'contoh-rahasia-gitea', webhook_url: 'https://runner.contoh.com/webhook/4503599627370496', broken: false }]
 const tenants = [
   { installation_id: 11820001, login: 'acme', type: 'Organization', suspended: false, allow_fork_jobs: false, active_vms: 9, max_parallel: 16, jobs_today: 143, max_jobs: 500, minutes_today: 812.4, max_minutes: 2400, max_timeout: 120, runner_group_id: 1 },
   { installation_id: 11820002, login: 'nusa-labs', type: 'Organization', suspended: false, allow_fork_jobs: false, active_vms: 2, max_parallel: 8, jobs_today: 61, max_jobs: 200, minutes_today: 188, max_minutes: 600, max_timeout: 60, runner_group_id: 1 },
   { installation_id: 11820003, login: 'budi-dev', type: 'User', suspended: false, allow_fork_jobs: false, active_vms: 0, max_parallel: 4, jobs_today: 12, max_jobs: 200, minutes_today: 34.5, max_minutes: 600, max_timeout: 60, runner_group_id: 0 },
   { installation_id: 11820004, login: 'spam-farm', type: 'User', suspended: true, allow_fork_jobs: false, active_vms: 0, max_parallel: 4, jobs_today: 200, max_jobs: 200, minutes_today: 600, max_minutes: 600, max_timeout: 60, runner_group_id: 0 },
+  { installation_id: 4503599627370496, provider: 'gitea', login: 'tim-gitea', type: 'Organization', suspended: false, allow_fork_jobs: false, active_vms: 1, max_parallel: 4, jobs_today: 3, max_jobs: 200, minutes_today: 9, max_minutes: 600, max_timeout: 60, runner_group_id: 0 },
 ]
 const L = (en, v) => ({ enabled: en, value: v })
 const glob = { max_parallel: L(true, 4), max_jobs_per_day: L(true, 200), max_minutes_per_day: L(true, 600), max_job_timeout_minutes: L(true, 360), max_vcpu: L(false, 8), max_memory_mib: L(false, 16384), max_disk_gib: L(false, 100) }
@@ -308,7 +311,7 @@ export function mockApi(opts = {}) {
           const counts = Object.fromEntries(['running', 'queued', 'completed', 'failed', 'rejected'].map((k) => [k, l.filter((j) => j.status === k).length]))
           return send(res, 200, { ...pageOf(l.filter((j) => (!s || j.status === s) && has(q, j.id, j.repo, j.label, j.host, j.workflow, j.name)), at, l.length), counts })
         }
-        if (p.startsWith('/jobs/')) { const j = jobs.find((x) => String(x.id) === p.slice(6)); return j ? send(res, 200, { job: { ...j, url: 'https://github.com/' + j.repo + '/actions/runs/' + j.run_id }, vms: vmsFor(j) }) : send(res, 404, { error: 'tidak ditemukan' }) }
+        if (p.startsWith('/jobs/')) { const j = jobs.find((x) => String(x.id) === p.slice(6)); return j ? send(res, 200, { job: { ...j, url: (j.provider ? 'https://git.contoh.com/' : 'https://github.com/') + j.repo + '/actions/runs/' + j.run_id }, vms: vmsFor(j) }) : send(res, 404, { error: 'tidak ditemukan' }) }
         if (p === '/tenants') return send(res, 200, pageOf(allTenants.filter((t) => has(q, t.login)).toSorted((a, b) => a.login.localeCompare(b.login)), at, allTenants.length))
         if (p === '/tenants/alerts') return send(res, 200, pageOf(allTenants.filter((t) => t.suspended || (t.max_jobs && t.jobs_today / t.max_jobs >= 0.9) || (t.max_minutes && t.minutes_today / t.max_minutes >= 0.9)), 1))
         if (p.startsWith('/tenants/') && m === 'GET') { const t = allTenants.find((x) => String(x.installation_id) === p.slice(9)); return t ? send(res, 200, t) : send(res, 404, { error: 'tidak ditemukan' }) }
@@ -317,6 +320,15 @@ export function mockApi(opts = {}) {
           if (t) { if ('suspended' in b) t.suspended = b.suspended; if ('allow_fork_jobs' in b) t.allow_fork_jobs = b.allow_fork_jobs; for (const [k, o] of Object.entries(b.limits ?? {})) { if (o.mode === 'inherit') delete t.overrides[k]; else t.overrides[k] = L(o.mode === 'custom', o.value) } sync(t) }
           return send(res, 200, { ok: true })
         }
+        if (p === '/forges' && m === 'GET') return send(res, 200, { forges })
+        if (p === '/forges' && m === 'POST') {
+          const b = JSON.parse(body)
+          if (b.token === 'salah') return send(res, 400, { error: 'GitLab menolak token. Scope yang dibutuhkan: api' })
+          const id = 4503599627370497 + forges.length
+          forges = [...forges, { id, kind: b.kind, base_url: b.base_url, owner: b.owner, webhook_secret: 'contoh-rahasia', webhook_url: 'https://runner.contoh.com/webhook/' + id, broken: false }]
+          return send(res, 200, { id })
+        }
+        if (p.startsWith('/forges/') && m === 'DELETE') { forges = forges.filter((f) => String(f.id) !== p.slice(8)); return send(res, 200, { ok: true }) }
         if (p === '/github' && m === 'GET') return send(res, 200, { status: configured ? { configured: true, app_id: 1048213, slug: 'skyxrunner', oauth_configured: false } : { configured: false }, homepage_url: 'https://runner.contoh.com', webhook_url: 'https://runner.contoh.com/webhook', callback_url: 'https://runner.contoh.com/auth/github/callback', webhook_secret: 'Qk3v9mXr2LzP0aTnY7uWc1HbEj5sD8fG', public_reachable: true, ...(configured ? { install_url: 'https://github.com/apps/skyxrunner/installations/new' } : {}) })
         if (p === '/github' && m === 'PUT') { configured = true; return send(res, 200, { ok: true, slug: 'skyxrunner' }) }
         if (p === '/updates') return send(res, 200, { enabled: true, current: '0.3.1', status: { current: '0.3.1', latest: { version: 'v0.3.2', name: 'v0.3.2', notes: 'Perbaikan: agent gagal start karena /run/netns belum ada.', url: 'https://github.com/UnknowUser0/sky-runner/releases', published_at: min(300) }, available: true, checked_at: min(12) } })

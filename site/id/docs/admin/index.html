@@ -73,6 +73,26 @@
 <p>Halaman ini untuk admin.</p>
 <h2>Hubungkan GitHub</h2>
 <p>Tanpa GitHub App, sky-runner tidak menerima job. Buka <strong>GitHub App</strong> dan ikuti langkahnya. Alamat server harus https dan bisa dijangkau dari internet.</p>
+<h2>Hubungkan Gitea atau GitLab</h2>
+<p>Buka <strong>Gitea dan GitLab</strong>. Satu koneksi untuk satu organisasi, grup, atau pengguna.</p>
+<ol>
+<li>Buat access token. Di Gitea izinnya repository (read and write), organization (read), dan user (read), dan pemiliknya harus admin di repo yang dipakai. Di GitLab scope-nya <code>api</code>, dan pemiliknya harus Maintainer atau Owner di project yang dipakai.</li>
+<li>Isi alamat server, pemilik, dan token, lalu pilih <strong>Hubungkan</strong>.</li>
+<li>Pasang webhook di Gitea atau GitLab dengan alamat dan secret yang ditampilkan. Centang hanya <strong>Workflow Job</strong> di Gitea, atau <strong>Job events</strong> di GitLab.</li>
+</ol>
+<p>Kalau sky-runner memakai alamat IP privat, Gitea memblokir webhook sampai alamat itu ditambahkan ke <code>ALLOWED_HOST_LIST</code> di bagian <code>[webhook]</code> pada <code>app.ini</code>.</p>
+<p>Alamat Gitea atau GitLab harus bisa dijangkau dari server ini dan dari dalam VM. Perbarui dulu base image di host ke image-v0.9.0 atau lebih baru.</p>
+<p>Di Gitea, tulis labelnya di <code>runs-on</code>:</p>
+<pre><code class="language-yaml">jobs:
+  build:
+    runs-on: sky-runner-small
+</code></pre>
+<p>Di GitLab, tulis di <code>tags</code>:</p>
+<pre><code class="language-yaml">build:
+  tags: [sky-runner-small]
+  script: make
+</code></pre>
+<p>Setiap koneksi menjadi satu <strong>tenant</strong> dengan limit yang sama seperti tenant lain. Hanya admin yang melihatnya, dan log job dibuka di Gitea atau GitLab.</p>
 <h2>Siapa yang boleh memakai</h2>
 <ul>
 <li><strong>Undangan.</strong> Undang lewat email di halaman <strong>Pengguna</strong>. Tautannya berlaku 7 hari.</li>

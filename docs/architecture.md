@@ -59,7 +59,7 @@ Kenapa controller satu binary: deploy dan upgrade cukup satu image, tidak ada se
 
 | Entitas | Kunci | Keterangan |
 |---|---|---|
-| `tenants` | `installation_id` GitHub | Satu instalasi GitHub App = satu tenant. Menyimpan kuota dan scope (repo/org) |
+| `tenants` | `installation_id` GitHub, atau nomor dari sequence untuk Gitea dan GitLab | Satu instalasi GitHub App, atau satu koneksi di tabel `forges`, = satu tenant. Menyimpan kuota dan scope (repo/org) |
 | `webhook_deliveries` | `X-GitHub-Delivery` (GUID) | Idempotency. Disimpan 7 hari lalu dihapus reconciler |
 | `jobs` | `workflow_job.id` | Satu baris per job GitHub yang memakai label `sky-runner*` |
 | `vm_requests` | id internal | **Permintaan kapasitas**: satu per job `queued` yang lolos validasi. Inilah antrean yang di-claim agent |
@@ -414,6 +414,7 @@ sky-runner/
 │   ├── hoststats/         # bentuk data statistik host (agent -> controller)
 │   ├── mailer/            # email undangan (SMTP)
 │   ├── update/            # cek rilis terbaru untuk konsol
+│   ├── forge/             # adapter Gitea dan GitLab: webhook, runner sekali pakai, cek fork
 │   ├── ghconf/            # kredensial GitHub App di database (terenkripsi)
 │   ├── secretbox/         # AES-256-GCM untuk nilai rahasia di Postgres
 │   ├── cache/             # cache jawaban konsol: Redis, atau memori proses bila Redis tidak ada
@@ -467,9 +468,10 @@ Dependency Go (di luar standard library): `github.com/jackc/pgx/v5` (Postgres), 
 | 8 | Satu GitHub App milik operator, satu control plane, banyak host; penempatan VM oleh controller | [ADR-0006](adr/0006-operator-owned-app-and-placement.md), §6 |
 | 9 | Base image dibangun CI rilis dan diunduh agent; tidak ada image-builder di Compose | §11 |
 | 10 | Konfigurasi infrastruktur hanya di `.env`; GitHub App diisi di dashboard dan disimpan terenkripsi di Postgres; compose tanpa path host (Dokploy) | [ADR-0006](adr/0006-operator-owned-app-and-placement.md) |
+| 11 | Gitea dan GitLab lewat satu adapter per platform di controller | [ADR-0007](adr/0007-gitea-gitlab-adapters.md) |
 
 ## 15. Host yang didukung
 
 - **Debian 12** (kernel 6.1): host kernel yang **divalidasi resmi** oleh Firecracker.
 - **Ubuntu 24.04 LTS** (kernel GA 6.8): **tidak termasuk** daftar host kernel yang divalidasi Firecracker (5.10, 6.1, 6.18 menurut [kernel-policy](https://github.com/firecracker-microvm/firecracker/blob/main/docs/kernel-policy.md)). Firecracker menyebut versi lain "might work". Rencana: Ubuntu 24.04 didukung dengan status "best effort", preflight memberi WARN (bukan FAIL) untuk kernel di luar daftar.
-- Image Linux x64 dan ARM64. Runner macOS/iOS dan Windows, GitLab/Gitea: non-goal v1 (`docs/limitations.md`).
+- Image Linux x64 dan ARM64. Runner macOS/iOS dan Windows: non-goal v1 (`docs/limitations.md`).

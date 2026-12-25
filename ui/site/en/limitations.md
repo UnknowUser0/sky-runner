@@ -5,7 +5,7 @@ What sky-runner doesn't do, how it differs from GitHub's own runners, and what h
 ## Not supported
 
 - **macOS and Windows runners.** Firecracker only runs Linux guests.
-- **CI systems other than GitHub Actions**, such as GitLab, Gitea, and Forgejo.
+- **CI systems other than GitHub Actions, Gitea Actions, and GitLab CI**, such as Forgejo and Jenkins.
 - **GPU jobs** and PCI passthrough.
 - **Hosts inside a system container**, such as LXC, Proxmox CT, OpenVZ, or Docker.
 - **WSL2 for production.** The host stops when Windows sleeps or restarts.
@@ -21,6 +21,14 @@ What sky-runner doesn't do, how it differs from GitHub's own runners, and what h
 | `sudo` | No password | No password |
 | systemd | Yes | No, `systemctl` doesn't work |
 | IPv6 | Yes | Off |
+
+## Gitea and GitLab
+
+- **GitLab hasn't been tested against a real server yet.** Gitea has been tested with version 1.26.2, but not yet inside a VM.
+- **Hosts need image-v0.9.0.** Older base images can't run these jobs.
+- **Only admins see these tenants**, and job logs open on Gitea or GitLab.
+- **You add webhooks by hand.** GitLab Free has no group webhooks, so add one to each project.
+- **A rejected fork job on Gitea can run for a few seconds** if a VM with the same label picks it up. The server then stops that VM.
 
 ## GitHub behavior to know about
 

@@ -127,12 +127,13 @@ type Admission struct {
 	InstallationID int64
 	Repo           string
 	RunID          int64
+	Provider       string
 }
 
 func (s *Store) PendingAdmissions(ctx context.Context, limit int) ([]Admission, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT r.id, r.job_id, r.installation_id, j.repo_full_name, j.run_id
-		FROM vm_requests r JOIN jobs j ON j.id = r.job_id
+		SELECT r.id, r.job_id, r.installation_id, j.repo_full_name, j.run_id, t.provider
+		FROM vm_requests r JOIN jobs j ON j.id = r.job_id JOIN tenants t ON t.installation_id = r.installation_id
 		WHERE r.status = 'pending' AND NOT r.admitted ORDER BY r.created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -165,6 +166,7 @@ type RunnerCleanup struct {
 	AccountLogin   string
 	AccountType    string
 	Repo           string
+	Provider       string
 }
 
 // RunnersToClean: VM berhenti yang runner-nya mungkin masih terdaftar di GitHub.
@@ -172,7 +174,7 @@ type RunnerCleanup struct {
 // meninggalkan registrasi offline.
 func (s *Store) RunnersToClean(ctx context.Context, limit int) ([]RunnerCleanup, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT v.id, v.github_runner_id, t.installation_id, t.account_login, t.account_type, j.repo_full_name
+		SELECT v.id, v.github_runner_id, t.installation_id, t.account_login, t.account_type, j.repo_full_name, t.provider
 		FROM vms v
 		JOIN tenants t ON t.installation_id = v.installation_id
 		JOIN vm_requests r ON r.id = v.request_id

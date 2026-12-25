@@ -57,7 +57,16 @@ type JobEvent struct {
 	JobName        string
 	RunnerName     string
 	Conclusion     string
+
+	// Hanya untuk platform selain GitHub (ADR-0007). ExternalID adalah nomor job di sana; JobID diisi store.
+	ExternalID int64
+	HTMLURL    string
+	Fork       bool // sudah pasti dari fork
+	Trusted    bool // sudah pasti bukan dari fork, tidak perlu ditahan admission worker
 }
+
+// isVM: nama runner adalah id VM kita.
+func isVM(name string) bool { return strings.HasPrefix(name, "sr-") }
 
 // Outcome menjelaskan apa yang terjadi pada satu delivery (untuk log dan test).
 type Outcome string
@@ -82,7 +91,12 @@ func (s *Store) ApplyWorkflowJob(ctx context.Context, ev JobEvent, d labels.Deci
 			out = OutDuplicate
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `
+		if ev.ExternalID != 0 { // tenant-nya dibuat admin di konsol, bukan oleh webhook
+			if known, err := resolveExternal(ctx, tx, &ev); err != nil || !known {
+				out = OutIgnored
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `
 			INSERT INTO tenants (installation_id, account_login, account_type) VALUES ($1, $2, $3)
 			ON CONFLICT (installation_id) DO UPDATE
 			SET account_login = EXCLUDED.account_login, account_type = EXCLUDED.account_type, updated_at = now()
@@ -160,6 +174,8 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		reason = "repo ini belum diaktifkan di konsol sky-runner"
 	case cpuOn && d.Size.VCPU > maxCPU, memOn && d.Size.MemoryMiB > maxMem, diskOn && d.Size.DiskGiB > maxDisk:
 		reason = "ukuran VM melebihi batas spesifikasi tenant"
+	case ev.Fork && !ev.RepoPrivate && !t.allowFork:
+		reason = "job dari fork ditolak (allow_fork_jobs=false)"
 	case jobsOn && t.jobsToday >= maxJobs:
 		reason = fmt.Sprintf("kuota harian %d job tercapai", maxJobs)
 	case minutesOn && t.minutesToday >= float64(maxMinutes):
@@ -172,10 +188,10 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		status, rejectReason = "rejected", &reason
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, reject_reason, repo_private)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (id) DO NOTHING`,
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, reject_reason, repo_private, external_id, html_url)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12::bigint, 0), $13) ON CONFLICT (id) DO NOTHING`,
 		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
-		d.Label, status, rejectReason, ev.RepoPrivate)
+		d.Label, status, rejectReason, ev.RepoPrivate, ev.ExternalID, ev.HTMLURL)
 	if err != nil {
 		return "", "", err
 	}
@@ -190,7 +206,7 @@ func queueJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		return "", "", err
 	}
 	// Repo publik dengan fork dilarang: tahan sampai admission worker mengecek run.
-	admitted := ev.RepoPrivate || t.allowFork
+	admitted := ev.RepoPrivate || t.allowFork || ev.Trusted
 	_, err = tx.Exec(ctx, `
 		INSERT INTO vm_requests (installation_id, job_id, label, vcpu, memory_mib, disk_gib, timeout_minutes, admitted, image)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(nullif($9, ''), 'linux-x64'))`,
@@ -223,7 +239,15 @@ func startJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 		return "", "", err
 	}
 	note := ""
-	if prev == "rejected" && strings.HasPrefix(ev.RunnerName, "sr-") {
+	if prev == "rejected" && isVM(ev.RunnerName) && ev.ExternalID != 0 {
+		// Di luar GitHub tidak ada hook yang bisa dipercaya di guest, jadi VM-nya dihentikan dari sini.
+		// Request asalnya kembali ke antrean lewat RequeueOrphanedRequests.
+		_, err := tx.Exec(ctx, `
+			UPDATE vms SET status = 'stopping', failure_reason = 'mengambil job yang ditolak', stopped_at = coalesce(stopped_at, now()), updated_at = now()
+			WHERE id = $1 AND installation_id = $2 AND status IN ('booting', 'ready')`, ev.RunnerName, ev.InstallationID)
+		return OutUpdated, "VM dihentikan karena mengambil job yang ditolak", err
+	}
+	if prev == "rejected" && isVM(ev.RunnerName) {
 		// Runner JIT mengambil job mana pun dengan label cocok di scope tenant
 		// (architecture §3), termasuk job yang kita tolak. Dicatat supaya terlihat;
 		// lapis kedua untuk fork ada di hook job-started di guest.
@@ -231,22 +255,22 @@ func startJob(ctx context.Context, tx pgx.Tx, ev JobEvent, d labels.Decision) (O
 	}
 	// Webhook bisa datang tidak berurutan: in_progress sebelum queued diproses.
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, runner_name, started_at, repo_private)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now(), $10)
+		INSERT INTO jobs (id, installation_id, repo_full_name, run_id, run_attempt, workflow_name, job_name, label, status, runner_name, started_at, repo_private, external_id, html_url)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now(), $10, nullif($11::bigint, 0), $12)
 		ON CONFLICT (id) DO UPDATE SET status = 'running', runner_name = EXCLUDED.runner_name, reject_reason = NULL, repo_private = EXCLUDED.repo_private,
 		  started_at = coalesce(jobs.started_at, now()), updated_at = now()
 		WHERE jobs.status IN ('queued', 'running', 'rejected', 'orphaned')`,
 		ev.JobID, ev.InstallationID, ev.RepoFullName, ev.RunID, max(ev.RunAttempt, 1), ev.WorkflowName, ev.JobName,
-		d.Label, ev.RunnerName, ev.RepoPrivate); err != nil {
+		d.Label, ev.RunnerName, ev.RepoPrivate, ev.ExternalID, ev.HTMLURL); err != nil {
 		return "", "", err
 	}
-	if !strings.HasPrefix(ev.RunnerName, "sr-") {
+	if !isVM(ev.RunnerName) {
 		return OutUpdated, note, nil
 	}
 	// Tautkan VM ke job yang benar-benar diambil runner (architecture §3).
 	_, err = tx.Exec(ctx, `
 		UPDATE vms SET status = 'running', job_id = $2, started_at = coalesce(started_at, now()), updated_at = now()
-		WHERE id = $1 AND status IN ('booting', 'ready')`, ev.RunnerName, ev.JobID)
+		WHERE id = $1 AND installation_id = $3 AND status IN ('booting', 'ready')`, ev.RunnerName, ev.JobID, ev.InstallationID)
 	return OutUpdated, note, err
 }
 
@@ -273,10 +297,10 @@ func completeJob(ctx context.Context, tx pgx.Tx, ev JobEvent) (Outcome, error) {
 		WHERE job_id = $1 AND status = 'pending'`, ev.JobID); err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(ev.RunnerName, "sr-") {
+	if isVM(ev.RunnerName) {
 		if _, err := tx.Exec(ctx, `
 			UPDATE vms SET status = 'stopping', stopped_at = coalesce(stopped_at, now()), updated_at = now()
-			WHERE id = $1 AND status IN ('booting', 'ready', 'running')`, ev.RunnerName); err != nil {
+			WHERE id = $1 AND installation_id = $2 AND status IN ('booting', 'ready', 'running')`, ev.RunnerName, ev.InstallationID); err != nil {
 			return "", err
 		}
 	}
@@ -788,6 +812,8 @@ type JITTarget struct {
 	RunnerGroupID  int64
 	RepoFullName   string
 	Label          string
+	Provider       string
+	TimeoutMinutes int
 }
 
 // ReserveJIT memastikan VM milik host ini, sedang booting, dan belum pernah
@@ -797,13 +823,13 @@ func (s *Store) ReserveJIT(ctx context.Context, hostID, vmID string) (*JITTarget
 	var status string
 	var runnerID *int64
 	err := s.Pool.QueryRow(ctx, `
-		SELECT v.status, v.github_runner_id, t.installation_id, t.account_login, t.account_type, t.runner_group_id, j.repo_full_name, v.label
+		SELECT v.status, v.github_runner_id, t.installation_id, t.account_login, t.account_type, t.runner_group_id, j.repo_full_name, v.label, t.provider, r.timeout_minutes
 		FROM vms v
 		JOIN tenants t ON t.installation_id = v.installation_id
 		JOIN vm_requests r ON r.id = v.request_id
 		JOIN jobs j ON j.id = r.job_id
 		WHERE v.id = $1 AND v.host_id = $2`, vmID, hostID).
-		Scan(&status, &runnerID, &t.InstallationID, &t.AccountLogin, &t.AccountType, &t.RunnerGroupID, &t.RepoFullName, &t.Label)
+		Scan(&status, &runnerID, &t.InstallationID, &t.AccountLogin, &t.AccountType, &t.RunnerGroupID, &t.RepoFullName, &t.Label, &t.Provider, &t.TimeoutMinutes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

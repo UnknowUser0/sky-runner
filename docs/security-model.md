@@ -138,6 +138,10 @@ Masalahnya lebih halus dari kelihatannya, dan ini harus dipahami operator:
 3. Karena itu ada lapis kedua di dalam guest: hook `ACTIONS_RUNNER_HOOK_JOB_STARTED` yang membaca `GITHUB_EVENT_PATH` dan menggagalkan job sebelum langkah pertama kalau berasal dari fork. **(perlu dicek ulang: perilaku hook job-started pada runner versi yang dipin)**
 4. Lapis ketiga, disarankan di dokumentasi: aktifkan "Require approval for all external contributors" di setting Actions repo publik, dan untuk org gunakan runner group yang dibatasi ke repo tertentu.
 
+Untuk Gitea, controller membaca nomor pull request dari workflow run lalu membandingkan repo asalnya. Event pull request yang asalnya tidak bisa dipastikan (misalnya `pull_request_target`) dianggap dari fork. Hook `job-started` tidak dipakai di sana karena environment-nya bisa diatur workflow. Gantinya, controller menghentikan VM yang ternyata mengambil job yang sudah ditolak; job itu bisa sempat berjalan beberapa detik. Pipeline fork GitLab berjalan di project fork, jadi tidak pernah masuk ke project yang terhubung (ADR-0007).
+
+Token Gitea dan GitLab disimpan terenkripsi, terikat ke alamat server dan pemiliknya, dan tidak pernah dikirim ke agent atau VM. VM hanya menerima kredensial satu runner sekali pakai.
+
 Kenapa fork berbahaya meski isolasi microVM kuat: job tetap menerima `GITHUB_TOKEN` dan cache, bisa meracuni cache Actions, menghabiskan kuota, dan memakai egress host untuk penyalahgunaan yang tercatat atas IP operator.
 
 ## 8. Ancaman dan mitigasi

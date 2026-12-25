@@ -6,7 +6,7 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: se
 
 - **Runner macOS/iOS.** Build iOS butuh Xcode di macOS, dan lisensi macOS hanya mengizinkan virtualisasi di perangkat Apple. Tidak bisa di VPS Linux; perlu agent terpisah untuk mesin Mac.
 - **Runner Windows.** Firecracker hanya mendukung guest Linux dan OSv, jadi perlu hypervisor kedua (misalnya QEMU/KVM) beserta sandbox dan agent guest sendiri. Image Windows juga tidak boleh kami sebarkan; operator harus membangunnya dari ISO dan lisensinya sendiri.
-- GitLab, Gitea, Forgejo, atau CI lain selain GitHub Actions.
+- CI selain GitHub Actions, Gitea Actions, dan GitLab CI (misalnya Forgejo, Jenkins, Buildkite).
 - GPU dan PCI passthrough.
 - Host di dalam container sistem (LXC, LXD, Proxmox CT, OpenVZ, Docker).
 - Host produksi di WSL2. Bisa untuk uji coba, tetapi agent ikut mati saat Windows tidur atau restart (docs/install.md §6.6).
@@ -40,6 +40,20 @@ Dokumen ini jujur tentang apa yang **tidak** dilakukan sky-runner v1. Status: se
 - **Job yang ditolak tidak dibatalkan di GitHub.** Ia tetap `queued` sampai GitHub membatalkannya sendiri (24 jam untuk self-hosted).
 - **Biaya GitHub untuk runner self-hosted.** Pemakaian runner self-hosted di repo publik gratis. GitHub sempat mengumumkan biaya platform USD 0,002 per menit untuk runner self-hosted di repo privat mulai 1 Maret 2026, lalu menundanya tanpa tanggal baru ([pengumuman GitHub](https://github.com/resources/insights/2026-pricing-changes-for-github-actions)). Status ini perlu dicek ulang sebelum memakai sky-runner untuk repo privat dalam jumlah besar.
 - **Repo publik di organisasi**: runner group *Default* secara bawaan tidak melayani repo publik (docs/install.md §4.4).
+
+## Gitea dan GitLab
+
+Rancangannya di [ADR-0007](adr/0007-gitea-gitlab-adapters.md).
+
+- **GitLab belum diuji dengan server sungguhan**, hanya dengan server tiruan yang mengikuti kode sumbernya. Gitea diuji dengan Gitea 1.26.2 dan gitea-runner 6.2.1 (job, `actions/checkout`, PR dari fork), tetapi runner-nya berjalan di container, belum di dalam microVM.
+- **Butuh image-v0.9.0.** VM dari base image lama tidak bisa menjalankan job Gitea dan GitLab.
+- **Gitea harus mendukung runner ephemeral** dan mengirim webhook *Workflow Job*. Versi yang belum mendukungnya ditolak saat runner didaftarkan, dan job-nya tetap antre.
+- **Job yang ditolak bisa sempat berjalan.** Seperti di GitHub, VM bisa mengambil job lain dengan label sama di repo yang sama. Controller menghentikan VM itu begitu webhook-nya masuk, jadi job fork bisa berjalan beberapa detik. Di Gitea tidak ada hook di guest sebagai lapis kedua.
+- **Tenant Gitea dan GitLab hanya terlihat oleh admin**, dan log job dibuka di platformnya.
+- **Webhook dipasang manual.** GitLab Free tidak punya webhook grup, jadi pasang di tiap project.
+- **Job GitLab selalu berjalan di container** (executor Docker, bawaan `debian:trixie`). Image pembantu GitLab Runner diunduh di setiap VM.
+- **Job Gitea berjalan langsung di VM.** Node.js untuk action JavaScript diunduh di setiap VM.
+- **Server di jaringan privat** tidak bisa dijangkau VM kecuali rentangnya diizinkan di host.
 
 ## Layanan bersama (multi-tenant)
 

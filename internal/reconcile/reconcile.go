@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/store"
 )
@@ -21,6 +22,7 @@ type GitHub interface {
 type Reconciler struct {
 	Store  *store.Store
 	GitHub GitHub
+	Forges *forge.Manager // tenant Gitea dan GitLab
 	Log    *slog.Logger
 
 	HeartbeatTimeout time.Duration // host dianggap unhealthy
@@ -77,7 +79,7 @@ func (r *Reconciler) admit(ctx context.Context) (int64, error) {
 	}
 	var n int64
 	for _, a := range pending {
-		run, err := r.GitHub.GetWorkflowRun(ctx, a.InstallationID, a.Repo, a.RunID)
+		fork, err := r.isFork(ctx, a)
 		if err != nil {
 			if github.IsStatus(err, http.StatusNotFound) {
 				err = r.Store.RejectAdmission(ctx, a, "workflow run tidak ditemukan")
@@ -87,17 +89,28 @@ func (r *Reconciler) admit(ctx context.Context) (int64, error) {
 			}
 			continue
 		}
-		if run.IsFromFork() {
+		if fork {
 			if err := r.Store.RejectAdmission(ctx, a, "job dari fork ditolak (allow_fork_jobs=false)"); err != nil {
 				return n, err
 			}
-			r.Log.Warn("job dari fork ditolak", "job", a.JobID, "repo", a.Repo, "head", run.HeadRepository.FullName)
+			r.Log.Warn("job dari fork ditolak", "job", a.JobID, "repo", a.Repo)
 		} else if err := r.Store.Admit(ctx, a.RequestID); err != nil {
 			return n, err
 		}
 		n++
 	}
 	return n, nil
+}
+
+func (r *Reconciler) isFork(ctx context.Context, a store.Admission) (bool, error) {
+	if a.Provider != store.ProviderGitHub {
+		return r.Forges.IsFork(ctx, a.InstallationID, a.Repo, a.RunID)
+	}
+	run, err := r.GitHub.GetWorkflowRun(ctx, a.InstallationID, a.Repo, a.RunID)
+	if err != nil {
+		return false, err
+	}
+	return run.IsFromFork(), nil
 }
 
 func (r *Reconciler) cleanRunners(ctx context.Context) (int64, error) {
@@ -113,7 +126,12 @@ func (r *Reconciler) cleanRunners(ctx context.Context) (int64, error) {
 		} else {
 			scope.Repo = c.Repo
 		}
-		if err := r.GitHub.DeleteRunner(ctx, scope, c.RunnerID); err != nil {
+		if c.Provider != store.ProviderGitHub {
+			err = r.Forges.DeleteRunner(ctx, c.InstallationID, c.Repo, c.RunnerID)
+		} else {
+			err = r.GitHub.DeleteRunner(ctx, scope, c.RunnerID)
+		}
+		if err != nil {
 			r.Log.Warn("hapus runner gagal, dicoba lagi", "vm", c.VMID, "runner_id", c.RunnerID, "err", err)
 			continue
 		}

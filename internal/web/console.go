@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/UnknowUser0/sky-runner/internal/cache"
+	"github.com/UnknowUser0/sky-runner/internal/forge"
 	"github.com/UnknowUser0/sky-runner/internal/ghconf"
 	"github.com/UnknowUser0/sky-runner/internal/github"
 	"github.com/UnknowUser0/sky-runner/internal/httpx"
@@ -140,8 +141,10 @@ const (
 
 // Console: API + UI. Akun pertama dibuat lewat halaman setup (hanya saat belum ada user).
 type Console struct {
-	A       Admin
-	GH      GitHub
+	A  Admin
+	GH GitHub
+	// Forges: koneksi Gitea dan GitLab; nil = route-nya tidak dipasang (test).
+	Forges  *forge.Manager
 	Version string
 	// AgentVersion: versi sky-agent yang dibawa controller ini; host lain versi perlu di-upgrade.
 	AgentVersion string
@@ -225,6 +228,11 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/v1/tenants/{id}", c.authed(c.tenantUpdate))
 	mux.Handle("GET /api/v1/github", c.authed(c.githubGet))
 	mux.Handle("PUT /api/v1/github", c.authed(c.githubPut))
+	if c.Forges != nil {
+		mux.Handle("GET /api/v1/forges", c.authed(c.forgeList))
+		mux.Handle("POST /api/v1/forges", c.authed(c.forgeConnect))
+		mux.Handle("DELETE /api/v1/forges/{id}", c.authed(c.forgeDisconnect))
+	}
 	mux.Handle("GET /api/v1/updates", c.authed(c.updates))
 	mux.Handle("GET /api/", c.api(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusNotFound, "endpoint tidak ada")
@@ -822,8 +830,11 @@ func (c *Console) githubWeb() string {
 	return c.GitHubWebURL
 }
 
-// jobURL menunjuk ke log job di GitHub.
+// jobURL menunjuk ke log job di platformnya.
 func (c *Console) jobURL(j *store.JobRow) string {
+	if j.Provider != store.ProviderGitHub {
+		return j.HTMLURL
+	}
 	return c.githubWeb() + "/" + j.Repo + "/actions/runs/" + strconv.FormatInt(j.RunID, 10) + "/job/" + strconv.FormatInt(j.ID, 10)
 }
 

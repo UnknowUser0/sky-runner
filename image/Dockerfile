@@ -82,6 +82,13 @@ ARG RUNNER_SHA256_ARM64=e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0
 ARG CLOUDFLARED_VERSION=2026.12.2
 ARG CLOUDFLARED_SHA256_AMD64=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2
 ARG CLOUDFLARED_SHA256_ARM64=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947
+# Runner untuk job Gitea dan GitLab (cmd/sky-guest/forge.go).
+ARG GITEA_RUNNER_VERSION=6.2.1
+ARG GITEA_RUNNER_SHA256_AMD64=86e379c4b012f747c764a1e675e53dde6f6b9cccd728d570296f30287b71064e
+ARG GITEA_RUNNER_SHA256_ARM64=d3da600a01553fb0cd26b9ff78768e7bf0d25e546d91a2c00a26964bf0b4a757
+ARG GITLAB_RUNNER_VERSION=19.6.3
+ARG GITLAB_RUNNER_SHA256_AMD64=07307bfd43aa2b8999c0fce58214c2960a802238d80a7f222bdfc393d50c8e08
+ARG GITLAB_RUNNER_SHA256_ARM64=4d94bbc72fb1987c7c376659cb8c28662d8c986a9ceabff4e2eb7178b6a0f75f
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 # Guest tidak butuh man/dokumentasi/terjemahan: jangan dipasang (rootfs jauh lebih kecil).
@@ -126,6 +133,16 @@ RUN case "${TARGETARCH:-amd64}" in \
       "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
  && echo "${sha}  /usr/local/bin/cloudflared" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/cloudflared
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) arch=amd64; gitea=$GITEA_RUNNER_SHA256_AMD64; gitlab=$GITLAB_RUNNER_SHA256_AMD64 ;; \
+      arm64) arch=arm64; gitea=$GITEA_RUNNER_SHA256_ARM64; gitlab=$GITLAB_RUNNER_SHA256_ARM64 ;; \
+      *) exit 1 ;; esac \
+ && curl -fsSL -o /usr/local/bin/gitea-runner \
+      "https://gitea.com/gitea/runner/releases/download/v${GITEA_RUNNER_VERSION}/gitea-runner-${GITEA_RUNNER_VERSION}-linux-${arch}" \
+ && curl -fsSL -o /usr/local/bin/gitlab-runner \
+      "https://gitlab-runner-downloads.s3.amazonaws.com/v${GITLAB_RUNNER_VERSION}/binaries/gitlab-runner-linux-${arch}" \
+ && printf '%s\n' "${gitea}  /usr/local/bin/gitea-runner" "${gitlab}  /usr/local/bin/gitlab-runner" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/gitea-runner /usr/local/bin/gitlab-runner
 COPY --from=guest-init /out/sky-guest-${TARGETARCH:-amd64} /sbin/sky-guest
 COPY image/job-started.sh /opt/sky-runner/job-started.sh
 COPY --from=kernel /kernel-version.txt /etc/sky-runner/kernel-version.txt
@@ -140,6 +157,8 @@ RUN chmod 0755 /sbin/sky-guest /opt/sky-runner/job-started.sh \
       echo "base: $(. /etc/os-release && echo "$PRETTY_NAME")"; \
       echo "kernel: $(cat /etc/sky-runner/kernel-version.txt)"; \
       echo "actions/runner: ${RUNNER_VERSION}"; \
+      echo "gitea-runner: ${GITEA_RUNNER_VERSION}"; \
+      echo "gitlab-runner: ${GITLAB_RUNNER_VERSION}"; \
       echo "cloudflared: ${CLOUDFLARED_VERSION}"; \
       echo "docker: $(dpkg-query -W -f '${Version}' docker.io)"; \
       echo; echo "## paket (dpkg)"; \

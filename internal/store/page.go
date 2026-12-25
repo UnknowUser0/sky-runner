@@ -300,7 +300,8 @@ type LivePage struct {
 const maxGroups = 100
 
 // publicLiveSQL menyaring detail repo privat di dalam query, jadi tidak pernah sampai ke lapisan web dan
-// tidak bisa ditebak lewat pencarian.
+// tidak bisa ditebak lewat pencarian. Repo "publik" di Gitea dan GitLab bisa saja hanya terbuka di jaringan
+// internal, jadi detailnya selalu disembunyikan.
 const publicLiveSQL = `
 	SELECT t.account_login AS owner, p.hide AS private, v.status, v.created_at, v.started_at,
 	  CASE WHEN p.hide THEN 0 ELSE j.id END AS job_id, CASE WHEN p.hide THEN '' ELSE j.repo_full_name END AS repo,
@@ -310,7 +311,7 @@ const publicLiveSQL = `
 	JOIN tenants t ON t.installation_id = v.installation_id
 	LEFT JOIN vm_requests r ON r.id = v.request_id
 	LEFT JOIN jobs j ON j.id = coalesce(v.job_id, r.job_id)
-	CROSS JOIN LATERAL (SELECT coalesce(j.repo_private, true) AS hide) p
+	CROSS JOIN LATERAL (SELECT coalesce(j.repo_private, true) OR t.provider <> 'github' AS hide) p
 	WHERE v.status NOT IN ('destroyed', 'failed') AND $1::bigint = 0`
 
 // jobLiveSQL: job yang berjalan milik user $1, atau semua tenant bila 0. Hanya untuk yang berhak melihat detailnya.
